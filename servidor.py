@@ -647,6 +647,10 @@ class Manejador(BaseHTTPRequestHandler):
             nombre = Path(ruta).name            # evita salir de la carpeta adjuntos
             if Path(nombre).suffix.lower() not in EXT_IMAGEN:
                 return self._error(404, "No existe.")   # en adjuntos solo se sirven imágenes
+            # Un <img> no puede llevar la clave, pero el navegador dice desde dónde se pide. Si es otra
+            # web (incluido 127.0.0.1 en otro puerto), no la servimos: así no puede ni saber si existe.
+            if self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
+                return self._error(403, "Solo desde la página del chat.")
             self._archivo(ADJUNTOS / nombre)
         elif ruta not in ("/estado", "/skills", "/modelos"):
             self._error(404, "No existe.")

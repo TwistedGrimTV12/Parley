@@ -31,12 +31,13 @@ no deje leer la respuesta, y el servidor leía JSON sin mirar quién lo mandaba.
 | `acceso_pc` es `False` por defecto | Que vean toda tu carpeta de usuario debería ser una decisión, no lo que viene puesto. Si ya tienes `config.json`, se respeta lo que tengas. |
 | `/config` valida los valores | Antes se guardaba cualquier cosa; un «modelo» como `--dangerously-skip-permissions` acababa como argumento de `agy`/`claude`. |
 | `/subir` mira los primeros bytes: solo PNG, JPG, GIF o WebP; la extensión sale del contenido | Antes se podía subir `trampa.html` y el servidor lo devolvía como página web desde tu propio origen. `/adjuntos/` ahora solo sirve imágenes y con `nosniff`. |
+| `/adjuntos/` solo responde si el navegador dice que la petición viene de la propia página (`Sec-Fetch-Site`) | Un `<img>` no puede llevar la clave. Sin esto, otra web podía incrustar `127.0.0.1:8765/adjuntos/captura.png` y saber si existe (no ver su contenido). Navegadores muy viejos que no mandan esa cabecera siguen funcionando. |
 | Límite de 30 MB por petición; JSON o base64 roto → error 400 | Antes un cuerpo enorme se cargaba entero en memoria y un JSON roto cortaba la conexión sin respuesta. |
 | Dos candados: `candado` (historial y config, se suelta enseguida) y `turno` (una IA a la vez) | Antes el candado se quedaba cogido mientras la IA respondía (hasta 10 min) y bloqueaba todo el servidor, incluido `/estado` y «Nueva conversación». `config.json` tampoco tenía candado. |
 | Las rutas de imagen se reconocen también en Linux/macOS (`/home/...`, `file:///...`) y ya no se cuelan trozos de URLs | La expresión solo aceptaba `C:\...`. |
 | `iniciar.sh` para Linux/macOS (abre el navegador cuando el servidor ya responde) | Solo había `.bat`. |
-| Errores visibles en la página al enviar o adjuntar | Antes, si el servidor fallaba, los botones se quedaban desactivados. |
-| `tests/test_servidor.py`: 24 pruebas con IAs falsas | `python3 -m unittest discover -s tests -v`. Cada protección se comprobó rompiéndola a propósito: las pruebas fallan si se quita. |
+| Errores visibles en la página al enviar, adjuntar, guardar ajustes, borrar y al pedir respuesta | Antes, si el servidor fallaba, los botones se quedaban desactivados o la burbuja salía vacía (p. ej. tras reiniciar el servidor con la pestaña abierta: ahora dice que recargues). Imágenes de más de 20 MB se avisan antes de subirlas. |
+| `tests/test_servidor.py`: 30 pruebas con IAs falsas | `python3 -m unittest discover -s tests -v`. Cada protección se comprobó rompiéndola a propósito: las pruebas fallan si se quita. |
 
 ## No se cambió (decisiones tuyas)
 
@@ -52,8 +53,10 @@ no deje leer la respuesta, y el servidor leía JSON sin mirar quién lo mandaba.
   probé porque gasta tokens reales.
 - **`iniciar.bat` abre el navegador antes de que arranque Python**; a veces la primera carga falla y hay que recargar.
   No lo toqué porque no pude probarlo en Windows.
-- `imagenes_de()` copia a `adjuntos/` cualquier imagen del disco que una IA mencione. Ahora solo se ve desde tu
-  propia página (la clave y el `Host` lo protegen), pero conviene saberlo.
+- `imagenes_de()` copia a `adjuntos/` cualquier imagen del disco que una IA mencione, con su nombre tal cual: si dos
+  respuestas mencionan `out.png` de carpetas distintas, la segunda pisa a la primera. Desde fuera ya no se ve (ver
+  `Sec-Fetch-Site` arriba), pero conviene saberlo.
+- `/modelos?refrescar=1` pedido dos veces a la vez lanza las consultas a `claude`/`agy` por duplicado (no gasta tokens).
 - `adjuntos/` no se vacía al pulsar «Nueva conversación».
 
 ## Lo que está muy bien y se mantuvo

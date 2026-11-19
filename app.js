@@ -165,6 +165,12 @@ async function turno(ia) {
   let final = "";
   try {
     const r = await fetch("/responder", { method: "POST", headers: { "Content-Type": "application/json", ...CLAVE }, body: JSON.stringify({ ia }) });
+    if (!r.ok) {   // p. ej. 403 si el servidor se reinició y esta pestaña tiene la clave vieja
+      const d = await r.json().catch(() => ({}));
+      b.poner("⚠️ " + (d.error || `El servidor respondió ${r.status}.`));
+      b.div.classList.remove("escribiendo");
+      return "";
+    }
     const lector = r.body.getReader(), dec = new TextDecoder();
     let resto = "";
     while (true) {
@@ -225,6 +231,7 @@ async function enviar() {
 async function subir(archivos) {
   for (const f of archivos) {
     if (!f.type.startsWith("image/")) continue;
+    if (f.size > 20_000_000) { alert(`«${f.name}» pesa más de 20 MB.`); continue; }
     const datos = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(f); });
     let nombre;
     try { ({ nombre } = await post("/subir", { nombre: f.name || "captura.png", datos })); }
@@ -371,7 +378,8 @@ $("enviar").onclick = enviar;
 $("debatir").onclick = async () => { bloquear(true); await turnos(["claude", "gemini"]); bloquear(false); };
 $("reiniciar").onclick = async () => {
   if (chat.children.length && !confirm("¿Borrar toda la conversación?")) return;
-  await post("/reiniciar"); chat.innerHTML = "";
+  try { await post("/reiniciar"); chat.innerHTML = ""; }
+  catch (e) { burbuja("Sistema", "⚠️ No se pudo borrar: " + e.message); }
 };
 $("adjuntar").onclick = () => $("archivo").click();
 $("archivo").onchange = e => { subir(e.target.files); e.target.value = ""; };
@@ -533,10 +541,16 @@ function aplicarGuardado(c, delServidor = true) {
 
 $("guardar-ajustes").onclick = async () => {
   const e = leerElegido();
-  const c = await post("/config", {
-    claude_modelo: e.claude, claude_esfuerzo: e.esfuerzo, gemini_modelo: e.gemini,
-    ...Object.fromEntries(CASILLAS.map(id => [id, $(id).checked])),
-  });
+  let c;
+  try {
+    c = await post("/config", {
+      claude_modelo: e.claude, claude_esfuerzo: e.esfuerzo, gemini_modelo: e.gemini,
+      ...Object.fromEntries(CASILLAS.map(id => [id, $(id).checked])),
+    });
+  } catch (err) {
+    $("aj-resumen").textContent = "⚠️ No se guardó: " + err.message;
+    return;
+  }
   aplicarGuardado(c);
   const b = $("guardar-ajustes"); b.textContent = "✓ Guardado";
   setTimeout(() => { b.textContent = "Guardar"; panel.hidden = true; }, 600);

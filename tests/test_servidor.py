@@ -40,7 +40,8 @@ class Base(unittest.TestCase):
     def setUpClass(cls):
         cls.carpeta = TMP / "app"
         cls.carpeta.mkdir(exist_ok=True)
-        shutil.copy(RAIZ / "index.html", cls.carpeta / "index.html")
+        for nombre in ("index.html", "app.js", "estilos-basico.css"):
+            shutil.copy(RAIZ / nombre, cls.carpeta / nombre)
         servidor.CARPETA = cls.carpeta
         servidor.ADJUNTOS = cls.carpeta / "adjuntos"
         servidor.ARCHIVO_CONFIG = cls.carpeta / "config.json"
@@ -119,6 +120,26 @@ class PeticionesDeOtrasPaginas(Base):
     def test_el_historial_no_se_lee_sin_clave(self):
         estado, _, _ = self.pedir("GET", "/estado")
         self.assertEqual(estado, 403)
+
+    def test_skills_y_modelos_tampoco_sin_clave(self):
+        for ruta in ("/skills", "/modelos"):
+            estado, _, _ = self.pedir("GET", ruta)
+            self.assertEqual(estado, 403, ruta)
+
+    def test_la_pagina_y_sus_archivos_se_sirven(self):
+        for ruta in ("/", "/app.js", "/estilos.css"):
+            estado, _, _ = self.pedir("GET", ruta)
+            self.assertEqual(estado, 200, ruta)
+
+    def test_otra_web_no_puede_incrustar_ni_sondear_adjuntos(self):
+        servidor.ADJUNTOS.mkdir(exist_ok=True)
+        (servidor.ADJUNTOS / "captura.png").write_bytes(PNG)
+        for sitio in ("cross-site", "same-site"):     # same-site = 127.0.0.1 en otro puerto
+            estado, _, _ = self.pedir("GET", "/adjuntos/captura.png", cabeceras={"Sec-Fetch-Site": sitio})
+            self.assertEqual(estado, 403, sitio)
+        for sitio in ("same-origin", "none"):          # la propia página, o abrirla en una pestaña
+            estado, datos, _ = self.pedir("GET", "/adjuntos/captura.png", cabeceras={"Sec-Fetch-Site": sitio})
+            self.assertEqual((estado, datos), (200, PNG), sitio)
 
     def test_la_pagina_propia_funciona_con_su_clave(self):
         estado, _, _ = self.pedir("POST", "/mensaje", {"texto": "hola"}, self.propias())
@@ -208,6 +229,21 @@ class Adjuntos(Base):
         estado, _, _ = self.pedir("POST", "/mensaje", crudo=b"{no es json", cabeceras=self.propias())
         self.assertEqual(estado, 400)
 
+    def test_no_se_sale_de_la_carpeta_adjuntos(self):
+        estado, _, _ = self.pedir("GET", "/adjuntos/..%2Fservidor.py")
+        self.assertEqual(estado, 404)
+        servidor.ARCHIVO_CONFIG.write_text("{}")
+        self.pedir("POST", "/mensaje", {"texto": "x", "imagenes": ["../config.json", "../../etc/passwd"]},
+                   self.propias())
+        self.assertEqual(servidor.historial[-1]["imagenes"], [])
+
+    def test_se_reconocen_los_cuatro_formatos(self):
+        self.assertEqual(servidor.tipo_imagen(PNG), ".png")
+        self.assertEqual(servidor.tipo_imagen(b"\xff\xd8\xff\xe0" + b"0" * 20), ".jpg")
+        self.assertEqual(servidor.tipo_imagen(b"GIF89a" + b"0" * 20), ".gif")
+        self.assertEqual(servidor.tipo_imagen(b"RIFF\x10\x00\x00\x00WEBPVP8 "), ".webp")
+        self.assertIsNone(servidor.tipo_imagen(b"<svg onload=alert(1)>"))
+
     def test_solo_se_sirven_imagenes_desde_adjuntos(self):
         servidor.ADJUNTOS.mkdir(exist_ok=True)
         (servidor.ADJUNTOS / "viejo.html").write_text("<script>alert(1)</script>")
@@ -230,6 +266,18 @@ class Concurrencia(Base):
 
 
 class RutasDeImagenes(unittest.TestCase):
+    def test_patron_de_rutas(self):
+        casos = {
+            "ver file:///C:/Users/a/x.png": ["C:/Users/a/x.png"],
+            "en C:\\Users\\a\\y.jpg ok": ["C:\\Users\\a\\y.jpg"],
+            "file:///home/g/z.webp": ["/home/g/z.webp"],
+            "(guardada en /home/g/f.jpeg)": ["/home/g/f.jpeg"],
+            "https://ej.com/i.png": [],
+            "mira /tmp/a b/c.png": [],
+        }
+        for texto, esperado in casos.items():
+            self.assertEqual(servidor.RE_RUTA_IMAGEN.findall(texto), esperado, texto)
+
     def test_reconoce_rutas_de_linux_ademas_de_windows(self):
         carpeta = TMP / "imgs"
         carpeta.mkdir(exist_ok=True)
