@@ -1,15 +1,18 @@
 """
-SupremacyChat: chat grupal local con Claude Code y Antigravity (Gemini).
+SupremacyChat: chat grupal local con Claude Code y Antigravity (Gemini). Versión para Linux.
 Solo usa la biblioteca estándar de Python: no hay que instalar nada con pip.
+Arranque: ./chat-ias.sh iniciar  (o la entrada «Chat IAs» del menú de aplicaciones).
 
 Novedades:
 - Respuestas en vivo (el texto aparece mientras se escribe).
 - Si una IA empieza su mensaje con ❓, la otra espera a que tú contestes.
 - Modelo configurable por IA (se guarda en config.json).
 - Etiquetas de skills y herramientas que usa Claude.
-- Subir imágenes (se guardan en adjuntos/ y las dos IAs pueden abrirlas).
+- Subir imágenes (se guardan en <carpeta de trabajo>/adjuntos y las dos IAs pueden abrirlas).
 - Los estilos están en estilos.css (si no existe, usa estilos-basico.css).
-- Las dos IAs pueden crear y editar archivos dentro de esta carpeta.
+- Las dos IAs crean y editan archivos en la carpeta de trabajo (CHAT_IAS_TRABAJO,
+  por defecto ~/proyectos/chat-ias-trabajo), no en la carpeta del programa: así no
+  pueden tocar servidor.py ni config.json (donde están los permisos).
 """
 
 import base64
@@ -28,12 +31,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote
 
-PUERTO = 8765
-CARPETA = Path(__file__).resolve().parent
-ADJUNTOS = CARPETA / "adjuntos"
+PUERTO = int(os.environ.get("CHAT_IAS_PUERTO", "8765"))
+CARPETA = Path(__file__).resolve().parent                  # el programa (aquí no escriben las IAs)
+TRABAJO = Path(os.environ.get("CHAT_IAS_TRABAJO") or Path.home() / "proyectos" / "chat-ias-trabajo")
+ADJUNTOS = TRABAJO / "adjuntos"                            # dentro de la carpeta de trabajo: las IAs pueden abrirlos
 ARCHIVO_CONFIG = CARPETA / "config.json"
 TIEMPO_MAXIMO = 600          # segundos que esperamos a cada IA
-MAX_HISTORIAL = 15000        # caracteres de historial que se envían (Windows limita la longitud de los comandos)
+# Caracteres de historial que se envían en cada turno (más = más tokens). agy recibe todo el prompt como
+# un solo argumento y Linux no acepta argumentos de más de 128 KiB: 15 000 caracteres quedan muy por debajo.
+MAX_HISTORIAL = 15000
 MAX_CUERPO = 30_000_000      # bytes máximos de una petición (una imagen de ~20 MB en base64)
 # Clave nueva en cada arranque. Va dentro de la página y el servidor la exige en cada petición:
 # sin ella, cualquier web abierta en el navegador podría escribir en el chat y lanzar a las IAs.
@@ -45,7 +51,7 @@ CONFIG_INICIAL = {
     "gemini_modelo": "",
     "claude_puede_editar": True, # True = Claude crea/edita archivos sin preguntarte
     "gemini_puede_editar": True, # True = Gemini crea/edita archivos sin preguntarte
-    "acceso_pc": False,          # True = las dos IAs ven toda tu carpeta de usuario (C:\Users\...)
+    "acceso_pc": False,          # True = las dos IAs ven toda tu carpeta de usuario (~)
     "sin_permisos": False,       # True = ejecutan cualquier comando en tu PC sin preguntar (úsalo con cuidado)
 }
 
@@ -123,16 +129,18 @@ turno = threading.Lock()     # una IA respondiendo a la vez (puede durar minutos
 
 # ---------- utilidades ----------
 
-def buscar(nombre, ruta_windows):
+def buscar(nombre):
+    """En el PATH o en ~/.local/bin, donde instalan claude y agy. Al abrir desde el menú de
+    aplicaciones el PATH a veces no incluye ~/.local/bin."""
     encontrado = shutil.which(nombre)
     if encontrado:
         return encontrado
-    posible = Path(os.path.expandvars(ruta_windows))
-    return str(posible) if posible.exists() else None
+    posible = Path.home() / ".local" / "bin" / nombre
+    return str(posible) if posible.is_file() and os.access(posible, os.X_OK) else None
 
 
-CLAUDE = buscar("claude", r"%USERPROFILE%\.local\bin\claude.exe")
-AGY = buscar("agy", r"%LOCALAPPDATA%\Programs\agy\agy.exe")
+CLAUDE = buscar("claude")
+AGY = buscar("agy")
 
 
 def leer_config():
@@ -211,7 +219,7 @@ def armar_prompt(quien, config):
         texto = "...(mensajes anteriores recortados)...\n\n" + texto[-MAX_HISTORIAL:]
     return (
         f"Estás en SupremacyChat, un chat grupal con el usuario (\"Tú\") y otra IA llamada {otro}. Tú eres {quien}.\n"
-        f"Trabajan juntos en la carpeta {CARPETA}: puedes leer, crear y editar archivos ahí.\n"
+        f"Trabajan juntos en la carpeta {TRABAJO}: puedes leer, crear y editar archivos ahí.\n"
         f"{acceso}{skills}"
         f"Reglas:\n"
         f"- Responde en español, de forma natural, como en un chat.\n"
@@ -230,12 +238,13 @@ def armar_prompt(quien, config):
 def correr(comando, entrada, enviar, interpretar_linea, avisos=None):
     """Lanza el proceso y va pasando cada línea de salida a interpretar_linea.
     Si se pasa la lista avisos, se le agrega lo que el programa escribió en stderr aunque terminara bien."""
+    TRABAJO.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as errores:
         try:
             proc = subprocess.Popen(
                 comando, stdin=subprocess.PIPE if entrada is not None else subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=errores, text=True, encoding="utf-8",
-                errors="replace", cwd=CARPETA, bufsize=1,
+                errors="replace", cwd=TRABAJO, bufsize=1,
             )
         except OSError as e:
             return f"No pude abrir el programa: {e}"
@@ -424,8 +433,8 @@ TIPOS = {".css": "text/css", ".js": "text/javascript", ".png": "image/png", ".jp
 
 
 EXT_IMAGEN = (".png", ".jpg", ".jpeg", ".gif", ".webp")
-# Rutas de Windows (C:\...) y de Linux/macOS (/home/...), con o sin "file://".
-RE_RUTA_IMAGEN = re.compile(r"(?:file:///(?=[A-Za-z]:)|file://|(?<![\w/:.]))((?:[A-Za-z]:[\\/]|/(?!/))[^\s()<>\"'`\]\[]+?\.(?:png|jpe?g|gif|webp))", re.I)
+# Rutas absolutas de Linux (/home/...), con o sin "file://", que no estén dentro de una URL.
+RE_RUTA_IMAGEN = re.compile(r"(?:file://|(?<![\w/:.]))(/(?!/)[^\s()<>\"'`\]\[]+?\.(?:png|jpe?g|gif|webp))", re.I)
 
 
 def tipo_imagen(datos):
@@ -450,7 +459,7 @@ def imagenes_de(texto):
         try:
             if not origen.is_file() or origen.suffix.lower() not in EXT_IMAGEN:
                 continue
-            ADJUNTOS.mkdir(exist_ok=True)
+            ADJUNTOS.mkdir(parents=True, exist_ok=True)
             nombre = re.sub(r"[^\w.\-]", "_", origen.name)
             if (ADJUNTOS / nombre).resolve() != origen.resolve():
                 shutil.copyfile(origen, ADJUNTOS / nombre)
@@ -469,11 +478,12 @@ RESPALDO_CLAUDE = [{"id": a, "nombre": a.capitalize(), "desc": "alias"} for a in
 def _pedir_modelos_claude():
     """Pregunta a Claude Code qué modelos tiene tu cuenta, con el mismo 'initialize' que usa el Agent SDK.
     No gasta tokens: no se envía ningún mensaje al modelo."""
+    TRABAJO.mkdir(parents=True, exist_ok=True)
     try:
         proc = subprocess.Popen(
             [CLAUDE, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-            encoding="utf-8", errors="replace", cwd=CARPETA)
+            encoding="utf-8", errors="replace", cwd=TRABAJO)
     except OSError:
         return []
     vigilante = threading.Timer(45, proc.kill)
@@ -697,7 +707,7 @@ class Manejador(BaseHTTPRequestHandler):
                 raise ErrorPeticion(400, "Solo se aceptan imágenes PNG, JPG, GIF o WebP.")
             base = re.sub(r"[^\w.\-]", "_", Path(str(datos.get("nombre", "imagen"))).stem)[:80] or "imagen"
             nombre = f"{int(time.time() * 1000)}_{base}{extension}"
-            ADJUNTOS.mkdir(exist_ok=True)
+            ADJUNTOS.mkdir(parents=True, exist_ok=True)
             (ADJUNTOS / nombre).write_bytes(binario)
             self._json({"nombre": nombre})
         elif ruta == "/config":
@@ -763,10 +773,20 @@ class Manejador(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print("SupremacyChat")
+    TRABAJO.mkdir(parents=True, exist_ok=True)
+    try:
+        servidor = ThreadingHTTPServer(("127.0.0.1", PUERTO), Manejador)
+    except OSError as e:
+        raise SystemExit(f"No pude abrir el puerto {PUERTO}: {e}. ¿Ya hay otro chat abierto?")
+    print("SupremacyChat", flush=True)
     print(f"  Claude Code: {'OK - ' + CLAUDE if CLAUDE else 'NO ENCONTRADO'}")
     print(f"  Antigravity (agy): {'OK - ' + AGY if AGY else 'NO ENCONTRADO'}")
-    print(f"  Estilos: {'estilos.css' if (CARPETA / 'estilos.css').exists() else 'estilos-basico.css'}")
-    print(f"\nAbre en tu navegador: http://localhost:{PUERTO}")
-    print("Para apagarlo, cierra esta ventana o pulsa Ctrl + C.\n")
-    ThreadingHTTPServer(("127.0.0.1", PUERTO), Manejador).serve_forever()
+    print(f"  Carpeta de trabajo de las IAs: {TRABAJO}")
+    print(f"\nAbre en tu navegador: http://127.0.0.1:{PUERTO}")
+    print("Para apagarlo: ./chat-ias.sh detener (o Ctrl + C si lo arrancaste a mano).\n", flush=True)
+    try:
+        servidor.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        servidor.server_close()

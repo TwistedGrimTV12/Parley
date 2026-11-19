@@ -1,0 +1,137 @@
+"""Pruebas de chat-ias.sh (iniciar / detener / estado) con un servidor de verdad pero IAs y navegador falsos."""
+
+import http.client
+import os
+import socket
+import subprocess
+import tempfile
+import time
+import unittest
+import urllib.request
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+SCRIPT = RAIZ / "chat-ias.sh"
+
+
+def puerto_libre():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Lanzador(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="chat-ias-lanzador-"))
+        (self.tmp / "home").mkdir()
+        bin_ = self.tmp / "bin"
+        bin_.mkdir()
+        self.abiertas = self.tmp / "navegador.txt"
+        navegador = bin_ / "navegador-falso"
+        navegador.write_text(f"#!/bin/sh\necho \"$1\" >> {self.abiertas}\n")
+        navegador.chmod(0o755)
+        self.puerto = puerto_libre()
+        self.env = dict(
+            os.environ, HOME=str(self.tmp / "home"), PATH=f"{bin_}:/usr/bin:/bin",
+            CHAT_IAS_PUERTO=str(self.puerto), CHAT_IAS_ESTADO=str(self.tmp / "estado"),
+            CHAT_IAS_TRABAJO=str(self.tmp / "trabajo"), CHAT_IAS_NAVEGADOR=str(navegador),
+            CHAT_IAS_SIN_AVISOS="1")
+        self.url = f"http://127.0.0.1:{self.puerto}/"
+
+    def tearDown(self):
+        self.correr("detener")
+
+    def correr(self, orden):
+        return subprocess.run(["sh", str(SCRIPT), orden], env=self.env, capture_output=True, text=True, timeout=30)
+
+    def responde(self):
+        try:
+            return urllib.request.urlopen(self.url, timeout=1).status == 200
+        except OSError:
+            return False
+
+    def pid(self):
+        return int((self.tmp / "estado" / "servidor.pid").read_text())
+
+    def esperar_navegador(self, veces):
+        for _ in range(50):
+            if self.abiertas.exists() and len(self.abiertas.read_text().split()) >= veces:
+                break
+            time.sleep(0.1)
+        return self.abiertas.read_text().split() if self.abiertas.exists() else []
+
+    def test_iniciar_arranca_el_servidor_y_abre_el_navegador(self):
+        r = self.correr("iniciar")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(self.responde())
+        self.assertEqual(self.esperar_navegador(1), [self.url])
+        self.assertIn("En marcha", self.correr("estado").stdout)
+        self.assertTrue((self.tmp / "trabajo").is_dir(), "crea la carpeta de trabajo")
+
+    def test_iniciar_dos_veces_no_arranca_otro_servidor(self):
+        self.correr("iniciar")
+        primero = self.pid()
+        r = self.correr("iniciar")
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(self.pid(), primero)
+        self.assertEqual(self.esperar_navegador(2), [self.url, self.url])
+
+    def test_detener_apaga_y_libera_el_puerto(self):
+        self.correr("iniciar")
+        pid = self.pid()
+        r = self.correr("detener")
+        self.assertEqual(r.returncode, 0)
+        self.assertFalse(self.responde())
+        self.assertFalse(Path(f"/proc/{pid}").exists())
+        self.assertFalse((self.tmp / "estado" / "servidor.pid").exists())
+        self.assertIn("Apagado", self.correr("estado").stdout)
+
+    def test_detener_tambien_corta_a_la_ia_que_estaba_respondiendo(self):
+        # agy falso que se queda «pensando»: apunta su pid y espera un minuto
+        agy = self.tmp / "bin" / "agy"
+        agy.write_text(f"#!/bin/sh\necho $$ > {self.tmp}/agy.pid\nexec sleep 60\n")
+        agy.chmod(0o755)
+        self.correr("iniciar")
+        pagina = urllib.request.urlopen(self.url, timeout=2).read().decode()
+        clave = pagina.split('name="chat-token" content="', 1)[1].split('"', 1)[0]
+        c = http.client.HTTPConnection("127.0.0.1", self.puerto, timeout=5)
+        c.request("POST", "/responder", body=b'{"ia": "gemini"}',
+                  headers={"X-Chat-Token": clave, "Content-Type": "application/json"})
+        for _ in range(50):
+            if (self.tmp / "agy.pid").exists():
+                break
+            time.sleep(0.1)
+        hijo = int((self.tmp / "agy.pid").read_text())
+        self.assertTrue(Path(f"/proc/{hijo}").exists())
+        self.correr("detener")
+        c.close()
+        time.sleep(0.3)
+        estado = Path(f"/proc/{hijo}/stat")
+        self.assertTrue(not estado.exists() or estado.read_text().split()[2] == "Z", "agy sigue vivo")
+
+    def test_un_pid_viejo_tras_reiniciar_el_equipo_no_impide_arrancar(self):
+        estado = self.tmp / "estado"
+        estado.mkdir()
+        (estado / "servidor.pid").write_text(str(os.getpid()))   # existe, pero no es nuestro servidor
+        r = self.correr("iniciar")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(self.responde())
+        self.assertNotEqual(self.pid(), os.getpid())
+
+    def test_si_otro_programa_usa_el_puerto_avisa_y_no_abre_nada(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", self.puerto))
+            s.listen()
+            r = self.correr("iniciar")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("ocupado", r.stdout + r.stderr)
+        self.assertFalse(self.abiertas.exists())
+
+    def test_detener_sin_nada_en_marcha_no_falla(self):
+        r = self.correr("detener")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("no estaba en marcha", r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

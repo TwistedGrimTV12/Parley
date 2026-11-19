@@ -1,0 +1,108 @@
+#!/bin/sh
+# Abre y cierra SupremacyChat en Linux.
+#   chat-ias.sh iniciar   arranca el servidor en segundo plano (si no lo estaba) y abre el navegador
+#   chat-ias.sh detener   lo apaga, junto con cualquier IA que estuviera respondiendo
+#   chat-ias.sh estado    dice si está en marcha
+# Variables (sobre todo para las pruebas): CHAT_IAS_PUERTO, CHAT_IAS_ESTADO, CHAT_IAS_TRABAJO,
+# CHAT_IAS_NAVEGADOR, CHAT_IAS_SIN_AVISOS.
+set -u
+
+RAIZ=$(cd "$(dirname "$0")" && pwd)
+PUERTO=${CHAT_IAS_PUERTO:-8765}
+ESTADO=${CHAT_IAS_ESTADO:-${XDG_STATE_HOME:-$HOME/.local/state}/chat-ias}
+PIDF=$ESTADO/servidor.pid
+LOG=$ESTADO/servidor.log
+URL=http://127.0.0.1:$PUERTO/
+# Desde el menú de aplicaciones el PATH a veces no trae ~/.local/bin, donde están claude y agy.
+PATH="$HOME/.local/bin:$PATH"
+export PATH CHAT_IAS_PUERTO="$PUERTO"
+
+avisar() {
+  echo "$1"
+  if [ -z "${CHAT_IAS_SIN_AVISOS:-}" ] && command -v notify-send >/dev/null 2>&1; then
+    notify-send -a "Chat IAs" "Chat IAs" "$1" 2>/dev/null || true
+  fi
+}
+
+# El pid guardado sigue vivo y es de verdad nuestro servidor (tras reiniciar el equipo
+# el número puede pertenecer a otro programa).
+pid_vivo() {
+  [ -f "$PIDF" ] || return 1
+  pid=$(cat "$PIDF" 2>/dev/null)
+  case $pid in '' | *[!0-9]*) return 1 ;; esac
+  [ -r "/proc/$pid/cmdline" ] || return 1
+  tr '\0' ' ' <"/proc/$pid/cmdline" | grep -qF "$RAIZ/servidor.py"
+}
+
+responde() {
+  python3 -c "import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=0.5)" "$URL" >/dev/null 2>&1
+}
+
+puerto_ocupado() {
+  python3 -c "import socket, sys; s = socket.socket(); s.settimeout(0.3); sys.exit(s.connect_ex(('127.0.0.1', int(sys.argv[1]))) != 0)" "$PUERTO"
+}
+
+navegador() {
+  if [ -n "${CHAT_IAS_NAVEGADOR:-}" ]; then echo "$CHAT_IAS_NAVEGADOR"; return; fi
+  for n in brave-origin brave firefox xdg-open; do
+    if command -v "$n" >/dev/null 2>&1; then echo "$n"; return; fi
+  done
+}
+
+abrir() {
+  n=$(navegador)
+  if [ -z "$n" ]; then avisar "Abre $URL en tu navegador."; return; fi
+  setsid "$n" "$URL" >/dev/null 2>&1 </dev/null &
+}
+
+iniciar() {
+  mkdir -p "$ESTADO"
+  if pid_vivo; then abrir; return 0; fi
+  rm -f "$PIDF"
+  if puerto_ocupado; then
+    avisar "El puerto $PUERTO está ocupado por otro programa. No arranqué el chat."
+    return 1
+  fi
+  cd "$RAIZ" || return 1
+  # setsid: grupo de procesos propio, para poder apagar luego el servidor y las IAs que haya lanzado.
+  setsid python3 "$RAIZ/servidor.py" >>"$LOG" 2>&1 </dev/null &
+  echo $! >"$PIDF"
+  i=0
+  while [ $i -lt 100 ]; do
+    responde && break
+    pid_vivo || break
+    i=$((i + 1)); sleep 0.1
+  done
+  if ! responde; then
+    avisar "El chat no arrancó. Detalles en $LOG"
+    rm -f "$PIDF"
+    return 1
+  fi
+  abrir
+}
+
+detener() {
+  if ! pid_vivo; then
+    rm -f "$PIDF"
+    avisar "El chat no estaba en marcha."
+    return 0
+  fi
+  pid=$(cat "$PIDF")
+  kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
+  i=0
+  while [ $i -lt 30 ] && kill -0 "$pid" 2>/dev/null; do i=$((i + 1)); sleep 0.1; done
+  kill -0 "$pid" 2>/dev/null && kill -KILL -- "-$pid" 2>/dev/null
+  rm -f "$PIDF"
+  avisar "Chat apagado."
+}
+
+estado() {
+  if pid_vivo; then echo "En marcha: $URL (pid $(cat "$PIDF"))"; else echo "Apagado."; fi
+}
+
+case "${1:-}" in
+  iniciar) iniciar ;;
+  detener) detener ;;
+  estado) estado ;;
+  *) echo "Uso: $0 iniciar|detener|estado" >&2; exit 2 ;;
+esac

@@ -43,11 +43,14 @@ class Base(unittest.TestCase):
         for nombre in ("index.html", "app.js", "estilos-basico.css"):
             shutil.copy(RAIZ / nombre, cls.carpeta / nombre)
         servidor.CARPETA = cls.carpeta
-        servidor.ADJUNTOS = cls.carpeta / "adjuntos"
+        servidor.TRABAJO = TMP / "trabajo"
+        servidor.ADJUNTOS = servidor.TRABAJO / "adjuntos"
         servidor.ARCHIVO_CONFIG = cls.carpeta / "config.json"
-        # agy falso que tarda un poco: sirve para comprobar que el servidor no se bloquea entero.
+        # agy falso que tarda un poco (para ver que el servidor no se bloquea entero)
+        # y apunta en qué carpeta lo lanzaron y con qué prompt.
         servidor.AGY = programa_falso(
-            "agy", "sleep 1.5\necho '{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"hola\"}}'\n")
+            "agy", f"pwd > {TMP}/agy-cwd.txt\nfor a; do ultimo=$a; done\nprintf '%s' \"$ultimo\" > {TMP}/agy-prompt.txt\n"
+            "sleep 1.5\necho '{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"hola\"}}'\n")
         servidor.CLAUDE = programa_falso("claude", "cat >/dev/null\necho '{\"type\":\"result\",\"result\":\"hola\"}'\n")
         cls.srv = servidor.ThreadingHTTPServer(("127.0.0.1", 0), servidor.Manejador)
         cls.puerto = cls.srv.server_address[1]
@@ -265,12 +268,42 @@ class Concurrencia(Base):
         self.assertEqual(servidor.historial[-1]["texto"], "hola")
 
 
+class CarpetaDeTrabajo(Base):
+    """Las IAs trabajan en su propia carpeta, no en la del programa (donde está config.json)."""
+
+    def test_las_ias_se_lanzan_en_la_carpeta_de_trabajo_y_se_crea_sola(self):
+        shutil.rmtree(servidor.TRABAJO, ignore_errors=True)
+        self.pedir("POST", "/mensaje", {"texto": "hola"}, self.propias())
+        self.pedir("POST", "/responder", {"ia": "gemini"}, self.propias())
+        self.assertEqual((TMP / "agy-cwd.txt").read_text().strip(), str(servidor.TRABAJO))
+        prompt = (TMP / "agy-prompt.txt").read_text()
+        self.assertIn(f"Trabajan juntos en la carpeta {servidor.TRABAJO}", prompt)
+        self.assertNotIn(str(self.carpeta), prompt)
+
+    def test_la_configuracion_no_esta_dentro_de_la_carpeta_de_trabajo(self):
+        self.assertFalse(servidor.ARCHIVO_CONFIG.resolve().is_relative_to(servidor.TRABAJO.resolve()))
+
+    def test_los_adjuntos_si_estan_dentro_para_que_las_ias_los_abran(self):
+        self.assertTrue(servidor.ADJUNTOS.resolve().is_relative_to(servidor.TRABAJO.resolve()))
+
+
+class Programas(unittest.TestCase):
+    def test_encuentra_claude_y_agy_en_local_bin_aunque_no_esten_en_el_path(self):
+        local_bin = TMP / "home" / ".local" / "bin"
+        local_bin.mkdir(parents=True, exist_ok=True)
+        falso = local_bin / "programa-solo-en-local-bin"
+        falso.write_text("#!/bin/sh\n")
+        falso.chmod(0o755)
+        self.assertEqual(servidor.buscar("programa-solo-en-local-bin"), str(falso))
+        self.assertIsNone(servidor.buscar("programa-que-no-existe-en-ningun-sitio"))
+
+
 class RutasDeImagenes(unittest.TestCase):
     def test_patron_de_rutas(self):
         casos = {
-            "ver file:///C:/Users/a/x.png": ["C:/Users/a/x.png"],
-            "en C:\\Users\\a\\y.jpg ok": ["C:\\Users\\a\\y.jpg"],
             "file:///home/g/z.webp": ["/home/g/z.webp"],
+            "guardada en /tmp/salida/dibujo.PNG.": ["/tmp/salida/dibujo.PNG"],
+            "en C:\\Users\\a\\y.jpg ok": [],
             "(guardada en /home/g/f.jpeg)": ["/home/g/f.jpeg"],
             "https://ej.com/i.png": [],
             "mira /tmp/a b/c.png": [],
@@ -278,7 +311,7 @@ class RutasDeImagenes(unittest.TestCase):
         for texto, esperado in casos.items():
             self.assertEqual(servidor.RE_RUTA_IMAGEN.findall(texto), esperado, texto)
 
-    def test_reconoce_rutas_de_linux_ademas_de_windows(self):
+    def test_reconoce_rutas_de_linux(self):
         carpeta = TMP / "imgs"
         carpeta.mkdir(exist_ok=True)
         (carpeta / "dibujo.png").write_bytes(PNG)
