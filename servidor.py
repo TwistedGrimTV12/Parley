@@ -13,10 +13,12 @@ Novedades:
 """
 
 import base64
+import binascii
 import difflib
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -32,6 +34,10 @@ ADJUNTOS = CARPETA / "adjuntos"
 ARCHIVO_CONFIG = CARPETA / "config.json"
 TIEMPO_MAXIMO = 600          # segundos que esperamos a cada IA
 MAX_HISTORIAL = 15000        # caracteres de historial que se envían (Windows limita la longitud de los comandos)
+MAX_CUERPO = 30_000_000      # bytes máximos de una petición (una imagen de ~20 MB en base64)
+# Clave nueva en cada arranque. Va dentro de la página y el servidor la exige en cada petición:
+# sin ella, cualquier web abierta en el navegador podría escribir en el chat y lanzar a las IAs.
+CLAVE = secrets.token_urlsafe(32)
 
 CONFIG_INICIAL = {
     "claude_modelo": "",         # vacío = el modelo por defecto de tu cuenta
@@ -39,7 +45,7 @@ CONFIG_INICIAL = {
     "gemini_modelo": "",
     "claude_puede_editar": True, # True = Claude crea/edita archivos sin preguntarte
     "gemini_puede_editar": True, # True = Gemini crea/edita archivos sin preguntarte
-    "acceso_pc": True,           # True = las dos IAs ven toda tu carpeta de usuario (C:\Users\...)
+    "acceso_pc": False,          # True = las dos IAs ven toda tu carpeta de usuario (C:\Users\...)
     "sin_permisos": False,       # True = ejecutan cualquier comando en tu PC sin preguntar (úsalo con cuidado)
 }
 
@@ -111,7 +117,8 @@ def skills_en(texto):
 
 
 historial = []               # {"autor", "texto", "chips": [...], "imagenes": [...], "modelo"}
-candado = threading.Lock()
+candado = threading.Lock()   # protege historial y config.json (se suelta enseguida)
+turno = threading.Lock()     # una IA respondiendo a la vez (puede durar minutos)
 
 
 # ---------- utilidades ----------
@@ -137,12 +144,37 @@ def leer_config():
     return config
 
 
+ESFUERZOS_VALIDOS = ("", "low", "medium", "high", "xhigh", "max")
+# IDs de modelo: letras, números y . _ - : / [ ]  (y nunca empiezan por "-", que agy/claude leerían como opción)
+RE_MODELO = re.compile(r"^(?:[\w.:/\[\]][\w.\-:/\[\]]{0,99})?$")
+
+
+def validar_config(nueva):
+    """Devuelve un texto con el problema, o None si todo está bien."""
+    if not isinstance(nueva, dict):
+        return "Se esperaba un objeto JSON."
+    for clave, valor in nueva.items():
+        if clave not in CONFIG_INICIAL:
+            continue
+        if isinstance(CONFIG_INICIAL[clave], bool):
+            if not isinstance(valor, bool):
+                return f"«{clave}» tiene que ser true o false."
+        elif not isinstance(valor, str):
+            return f"«{clave}» tiene que ser texto."
+        elif clave == "claude_esfuerzo" and valor not in ESFUERZOS_VALIDOS:
+            return f"Esfuerzo desconocido: {valor!r}."
+        elif clave.endswith("_modelo") and not RE_MODELO.match(valor):
+            return f"ID de modelo no válido: {valor!r}."
+    return None
+
+
 def guardar_config(nueva):
-    config = leer_config()
-    for clave in CONFIG_INICIAL:
-        if clave in nueva:
-            config[clave] = nueva[clave]
-    ARCHIVO_CONFIG.write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
+    with candado:
+        config = leer_config()
+        for clave in CONFIG_INICIAL:
+            if clave in nueva:
+                config[clave] = nueva[clave]
+        ARCHIVO_CONFIG.write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
     return config
 
 
@@ -160,13 +192,15 @@ def armar_prompt(quien, config):
         )
     else:
         skills = ""
+    with candado:
+        mensajes = list(historial)
     # Si el último mensaje del usuario menciona /skills (en cualquier parte), se lo decimos a la IA.
-    ultimo = next((m for m in reversed(historial) if m["autor"] == "Tú"), None)
+    ultimo = next((m for m in reversed(mensajes) if m["autor"] == "Tú"), None)
     for elegida in skills_en(ultimo["texto"] if ultimo else ""):
         skills += (f"En su último mensaje el usuario invocó la skill \"{elegida['nombre']}\" con /. "
                    f"Úsala para responder: lee primero sus instrucciones en {elegida['ruta']} y síguelas.\n")
     lineas = []
-    for m in historial:
+    for m in mensajes:
         linea = f"[{m['autor']}]: {m['texto']}"
         if m.get("imagenes"):
             rutas = ", ".join(str(ADJUNTOS / n) for n in m["imagenes"])
@@ -390,7 +424,21 @@ TIPOS = {".css": "text/css", ".js": "text/javascript", ".png": "image/png", ".jp
 
 
 EXT_IMAGEN = (".png", ".jpg", ".jpeg", ".gif", ".webp")
-RE_RUTA_IMAGEN = re.compile(r"(?:file:///)?([A-Za-z]:[\\/][^\s()<>\"'`\]\[]+?\.(?:png|jpe?g|gif|webp))", re.I)
+# Rutas de Windows (C:\...) y de Linux/macOS (/home/...), con o sin "file://".
+RE_RUTA_IMAGEN = re.compile(r"(?:file:///(?=[A-Za-z]:)|file://|(?<![\w/:.]))((?:[A-Za-z]:[\\/]|/(?!/))[^\s()<>\"'`\]\[]+?\.(?:png|jpe?g|gif|webp))", re.I)
+
+
+def tipo_imagen(datos):
+    """Extensión según los primeros bytes (no según el nombre que mande el navegador)."""
+    if datos.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if datos.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if datos.startswith((b"GIF87a", b"GIF89a")):
+        return ".gif"
+    if datos[:4] == b"RIFF" and datos[8:12] == b"WEBP":
+        return ".webp"
+    return None
 
 
 def imagenes_de(texto):
@@ -502,86 +550,172 @@ def todos_los_modelos(refrescar=False):
     return res
 
 
+class ErrorPeticion(Exception):
+    def __init__(self, codigo, mensaje):
+        super().__init__(mensaje)
+        self.codigo = codigo
+
+
+# Cabeceras de seguridad para todo lo que sirve el chat.
+# CSP: solo scripts y estilos propios (nada en línea ni de fuera) y la página no se puede meter en un marco
+# de otra web (así nadie te engaña para pulsar «Sin restricciones» sin verlo).
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
+       "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+
 class Manejador(BaseHTTPRequestHandler):
+    def _cabeceras_seguridad(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cache-Control", "no-store")
+
     def _json(self, datos, codigo=200):
         cuerpo = json.dumps(datos, ensure_ascii=False).encode("utf-8")
         self.send_response(codigo)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(cuerpo)))
+        self._cabeceras_seguridad()
         self.end_headers()
         self.wfile.write(cuerpo)
 
-    def _archivo(self, ruta):
-        if not ruta.is_file():
-            return self.send_error(404)
-        cuerpo = ruta.read_bytes()
+    def _error(self, codigo, mensaje):
+        self._json({"error": mensaje}, codigo)
+
+    def _archivo(self, ruta, cuerpo=None):
+        if cuerpo is None:
+            if not ruta.is_file():
+                return self._error(404, "No existe.")
+            cuerpo = ruta.read_bytes()
         self.send_response(200)
         tipo = TIPOS.get(ruta.suffix.lower(), "application/octet-stream")
         self.send_header("Content-Type", tipo + ("; charset=utf-8" if tipo.startswith("text") else ""))
         self.send_header("Content-Length", str(len(cuerpo)))
-        self.send_header("Cache-Control", "no-store")
+        self._cabeceras_seguridad()
         self.end_headers()
         self.wfile.write(cuerpo)
 
+    # ----- quién puede hablar con el servidor -----
+
+    def _host_valido(self):
+        """Solo 127.0.0.1 o localhost con nuestro puerto. Frena el «DNS rebinding»: un dominio ajeno
+        que el atacante hace apuntar a 127.0.0.1 para leer el chat desde su web."""
+        return self.headers.get("Host", "") in (f"127.0.0.1:{PUERTO}", f"localhost:{PUERTO}")
+
+    def _autorizado(self):
+        """La petición viene de nuestra propia página: trae la clave y, si el navegador dice su origen,
+        es el nuestro. Una cabecera propia (X-Chat-Token) además obliga al navegador a pedir permiso
+        antes de enviar desde otra web, y este servidor nunca lo concede."""
+        origen = self.headers.get("Origin")
+        if origen is not None and origen not in (f"http://127.0.0.1:{PUERTO}", f"http://localhost:{PUERTO}"):
+            return False
+        return secrets.compare_digest(self.headers.get("X-Chat-Token", ""), CLAVE)
+
     def _leer(self):
-        largo = int(self.headers.get("Content-Length", 0))
-        return json.loads(self.rfile.read(largo) or b"{}")
+        try:
+            largo = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            raise ErrorPeticion(400, "Content-Length no válido.")
+        if largo < 0:
+            raise ErrorPeticion(400, "Content-Length no válido.")
+        if largo > MAX_CUERPO:
+            self.close_connection = True     # no leemos el cuerpo: cerramos al terminar
+            raise ErrorPeticion(413, "La petición es demasiado grande.")
+        try:
+            datos = json.loads(self.rfile.read(largo) or b"{}")
+        except ValueError:
+            raise ErrorPeticion(400, "El cuerpo no es JSON válido.")
+        if not isinstance(datos, dict):
+            raise ErrorPeticion(400, "Se esperaba un objeto JSON.")
+        return datos
+
+    # ----- rutas -----
 
     def do_GET(self):
+        if not self._host_valido():
+            return self._error(403, "Nombre de servidor no permitido.")
         ruta = unquote(self.path.split("?")[0])
         if ruta in ("/", "/index.html"):
-            self._archivo(CARPETA / "index.html")
+            pagina = (CARPETA / "index.html").read_text(encoding="utf-8").replace("__CHAT_TOKEN__", CLAVE)
+            self._archivo(CARPETA / "index.html", pagina.encode("utf-8"))
+        elif ruta == "/app.js":
+            self._archivo(CARPETA / "app.js")
         elif ruta == "/estilos.css":
             propio = CARPETA / "estilos.css"
             self._archivo(propio if propio.exists() else CARPETA / "estilos-basico.css")
         elif ruta.startswith("/adjuntos/"):
             nombre = Path(ruta).name            # evita salir de la carpeta adjuntos
+            if Path(nombre).suffix.lower() not in EXT_IMAGEN:
+                return self._error(404, "No existe.")   # en adjuntos solo se sirven imágenes
             self._archivo(ADJUNTOS / nombre)
+        elif ruta not in ("/estado", "/skills", "/modelos"):
+            self._error(404, "No existe.")
+        elif not self._autorizado():
+            self._error(403, "Falta la clave de esta sesión. Recarga la página del chat.")
         elif ruta == "/estado":
-            self._json({"claude": bool(CLAUDE), "gemini": bool(AGY), "historial": historial, "config": leer_config()})
+            with candado:
+                copia = list(historial)
+            self._json({"claude": bool(CLAUDE), "gemini": bool(AGY), "historial": copia, "config": leer_config()})
         elif ruta == "/skills":
             self._json({"skills": [{k: s[k] for k in ("nombre", "descripcion", "origen")} for s in INFO_SKILLS]})
-        elif ruta == "/modelos":
+        else:   # /modelos
             self._json(todos_los_modelos(refrescar="refrescar=1" in self.path))
-        else:
-            self.send_error(404)
 
     def do_POST(self):
-        ruta = self.path.split("?")[0]
+        if not self._host_valido():
+            return self._error(403, "Nombre de servidor no permitido.")
+        if not self._autorizado():
+            return self._error(403, "Falta la clave de esta sesión. Recarga la página del chat.")
+        try:
+            self._post(self.path.split("?")[0], self._leer())
+        except ErrorPeticion as e:
+            self._error(e.codigo, str(e))
+
+    def _post(self, ruta, datos):
         if ruta == "/mensaje":
-            datos = self._leer()
             texto = str(datos.get("texto", "")).strip()
-            imagenes = [Path(n).name for n in datos.get("imagenes", []) if (ADJUNTOS / Path(n).name).exists()]
+            lista = datos.get("imagenes", [])
+            if not isinstance(lista, list):
+                raise ErrorPeticion(400, "«imagenes» tiene que ser una lista.")
+            imagenes = [Path(str(n)).name for n in lista if (ADJUNTOS / Path(str(n)).name).exists()]
             if texto or imagenes:
                 with candado:
                     historial.append({"autor": "Tú", "texto": texto, "imagenes": imagenes, "chips": []})
             self._json({"ok": True})
         elif ruta == "/subir":
-            datos = self._leer()
+            contenido = str(datos.get("datos", "")).split(",", 1)[-1]   # quita el "data:image/png;base64,"
+            try:
+                binario = base64.b64decode(contenido, validate=True)
+            except (binascii.Error, ValueError):
+                raise ErrorPeticion(400, "La imagen no llegó bien (base64 no válido).")
+            extension = tipo_imagen(binario)
+            if not extension:
+                raise ErrorPeticion(400, "Solo se aceptan imágenes PNG, JPG, GIF o WebP.")
+            base = re.sub(r"[^\w.\-]", "_", Path(str(datos.get("nombre", "imagen"))).stem)[:80] or "imagen"
+            nombre = f"{int(time.time() * 1000)}_{base}{extension}"
             ADJUNTOS.mkdir(exist_ok=True)
-            nombre = re.sub(r"[^\w.\-]", "_", Path(str(datos.get("nombre", "imagen.png"))).name)
-            nombre = f"{int(time.time() * 1000)}_{nombre}"
-            contenido = str(datos.get("datos", ""))
-            contenido = contenido.split(",", 1)[-1]          # quita el "data:image/png;base64,"
-            (ADJUNTOS / nombre).write_bytes(base64.b64decode(contenido))
+            (ADJUNTOS / nombre).write_bytes(binario)
             self._json({"nombre": nombre})
         elif ruta == "/config":
-            self._json(guardar_config(self._leer()))
+            problema = validar_config(datos)
+            if problema:
+                raise ErrorPeticion(400, problema)
+            self._json(guardar_config(datos))
         elif ruta == "/reiniciar":
             with candado:
                 historial.clear()
             self._json({"ok": True})
         elif ruta == "/responder":
-            self._responder(self._leer())
+            self._responder(datos)
         else:
-            self.send_error(404)
+            raise ErrorPeticion(404, "No existe.")
 
     def _responder(self, datos):
         """Responde en vivo: una línea JSON por cada trozo de texto o herramienta."""
         quien = "Claude" if datos.get("ia") == "claude" else "Gemini"
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
-        self.send_header("Cache-Control", "no-store")
+        self._cabeceras_seguridad()
         self.end_headers()
         chips = []
 
@@ -594,7 +728,8 @@ class Manejador(BaseHTTPRequestHandler):
             except OSError:
                 pass  # el navegador se cerró; seguimos para guardar el historial
 
-        with candado:
+        # Una IA a la vez; mientras tanto el resto del servidor (estado, mensajes, ajustes) sigue respondiendo.
+        with turno:
             config = leer_config()
             pedido = config.get(f"{quien.lower()}_modelo") or "por defecto"
             esfuerzo = ESFUERZOS.get(config.get("claude_esfuerzo", "")) if quien == "Claude" else ""
@@ -602,9 +737,9 @@ class Manejador(BaseHTTPRequestHandler):
             enviar({"t": "inicio", "modelo": pedido + extra})
             real = None
             if quien == "Claude" and not CLAUDE:
-                texto, error = "", "No encuentro Claude Code. Revisa que `claude --version` funcione en CMD."
+                texto, error = "", "No encuentro Claude Code. Revisa que `claude --version` funcione en una terminal."
             elif quien == "Gemini" and not AGY:
-                texto, error = "", "No encuentro Antigravity CLI (agy). Revisa que `agy --version` funcione en CMD."
+                texto, error = "", "No encuentro Antigravity CLI (agy). Revisa que `agy --version` funcione en una terminal."
             else:
                 funcion = responder_claude if quien == "Claude" else responder_gemini
                 texto, error, real = funcion(config, enviar)
@@ -613,8 +748,9 @@ class Manejador(BaseHTTPRequestHandler):
             # "✓" = el modelo lo confirmó la propia IA; sin ✓ es solo el que pediste.
             modelo = (f"✓ {real}" if real else pedido) + extra
             imagenes = imagenes_de(texto)
-            historial.append({"autor": quien, "texto": texto, "chips": chips, "modelo": modelo,
-                              "modelo_real": bool(real), "imagenes": imagenes})
+            with candado:
+                historial.append({"autor": quien, "texto": texto, "chips": chips, "modelo": modelo,
+                                  "modelo_real": bool(real), "imagenes": imagenes})
         enviar({"t": "fin", "texto": texto, "modelo": modelo, "real": bool(real), "imagenes": imagenes,
                 "error": bool(error and texto.startswith("⚠️"))})
 

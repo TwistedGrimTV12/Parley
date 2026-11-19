@@ -1,0 +1,64 @@
+# Cambios sobre chat-ias-v2 (revisión de seguridad)
+
+Revisado por Claude Code y Antigravity (cada uno por su cuenta, luego comparado).
+El primer commit es tu versión tal cual; el resto son los cambios, para que veas el diff exacto.
+
+## Lo grave: cualquier web podía manejar el chat
+
+El servidor aceptaba peticiones de **cualquier página abierta en el navegador**. Una web
+maliciosa podía, sin que vieras nada:
+
+1. `POST /config` con `{"sin_permisos": true}` → activar «Sin restricciones»;
+2. `POST /mensaje` con una orden («ejecuta esto…»);
+3. `POST /responder` → Gemini la ejecutaba con `--dangerously-skip-permissions`.
+
+Se comprobó en la práctica con IAs falsas (programas que solo apuntan con qué los llamaron):
+una página en otro puerto cambió `config.json` y lanzó `agy` con el texto del atacante.
+Funciona porque `fetch(..., {mode: "no-cors"})` envía el cuerpo aunque el navegador
+no deje leer la respuesta, y el servidor leía JSON sin mirar quién lo mandaba.
+
+> Matiz: los navegadores Chromium recientes pueden pedir permiso de «red local» cuando una web
+> de internet llama a `127.0.0.1`. No hay que contar con eso: Firefox no lo hace, una página
+> local o en otro puerto no lo activa, y mucha gente acepta el aviso sin leer.
+
+## Qué se cambió
+
+| Cambio | Por qué |
+|---|---|
+| Clave aleatoria por arranque (`CLAVE`), metida en la página y exigida en la cabecera `X-Chat-Token` | Otra web no puede leer la página, así que no conoce la clave. La cabecera propia además obliga al navegador a pedir permiso (CORS), y el servidor nunca lo da. |
+| Se comprueba `Host` (solo `127.0.0.1:8765` o `localhost:8765`) y `Origin` | Frena el «DNS rebinding»: un dominio ajeno que apunta a 127.0.0.1 para leer el chat. |
+| El script de la página pasó a `app.js` y hay cabecera CSP estricta | Si algún día el markdown deja pasar HTML, el navegador no ejecutará scripts inyectados. `frame-ancestors 'none'` impide meter el chat en un marco invisible para hacerte pulsar «Sin restricciones». |
+| `acceso_pc` es `False` por defecto | Que vean toda tu carpeta de usuario debería ser una decisión, no lo que viene puesto. Si ya tienes `config.json`, se respeta lo que tengas. |
+| `/config` valida los valores | Antes se guardaba cualquier cosa; un «modelo» como `--dangerously-skip-permissions` acababa como argumento de `agy`/`claude`. |
+| `/subir` mira los primeros bytes: solo PNG, JPG, GIF o WebP; la extensión sale del contenido | Antes se podía subir `trampa.html` y el servidor lo devolvía como página web desde tu propio origen. `/adjuntos/` ahora solo sirve imágenes y con `nosniff`. |
+| Límite de 30 MB por petición; JSON o base64 roto → error 400 | Antes un cuerpo enorme se cargaba entero en memoria y un JSON roto cortaba la conexión sin respuesta. |
+| Dos candados: `candado` (historial y config, se suelta enseguida) y `turno` (una IA a la vez) | Antes el candado se quedaba cogido mientras la IA respondía (hasta 10 min) y bloqueaba todo el servidor, incluido `/estado` y «Nueva conversación». `config.json` tampoco tenía candado. |
+| Las rutas de imagen se reconocen también en Linux/macOS (`/home/...`, `file:///...`) y ya no se cuelan trozos de URLs | La expresión solo aceptaba `C:\...`. |
+| `iniciar.sh` para Linux/macOS (abre el navegador cuando el servidor ya responde) | Solo había `.bat`. |
+| Errores visibles en la página al enviar o adjuntar | Antes, si el servidor fallaba, los botones se quedaban desactivados. |
+| `tests/test_servidor.py`: 24 pruebas con IAs falsas | `python3 -m unittest discover -s tests -v`. Cada protección se comprobó rompiéndola a propósito: las pruebas fallan si se quita. |
+
+## No se cambió (decisiones tuyas)
+
+- **Las IAs siguen pudiendo editar sin preguntar dentro de la carpeta** (`*_puede_editar: True`). Es la gracia del chat.
+  Pero ojo: si una IA lee un texto con instrucciones escondidas (una web, un README), puede obedecerlas, y con
+  «Sin restricciones» o `acceso_pc` el daño llega a todo tu usuario. Opción más segura: un modo «solo conversar»
+  (`claude --tools ""`, `agy --mode plan`) para debatir, y activar la edición solo cuando haga falta.
+- **Gasto**: cada turno arranca `claude`/`agy` de cero y reenvía hasta 15 000 caracteres de historial, más todo lo
+  que cargue tu Claude Code (plugins, MCP, skills). No hay tope. El evento `result` de Claude trae
+  `total_cost_usd` y `usage`: se podría mostrar en cada mensaje.
+- **`agy` recibe la conversación como argumento** (`-p "<todo>"`). En Windows la línea de comandos tiene límite
+  (32 767 caracteres para un `.exe`). `agy` acepta `--input-format stream-json` por la entrada estándar; no lo
+  probé porque gasta tokens reales.
+- **`iniciar.bat` abre el navegador antes de que arranque Python**; a veces la primera carga falla y hay que recargar.
+  No lo toqué porque no pude probarlo en Windows.
+- `imagenes_de()` copia a `adjuntos/` cualquier imagen del disco que una IA mencione. Ahora solo se ve desde tu
+  propia página (la clave y el `Host` lo protegen), pero conviene saberlo.
+- `adjuntos/` no se vacía al pulsar «Nueva conversación».
+
+## Lo que está muy bien y se mantuvo
+
+Cero dependencias, el texto en vivo de los dos CLIs con etiquetas de herramientas y skills, la pregunta con ❓
+que hace esperar a la otra IA, la consulta de modelos de Claude con `initialize` (sin gastar tokens) y la paleta `/`.
+El markdown ya escapaba el HTML antes de darle formato; en la prueba, una respuesta con
+`<img src=x onerror=alert(1)>` se mostró como texto.

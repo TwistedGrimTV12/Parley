@@ -1,0 +1,243 @@
+"""Pruebas del servidor con IAs falsas: no se llama a Claude ni a Antigravity de verdad.
+
+Ejecutar desde la carpeta del proyecto:  python3 -m unittest discover -s tests -v
+"""
+
+import base64
+import http.client
+import json
+import os
+import shutil
+import stat
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+TMP = Path(tempfile.mkdtemp(prefix="chat-ias-pruebas-"))
+os.environ["HOME"] = str(TMP / "home")          # que no lea las skills reales del usuario
+(TMP / "home").mkdir()
+sys.path.insert(0, str(RAIZ))
+import servidor  # noqa: E402
+
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=")
+
+
+def programa_falso(nombre, cuerpo):
+    ruta = TMP / "bin" / nombre
+    ruta.parent.mkdir(exist_ok=True)
+    ruta.write_text("#!/bin/sh\n" + cuerpo)
+    ruta.chmod(ruta.stat().st_mode | stat.S_IEXEC)
+    return str(ruta)
+
+
+class Base(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.carpeta = TMP / "app"
+        cls.carpeta.mkdir(exist_ok=True)
+        shutil.copy(RAIZ / "index.html", cls.carpeta / "index.html")
+        servidor.CARPETA = cls.carpeta
+        servidor.ADJUNTOS = cls.carpeta / "adjuntos"
+        servidor.ARCHIVO_CONFIG = cls.carpeta / "config.json"
+        # agy falso que tarda un poco: sirve para comprobar que el servidor no se bloquea entero.
+        servidor.AGY = programa_falso(
+            "agy", "sleep 1.5\necho '{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"hola\"}}'\n")
+        servidor.CLAUDE = programa_falso("claude", "cat >/dev/null\necho '{\"type\":\"result\",\"result\":\"hola\"}'\n")
+        cls.srv = servidor.ThreadingHTTPServer(("127.0.0.1", 0), servidor.Manejador)
+        cls.puerto = cls.srv.server_address[1]
+        servidor.PUERTO = cls.puerto
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+
+    def setUp(self):
+        servidor.ARCHIVO_CONFIG.unlink(missing_ok=True)
+        servidor.historial.clear()
+
+    def pedir(self, metodo, ruta, cuerpo=None, cabeceras=None, crudo=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.puerto, timeout=10)
+        datos = crudo if crudo is not None else (json.dumps(cuerpo).encode() if cuerpo is not None else None)
+        h = {"Host": f"127.0.0.1:{self.puerto}"}
+        h.update(cabeceras or {})
+        c.request(metodo, ruta, body=datos, headers=h)
+        r = c.getresponse()
+        contenido = r.read()
+        c.close()
+        return r.status, contenido, r
+
+    def token(self):
+        _, pagina, _ = self.pedir("GET", "/")
+        marca = b'name="chat-token" content="'
+        self.assertIn(marca, pagina, "la página debe llevar la clave de esta sesión")
+        return pagina.split(marca, 1)[1].split(b'"', 1)[0].decode()
+
+    def propias(self, **extra):
+        h = {"X-Chat-Token": self.token(), "Origin": f"http://127.0.0.1:{self.puerto}"}
+        h.update(extra)
+        return h
+
+
+class PeticionesDeOtrasPaginas(Base):
+    """Una web cualquiera abierta en el navegador no debe poder manejar el chat."""
+
+    def test_sin_clave_no_se_cambia_la_configuracion(self):
+        estado, _, _ = self.pedir("POST", "/config", {"sin_permisos": True},
+                                  {"Content-Type": "text/plain", "Origin": "http://127.0.0.1:8899"})
+        self.assertEqual(estado, 403)
+        self.assertFalse(servidor.leer_config()["sin_permisos"])
+
+    def test_sin_clave_no_se_lanza_ninguna_ia(self):
+        estado, _, _ = self.pedir("POST", "/responder", {"ia": "gemini"}, {"Content-Type": "text/plain"})
+        self.assertEqual(estado, 403)
+        self.assertEqual(servidor.historial, [])
+
+    def test_sin_clave_no_se_escribe_en_el_historial(self):
+        estado, _, _ = self.pedir("POST", "/mensaje", {"texto": "hola"})
+        self.assertEqual(estado, 403)
+        self.assertEqual(servidor.historial, [])
+
+    def test_con_clave_pero_desde_otro_origen_se_rechaza(self):
+        estado, _, _ = self.pedir("POST", "/mensaje", {"texto": "hola"},
+                                  self.propias(Origin="http://127.0.0.1:8899"))
+        self.assertEqual(estado, 403)
+
+    def test_otro_nombre_de_servidor_se_rechaza_aunque_sea_lectura(self):
+        # Defensa contra «DNS rebinding»: un dominio ajeno que apunta a 127.0.0.1.
+        estado, _, _ = self.pedir("GET", "/estado", cabeceras={"Host": f"malo.example:{self.puerto}"})
+        self.assertEqual(estado, 403)
+        estado, _, _ = self.pedir("GET", "/", cabeceras={"Host": f"malo.example:{self.puerto}"})
+        self.assertEqual(estado, 403)
+
+    def test_el_historial_no_se_lee_sin_clave(self):
+        estado, _, _ = self.pedir("GET", "/estado")
+        self.assertEqual(estado, 403)
+
+    def test_la_pagina_propia_funciona_con_su_clave(self):
+        estado, _, _ = self.pedir("POST", "/mensaje", {"texto": "hola"}, self.propias())
+        self.assertEqual(estado, 200)
+        self.assertEqual(servidor.historial[-1]["texto"], "hola")
+        estado, cuerpo, _ = self.pedir("GET", "/estado", cabeceras=self.propias())
+        self.assertEqual(estado, 200)
+        self.assertEqual(json.loads(cuerpo)["historial"][-1]["texto"], "hola")
+
+    def test_tambien_vale_localhost(self):
+        h = self.propias(Host=f"localhost:{self.puerto}", Origin=f"http://localhost:{self.puerto}")
+        estado, _, _ = self.pedir("POST", "/mensaje", {"texto": "hola"}, h)
+        self.assertEqual(estado, 200)
+
+    def test_una_ruta_que_no_existe_da_404_y_no_pide_clave(self):
+        estado, _, _ = self.pedir("GET", "/favicon.ico")
+        self.assertEqual(estado, 404)
+
+    def test_la_pagina_no_se_puede_meter_en_un_marco(self):
+        _, _, r = self.pedir("GET", "/")
+        self.assertIn("frame-ancestors 'none'", r.getheader("Content-Security-Policy") or "")
+
+
+class Configuracion(Base):
+    def test_por_defecto_no_ven_toda_la_carpeta_de_usuario(self):
+        self.assertFalse(servidor.leer_config()["acceso_pc"])
+
+    def test_un_modelo_que_parece_una_opcion_se_rechaza(self):
+        estado, _, _ = self.pedir("POST", "/config", {"gemini_modelo": "--dangerously-skip-permissions"},
+                                  self.propias())
+        self.assertEqual(estado, 400)
+        self.assertEqual(servidor.leer_config()["gemini_modelo"], "")
+
+    def test_un_esfuerzo_desconocido_se_rechaza(self):
+        estado, _, _ = self.pedir("POST", "/config", {"claude_esfuerzo": "turbo"}, self.propias())
+        self.assertEqual(estado, 400)
+
+    def test_los_permisos_tienen_que_ser_si_o_no(self):
+        estado, _, _ = self.pedir("POST", "/config", {"sin_permisos": "false"}, self.propias())
+        self.assertEqual(estado, 400)
+        self.assertFalse(servidor.leer_config()["sin_permisos"])
+
+    def test_un_cambio_valido_se_guarda(self):
+        estado, cuerpo, _ = self.pedir("POST", "/config", {"claude_modelo": "sonnet", "claude_esfuerzo": "low"},
+                                       self.propias())
+        self.assertEqual(estado, 200)
+        self.assertEqual(json.loads(cuerpo)["claude_modelo"], "sonnet")
+
+
+class Adjuntos(Base):
+    def subir(self, nombre, datos):
+        return self.pedir("POST", "/subir", {"nombre": nombre, "datos": base64.b64encode(datos).decode()},
+                          self.propias())
+
+    def test_una_imagen_de_verdad_se_guarda_y_se_sirve(self):
+        estado, cuerpo, _ = self.subir("foto.png", PNG)
+        self.assertEqual(estado, 200)
+        nombre = json.loads(cuerpo)["nombre"]
+        estado, datos, r = self.pedir("GET", "/adjuntos/" + nombre)
+        self.assertEqual((estado, datos), (200, PNG))
+        self.assertEqual(r.getheader("X-Content-Type-Options"), "nosniff")
+
+    def test_una_pagina_html_disfrazada_no_se_acepta(self):
+        estado, _, _ = self.subir("trampa.html", b"<script>alert(1)</script>")
+        self.assertEqual(estado, 400)
+        estado, _, _ = self.subir("trampa.png", b"<script>alert(1)</script>")
+        self.assertEqual(estado, 400)
+        self.assertFalse(any(servidor.ADJUNTOS.glob("*trampa*")) if servidor.ADJUNTOS.exists() else False)
+
+    def test_la_extension_sale_del_contenido_y_no_del_nombre(self):
+        estado, cuerpo, _ = self.subir("foto.html", PNG)
+        self.assertEqual(estado, 200)
+        self.assertTrue(json.loads(cuerpo)["nombre"].endswith(".png"))
+
+    def test_base64_roto_da_error_y_no_tumba_la_conexion(self):
+        estado, _, _ = self.pedir("POST", "/subir", {"nombre": "a.png", "datos": "esto no es base64!!"},
+                                  self.propias())
+        self.assertEqual(estado, 400)
+
+    def test_un_cuerpo_enorme_se_rechaza_sin_leerlo(self):
+        h = self.propias()
+        h["Content-Length"] = str(servidor.MAX_CUERPO + 1)
+        estado, _, _ = self.pedir("POST", "/subir", crudo=b"{}", cabeceras=h)
+        self.assertEqual(estado, 413)
+
+    def test_json_roto_da_400(self):
+        estado, _, _ = self.pedir("POST", "/mensaje", crudo=b"{no es json", cabeceras=self.propias())
+        self.assertEqual(estado, 400)
+
+    def test_solo_se_sirven_imagenes_desde_adjuntos(self):
+        servidor.ADJUNTOS.mkdir(exist_ok=True)
+        (servidor.ADJUNTOS / "viejo.html").write_text("<script>alert(1)</script>")
+        estado, _, _ = self.pedir("GET", "/adjuntos/viejo.html")
+        self.assertEqual(estado, 404)
+
+
+class Concurrencia(Base):
+    def test_mientras_una_ia_responde_el_resto_del_servidor_sigue_contestando(self):
+        h = self.propias()
+        hilo = threading.Thread(target=self.pedir, args=("POST", "/responder", {"ia": "gemini"}, h))
+        hilo.start()
+        time.sleep(0.3)                       # agy falso tarda 1,5 s
+        inicio = time.monotonic()
+        estado, _, _ = self.pedir("GET", "/estado", cabeceras=h)
+        self.assertEqual(estado, 200)
+        self.assertLess(time.monotonic() - inicio, 0.8, "/estado no debe esperar a que termine la IA")
+        hilo.join()
+        self.assertEqual(servidor.historial[-1]["texto"], "hola")
+
+
+class RutasDeImagenes(unittest.TestCase):
+    def test_reconoce_rutas_de_linux_ademas_de_windows(self):
+        carpeta = TMP / "imgs"
+        carpeta.mkdir(exist_ok=True)
+        (carpeta / "dibujo.png").write_bytes(PNG)
+        servidor.ADJUNTOS = TMP / "adjuntos-rutas"
+        nombres = servidor.imagenes_de(f"La guardé en {carpeta / 'dibujo.png'} para que la veas.")
+        self.assertEqual(nombres, ["dibujo.png"])
+
+
+if __name__ == "__main__":
+    unittest.main()
