@@ -42,6 +42,8 @@ class Base(unittest.TestCase):
         cls.carpeta.mkdir(exist_ok=True)
         for nombre in ("index.html", "app.js", "estilos-basico.css"):
             shutil.copy(RAIZ / nombre, cls.carpeta / nombre)
+        (cls.carpeta / "iconos").mkdir(exist_ok=True)
+        shutil.copy(RAIZ / "iconos" / "chat-ias.svg", cls.carpeta / "iconos" / "chat-ias.svg")
         servidor.CARPETA = cls.carpeta
         servidor.TRABAJO = TMP / "trabajo"
         servidor.ADJUNTOS = servidor.TRABAJO / "adjuntos"
@@ -156,6 +158,14 @@ class PeticionesDeOtrasPaginas(Base):
         h = self.propias(Host=f"localhost:{self.puerto}", Origin=f"http://localhost:{self.puerto}")
         estado, _, _ = self.pedir("POST", "/mensaje", {"texto": "hola"}, h)
         self.assertEqual(estado, 200)
+
+    def test_el_icono_se_sirve_como_svg(self):
+        estado, datos, r = self.pedir("GET", "/icono.svg")
+        self.assertEqual(estado, 200)
+        self.assertTrue(r.getheader("Content-Type").startswith("image/svg+xml"))
+        self.assertIn(b"<svg", datos)
+        _, pagina, _ = self.pedir("GET", "/")
+        self.assertIn(b'<link rel="icon" href="/icono.svg"', pagina)
 
     def test_una_ruta_que_no_existe_da_404_y_no_pide_clave(self):
         estado, _, _ = self.pedir("GET", "/favicon.ico")

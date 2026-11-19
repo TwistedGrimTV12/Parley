@@ -20,7 +20,7 @@ export PATH CHAT_IAS_PUERTO="$PUERTO"
 avisar() {
   echo "$1"
   if [ -z "${CHAT_IAS_SIN_AVISOS:-}" ] && command -v notify-send >/dev/null 2>&1; then
-    notify-send -a "Chat IAs" "Chat IAs" "$1" 2>/dev/null || true
+    notify-send -a "SupremacyChat" -i "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps/chat-ias.svg" "SupremacyChat" "$1" 2>/dev/null || true
   fi
 }
 
@@ -52,7 +52,11 @@ navegador() {
 abrir() {
   n=$(navegador)
   if [ -z "$n" ]; then avisar "Abre $URL en tu navegador."; return; fi
-  setsid "$n" "$URL" >/dev/null 2>&1 </dev/null &
+  # Brave y Chromium lo abren como app: ventana propia, sin pestañas ni barra de direcciones.
+  case $(basename "$n") in
+    brave* | chromium* | google-chrome* | vivaldi* | microsoft-edge*) setsid "$n" "--app=$URL" >/dev/null 2>&1 </dev/null & ;;
+    *) setsid "$n" "$URL" >/dev/null 2>&1 </dev/null & ;;
+  esac
 }
 
 iniciar() {

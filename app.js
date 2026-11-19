@@ -191,7 +191,7 @@ async function turno(ia) {
       }
     }
   } catch (e) {
-    b.poner("⚠️ Se cortó la conexión con el servidor. ¿Sigue en marcha? Ábrelo otra vez con «Chat IAs» en el menú de aplicaciones.");
+    b.poner("⚠️ Se cortó la conexión con el servidor. ¿Sigue en marcha? Ábrelo otra vez con «SupremacyChat» en el menú de aplicaciones.");
   }
   b.div.classList.remove("escribiendo");
   return final;

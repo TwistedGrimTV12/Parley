@@ -1,7 +1,7 @@
 """
 SupremacyChat: chat grupal local con Claude Code y Antigravity (Gemini). Versión para Linux.
 Solo usa la biblioteca estándar de Python: no hay que instalar nada con pip.
-Arranque: ./chat-ias.sh iniciar  (o la entrada «Chat IAs» del menú de aplicaciones).
+Arranque: ./chat-ias.sh iniciar  (o «SupremacyChat» en el menú de aplicaciones).
 
 Novedades:
 - Respuestas en vivo (el texto aparece mientras se escribe).
@@ -429,7 +429,8 @@ def responder_gemini(config, enviar):
 ESFUERZOS = {"low": "bajo", "medium": "medio", "high": "alto", "xhigh": "muy alto", "max": "máximo"}
 
 TIPOS = {".css": "text/css", ".js": "text/javascript", ".png": "image/png", ".jpg": "image/jpeg",
-         ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".html": "text/html"}
+         ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".html": "text/html",
+         ".svg": "image/svg+xml"}
 
 
 EXT_IMAGEN = (".png", ".jpg", ".jpeg", ".gif", ".webp")
@@ -650,6 +651,8 @@ class Manejador(BaseHTTPRequestHandler):
             self._archivo(CARPETA / "index.html", pagina.encode("utf-8"))
         elif ruta == "/app.js":
             self._archivo(CARPETA / "app.js")
+        elif ruta == "/icono.svg":
+            self._archivo(CARPETA / "iconos" / "chat-ias.svg")
         elif ruta == "/estilos.css":
             propio = CARPETA / "estilos.css"
             self._archivo(propio if propio.exists() else CARPETA / "estilos-basico.css")

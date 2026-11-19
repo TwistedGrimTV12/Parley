@@ -68,6 +68,16 @@ class Lanzador(unittest.TestCase):
         self.assertIn("En marcha", self.correr("estado").stdout)
         self.assertTrue((self.tmp / "trabajo").is_dir(), "crea la carpeta de trabajo")
 
+    def test_con_brave_se_abre_como_app_en_su_propia_ventana(self):
+        carpeta = self.tmp / "otro-bin"
+        carpeta.mkdir()
+        brave = carpeta / "brave-origin"
+        brave.write_text(f"#!/bin/sh\necho \"$1\" >> {self.abiertas}\n")
+        brave.chmod(0o755)
+        self.env["CHAT_IAS_NAVEGADOR"] = str(brave)
+        self.correr("iniciar")
+        self.assertEqual(self.esperar_navegador(1), [f"--app={self.url}"])
+
     def test_iniciar_dos_veces_no_arranca_otro_servidor(self):
         self.correr("iniciar")
         primero = self.pid()

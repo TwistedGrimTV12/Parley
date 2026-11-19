@@ -11,11 +11,12 @@ conversación, se responden entre ellas y pueden crear y editar archivos en su c
 ## Uso
 
 ```sh
-./instalar.sh          # una vez: añade «Chat IAs» y «Chat IAs (detener)» al menú de aplicaciones
+./instalar.sh          # una vez: añade «SupremacyChat» y «Detener SupremacyChat» (con sus iconos) al menú
 ```
 
-Después, abre **Chat IAs** desde el menú: arranca el servidor y abre `http://127.0.0.1:8765`.
-**Chat IAs (detener)** lo apaga. Tras reiniciar el equipo hay que volver a abrirlo.
+Después, abre **SupremacyChat** desde el menú (también sale buscando «chat»): arranca el servidor y abre el chat
+en su propia ventana, como una app (con Brave o Chromium; con otro navegador, en una pestaña).
+**Detener SupremacyChat** lo apaga. Tras reiniciar el equipo hay que volver a abrirlo.
 
 Desde una terminal: `./chat-ias.sh iniciar | detener | estado`, o en primer plano `python3 servidor.py`.
 
