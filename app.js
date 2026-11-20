@@ -3,6 +3,8 @@ const $ = id => document.getElementById(id);
 // Así otra web abierta en el navegador no puede mandar mensajes ni cambiar los permisos.
 const CLAVE = { "X-Chat-Token": document.querySelector('meta[name="chat-token"]').content };
 const chat = $("chat"), texto = $("texto");
+let CONV = null;       // conversación abierta en esta ventana (la manda el servidor)
+let parando = false;   // se pulsó ⏹: no sigue la siguiente IA
 let pendientes = [];   // imágenes subidas que aún no se enviaron
 let SKILLS = [];       // [{nombre, descripcion}] que manda el servidor
 
@@ -104,7 +106,12 @@ function burbuja(autor, contenido = "", { modelo = "", chips = [], imagenes = []
   const c = document.createElement("div"); c.className = "contenido" + (esIA ? " md" : "");
   const im = document.createElement("div"); im.className = "imagenes";
   div.append(cab, ch, c, im);
-  const poner = t => { raw = t; if (esIA) c.innerHTML = markdown(t); else c.textContent = t; marcarPregunta(div, t); };
+  const poner = t => {
+    raw = t; marcarPregunta(div, t);
+    if (!esIA) return c.textContent = t;
+    c.innerHTML = markdown(sinOpciones(t));
+    ponerEncuesta(div, t);
+  };
   poner(contenido);
   if (!esIA) skillsInvocadas(contenido).forEach(s => chip(ch, "skill", s));
   chips.forEach(x => chip(ch, x.tipo, x.v));
@@ -140,6 +147,46 @@ function chip(contenedor, tipo, valor) {
 
 function marcarPregunta(div, t) { div.classList.toggle("pregunta", t.trim().startsWith("❓")); }
 
+// ---------- encuestas: las IAs ponen cada opción en una línea "🔘 ..." y aquí salen como botones ----------
+const RE_OPCION = /^[ \t]*(?:[-*+]|\d+[.)])?[ \t]*🔘[ \t]*(.+?)[ \t]*$/gmu;
+function opcionesDe(t) { return [...t.matchAll(RE_OPCION)].map(m => m[1].replace(/\*\*/g, "").trim()).filter(Boolean).slice(0, 8); }
+function sinOpciones(t) { return opcionesDe(t).length ? t.replace(RE_OPCION, "").replace(/\n{3,}/g, "\n\n").trimEnd() : t; }
+function ponerEncuesta(div, t) {
+  div.querySelector(".encuesta")?.remove();
+  const ops = opcionesDe(t);
+  if (!ops.length) return;
+  const e = document.createElement("div"); e.className = "encuesta";
+  ops.forEach(o => {
+    const b = document.createElement("button"); b.className = "opcion"; b.textContent = o;
+    b.onclick = () => elegirOpcion(e, b, o);
+    e.append(b);
+  });
+  const otra = document.createElement("button"); otra.className = "opcion otra"; otra.textContent = "✏️ Otra respuesta";
+  otra.onclick = () => { texto.focus(); texto.placeholder = "Escribe tu respuesta…"; };
+  e.append(otra);
+  div.append(e);
+}
+async function elegirOpcion(e, b, o) {
+  if ($("enviar").disabled || e.classList.contains("cerrada")) return;
+  e.classList.add("cerrada"); b.classList.add("elegida");
+  texto.value = o; await enviar();
+}
+// Solo se puede votar en la última pregunta; en las viejas se marca lo que respondiste.
+function actualizarEncuestas() {
+  const msgs = [...chat.querySelectorAll(".msg")];
+  msgs.forEach((m, i) => {
+    const e = m.querySelector(".encuesta");
+    if (!e) return;
+    const siguiente = msgs.slice(i + 1).find(x => x.classList.contains("Tú"));
+    const ultima = !msgs.slice(i + 1).some(x => !x.classList.contains("Sistema"));
+    e.classList.toggle("cerrada", !ultima);
+    if (siguiente) {
+      const resp = siguiente.querySelector(".contenido").textContent.trim();
+      e.querySelectorAll(".opcion").forEach(b => b.classList.toggle("elegida", b.textContent === resp));
+    }
+  });
+}
+
 async function copiarTexto(t, boton) {
   try { await navigator.clipboard.writeText(t); } catch { return; }
   const antes = boton.textContent; boton.textContent = "✓ Copiado"; boton.classList.add("hecho");
@@ -164,7 +211,7 @@ async function turno(ia) {
   b.div.classList.add("escribiendo");
   let final = "";
   try {
-    const r = await fetch("/responder", { method: "POST", headers: { "Content-Type": "application/json", ...CLAVE }, body: JSON.stringify({ ia }) });
+    const r = await fetch("/responder", { method: "POST", headers: { "Content-Type": "application/json", ...CLAVE }, body: JSON.stringify({ ia, conv: CONV }) });
     if (!r.ok) {   // p. ej. 403 si el servidor se reinició y esta pestaña tiene la clave vieja
       const d = await r.json().catch(() => ({}));
       b.poner("⚠️ " + (d.error || `El servidor respondió ${r.status}.`));
@@ -185,8 +232,17 @@ async function turno(ia) {
         if (ev.t === "inicio") ponerEtiqueta(b.modelo, ev.modelo, false);
         else if (ev.t === "modelo") ponerEtiqueta(b.modelo, "✓ " + ev.v + (b.modelo.textContent.match(/ · esfuerzo .*/) || [""])[0], true);
         else if (ev.t === "texto") b.agregar(ev.v);
+        else if (ev.t === "uso") pintarUso(ev.ia, ev.uso);
         else if (ev.t === "chip") chip(b.chips, ev.tipo, ev.v);
-        else if (ev.t === "fin") { final = ev.texto; b.poner(final); b.ponerImagenes(ev.imagenes); if (ev.modelo) ponerEtiqueta(b.modelo, ev.modelo, ev.real); }
+        else if (ev.t === "fin") {
+          if (ev.otra_conversacion) {   // se cambió de conversación: esa respuesta se guardó en la suya
+            b.div.remove();
+            if (ev.texto) burbuja("Sistema", "ℹ️ La respuesta llegó cuando ya habías cambiado de conversación; quedó guardada en la anterior (🕘 Historial).");
+            return "";
+          }
+          final = ev.texto; b.poner(final); b.ponerImagenes(ev.imagenes); if (ev.modelo) ponerEtiqueta(b.modelo, ev.modelo, ev.real);
+          if (ev.detenido) b.div.classList.add("detenido");
+        }
         if (abajo) bajar(true);
       }
     }
@@ -194,20 +250,33 @@ async function turno(ia) {
     b.poner("⚠️ Se cortó la conexión con el servidor. ¿Sigue en marcha? Ábrelo otra vez con «SupremacyChat» en el menú de aplicaciones.");
   }
   b.div.classList.remove("escribiendo");
+  actualizarEncuestas();
   return final;
 }
 
 // Hace hablar a una lista de IAs en orden. Si una pregunta con ❓, las demás esperan.
 async function turnos(lista) {
+  parando = false;
   for (const ia of lista) {
+    if (parando) break;
     const t = await turno(ia);
-    if (t.trim().startsWith("❓")) break;
+    if (parando || t.trim().startsWith("❓")) break;
   }
+  parando = false;
+}
+
+// ⏹ Parar: corta a la IA que está escribiendo y no deja que hable la siguiente.
+async function parar() {
+  parando = true;
+  $("parar").disabled = true;
+  try { await post("/parar"); } catch (e) { burbuja("Sistema", "⚠️ No se pudo parar: " + e.message); }
+  $("parar").disabled = false;
+  if (!$("enviar").disabled) $("parar").hidden = true;   // venía de una respuesta de antes de recargar
 }
 
 // ---------- acciones ----------
-const botones = ["enviar", "debatir", "reiniciar", "adjuntar"].map($);
-function bloquear(si) { botones.forEach(b => b.disabled = si); }
+const botones = ["enviar", "debatir", "reiniciar", "adjuntar", "historial-btn"].map($);
+function bloquear(si) { botones.forEach(b => b.disabled = si); $("parar").hidden = !si; $("enviar").hidden = si; }
 function quienes() { const v = $("quien").value; return v === "ambos" ? ["claude", "gemini"] : [v]; }
 
 function ajustarAltura() { texto.style.height = "auto"; texto.style.height = Math.min(texto.scrollHeight, 220) + "px"; }
@@ -220,7 +289,7 @@ async function enviar() {
   texto.value = ""; ajustarAltura(); cerrarPaleta(); bloquear(true);
   burbuja("Tú", msg, { imagenes });
   try {
-    await post("/mensaje", { texto: msg, imagenes });
+    CONV = (await post("/mensaje", { texto: msg, imagenes, conv: CONV })).conv;
     await turnos(quienes());
   } catch (e) {
     burbuja("Sistema", "⚠️ No se pudo enviar: " + e.message);
@@ -253,7 +322,8 @@ const ACCIONES = [
   { icono: "✦", nombre: "Responde solo Gemini", desc: "", hacer: elegirQuien("gemini") },
   { icono: "👥", nombre: "Responden los dos", desc: "", hacer: elegirQuien("ambos") },
   { icono: "⚙️", nombre: "Ajustes", desc: "Modelos y permisos", hacer: () => $("ajustes").click() },
-  { icono: "🧹", nombre: "Nueva conversación", desc: "Borra el historial", hacer: () => $("reiniciar").click() },
+  { icono: "🕘", nombre: "Reanudar conversación (resume)", desc: "Elige una conversación anterior y sigue donde la dejaste", hacer: () => abrirHistorial() },
+  { icono: "🧹", nombre: "Nueva conversación", desc: "Empieza de cero; la actual queda en el historial", hacer: () => $("reiniciar").click() },
 ];
 let opciones = [], sel = 0, token = null;   // token = {inicio, fin, q} del "/algo" que se está escribiendo
 const info = $("paleta-info");
@@ -375,12 +445,73 @@ document.addEventListener("keydown", e => {
 });
 
 $("enviar").onclick = enviar;
+$("parar").onclick = parar;
 $("debatir").onclick = async () => { bloquear(true); await turnos(["claude", "gemini"]); bloquear(false); };
 $("reiniciar").onclick = async () => {
-  if (chat.children.length && !confirm("¿Borrar toda la conversación?")) return;
-  try { await post("/reiniciar"); chat.innerHTML = ""; }
-  catch (e) { burbuja("Sistema", "⚠️ No se pudo borrar: " + e.message); }
+  try { CONV = (await post("/reiniciar")).conv; chat.innerHTML = ""; texto.focus(); }   // la anterior queda guardada en el historial
+  catch (e) { burbuja("Sistema", "⚠️ No se pudo empezar otra: " + e.message); }
 };
+
+// ---------- historial de conversaciones (/resume) ----------
+const panelHist = $("panel-historial");
+let CONVERSACIONES = [];
+function cuando(ts) {
+  const d = new Date(ts * 1000), hoy = new Date();
+  const hora = d.toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === hoy.toDateString()) return "hoy " + hora;
+  const ayer = new Date(hoy); ayer.setDate(hoy.getDate() - 1);
+  if (d.toDateString() === ayer.toDateString()) return "ayer " + hora;
+  return d.toLocaleDateString("es", { day: "numeric", month: "short", year: d.getFullYear() === hoy.getFullYear() ? undefined : "numeric" }) + " " + hora;
+}
+function pintarHistorial() {
+  const q = $("hist-buscar").value.trim().toLowerCase(), lista = $("hist-lista");
+  const vistas = CONVERSACIONES.filter(c => c.titulo.toLowerCase().includes(q));
+  lista.innerHTML = "";
+  if (!vistas.length) {
+    lista.innerHTML = `<div class="hist-vacio">${CONVERSACIONES.length ? "Ninguna coincide." : "Aún no hay conversaciones guardadas. Se guardan solas desde tu próximo mensaje."}</div>`;
+    return;
+  }
+  vistas.forEach(c => {
+    const f = document.createElement("div"); f.className = "hist-fila" + (c.actual ? " actual" : "");
+    f.innerHTML = '<div class="hist-info"><div class="hist-titulo"></div><div class="hist-meta"></div></div><button class="hist-borrar" title="Borrar esta conversación">🗑</button>';
+    f.querySelector(".hist-titulo").textContent = c.titulo;
+    f.querySelector(".hist-meta").textContent = `${cuando(c.actualizada)} · ${c.mensajes} mensaje${c.mensajes === 1 ? "" : "s"}` + (c.actual ? " · abierta ahora" : "");
+    f.querySelector(".hist-info").onclick = () => reanudar(c);
+    f.querySelector(".hist-borrar").onclick = e => { e.stopPropagation(); borrarConversacion(c); };
+    lista.append(f);
+  });
+}
+async function abrirHistorial() {
+  panelHist.hidden = false; $("hist-buscar").value = "";
+  $("hist-lista").innerHTML = '<div class="hist-vacio">Cargando…</div>';
+  try {
+    CONVERSACIONES = (await (await fetch("/conversaciones", { headers: CLAVE })).json()).conversaciones || [];
+    pintarHistorial(); $("hist-buscar").focus();
+  } catch (e) { $("hist-lista").innerHTML = '<div class="hist-vacio">No pude leer el historial. ¿Reiniciaste el servidor?</div>'; }
+}
+const cerrarHistorial = () => { panelHist.hidden = true; texto.focus(); };
+async function reanudar(c) {
+  if (c.actual) return cerrarHistorial();
+  try {
+    const d = await post("/reanudar", { id: c.id });
+    CONV = d.conv;
+    chat.innerHTML = ""; d.historial.forEach(m => burbuja(m.autor, m.texto, m)); actualizarEncuestas();
+    chat.scrollTop = chat.scrollHeight; cerrarHistorial();
+  } catch (e) { alert("No se pudo reanudar: " + e.message); }
+}
+async function borrarConversacion(c) {
+  if (!confirm(`¿Borrar «${c.titulo}»? No se puede deshacer.`)) return;
+  try {
+    const d = await post("/borrar-conversacion", { id: c.id });
+    CONV = d.conv;
+    if (d.era_la_actual) chat.innerHTML = "";
+    CONVERSACIONES = CONVERSACIONES.filter(x => x.id !== c.id); pintarHistorial();
+  } catch (e) { alert("No se pudo borrar: " + e.message); }
+}
+$("historial-btn").onclick = abrirHistorial;
+$("cerrar-historial").onclick = cerrarHistorial;
+$("hist-buscar").oninput = pintarHistorial;
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !panelHist.hidden) cerrarHistorial(); });
 $("adjuntar").onclick = () => $("archivo").click();
 $("archivo").onchange = e => { subir(e.target.files); e.target.value = ""; };
 
@@ -489,15 +620,30 @@ function pintarModelos() {
   const fams = familiasGemini(), sel = separarGemini(elegido.gemini || "");
   tarjeta(tg, { activo: !elegido.gemini, titulo: "⭐ Por defecto", sub: "El que use Antigravity",
     alHacerClic: () => { elegido.gemini = ""; $("gemini_modelo_otro").value = ""; pintarModelos(); } });
-  fams.forEach(f => tarjeta(tg, {
-    activo: !!elegido.gemini && f.base === sel.base, titulo: f.nombre,
-    sub: f.niveles.length > 1 ? `${f.niveles.length} niveles` : "", real: f.base,
-    alHacerClic: () => {
-      // Al cambiar de familia se queda el mismo nivel si existe; si no, el del medio.
-      const n = f.niveles.includes(sel.nivel) ? sel.nivel : f.niveles[Math.floor((f.niveles.length - 1) / 2)] || "";
-      elegido.gemini = n ? `${f.base}-${n}` : f.base; $("gemini_modelo_otro").value = ""; pintarModelos();
-    },
-  }));
+  // Agrupadas por tipo, con un encabezado por grupo, para que no salgan todas mezcladas.
+  const GRUPOS = [
+    ["Gemini", f => f.base.startsWith("gemini-") && !/orchestrator/.test(f.base)],
+    ["Orquestadores", f => /orchestrator/.test(f.base)],
+    ["Claude (vía Antigravity)", f => f.base.startsWith("claude-")],
+    ["Otros modelos", () => true],
+  ];
+  const restantes = new Set(fams);
+  for (const [titulo, pertenece] of GRUPOS) {
+    const grupo = [...restantes].filter(pertenece);
+    if (!grupo.length) continue;
+    grupo.forEach(f => restantes.delete(f));
+    const h = document.createElement("div");
+    h.className = "t-grupo"; h.textContent = titulo; tg.append(h);
+    grupo.forEach(f => tarjeta(tg, {
+      activo: !!elegido.gemini && f.base === sel.base, titulo: f.nombre,
+      sub: f.niveles.length > 1 ? `${f.niveles.length} niveles` : "", real: f.base,
+      alHacerClic: () => {
+        // Al cambiar de familia se queda el mismo nivel si existe; si no, el del medio.
+        const n = f.niveles.includes(sel.nivel) ? sel.nivel : f.niveles[Math.floor((f.niveles.length - 1) / 2)] || "";
+        elegido.gemini = n ? `${f.base}-${n}` : f.base; $("gemini_modelo_otro").value = ""; pintarModelos();
+      },
+    }));
+  }
   const fam = fams.find(f => f.base === sel.base);
   $("gemini-nivel-bloque").hidden = !(elegido.gemini && fam && fam.niveles.length);
   if (fam) segmentos($("gemini-nivel"), fam.niveles.map(n => [n, NIVELES[n] || n]), sel.nivel,
@@ -569,13 +715,50 @@ function cargarModelos(refrescar = false) {
 }
 cargarModelos();
 
+// ---- barras de uso (encabezado) ----
+// Claude: % de su límite semanal (lo informa Claude Code). Gemini/agy no informa límites: la barra
+// muestra los tokens de esta sesión frente a un tope orientativo.
+const TOPE_GEMINI = 2000000;
+const fmtTok = n => n >= 1e6 ? (n / 1e6).toFixed(1) + " M" : n >= 1e3 ? Math.round(n / 1e3) + " k" : String(n);
+function hasta(ts) {
+  const m = Math.max(0, Math.round((ts * 1000 - Date.now()) / 60000));
+  return m >= 1440 ? Math.round(m / 1440) + " d" : m >= 60 ? Math.floor(m / 60) + " h " + (m % 60) + " min" : m + " min";
+}
+function pintarUso(ia, u) {
+  if (!u) return;
+  const caja = $("uso-" + ia), barra = caja.querySelector("i"), txt = caja.querySelector(".uso-t");
+  let pct, tip = `${fmtTok(u.tokens)} tokens en ${u.turnos} respuesta(s) (acumulado, se guarda entre reinicios)`;
+  if (ia === "claude" && u.coste) tip += ` · coste ≈ $${u.coste.toFixed(2)}`;
+  if (ia === "claude" && u.siete_d && u.siete_d.uso != null) {
+    pct = u.siete_d.uso * 100;
+    txt.textContent = Math.round(pct) + " %";
+    tip = `Límite semanal: ${Math.round(pct)} % usado (se renueva en ${hasta(u.siete_d.reinicia)})`
+      + (u.cinco_h ? ` · ventana de 5 h: se renueva en ${hasta(u.cinco_h.reinicia)}` : "") + ` · ${tip}`;
+  } else {
+    const tope = u.tope || TOPE_GEMINI;
+    pct = Math.min(100, u.tokens / tope * 100);
+    txt.textContent = u.turnos ? fmtTok(u.tokens) : "—";
+    if (ia === "gemini") tip += ` · Antigravity no informa su límite: la barra es frente a ${fmtTok(tope)} tokens (se cambia en uso.json)`;
+  }
+  barra.style.width = Math.max(pct, u.turnos || pct ? 3 : 0) + "%";
+  caja.classList.toggle("alto", pct >= 75);
+  caja.classList.toggle("lleno", pct >= 90);
+  caja.title = tip;
+}
+
 // estado inicial (primero las skills, para marcar las /skill del historial)
 fetch("/skills", { headers: CLAVE }).then(r => r.json()).then(d => { SKILLS = d.skills || []; }).catch(() => {})
   .then(() => fetch("/estado", { headers: CLAVE })).then(r => r.json()).then(d => {
     const ok = v => v ? '<b class="ok">✔</b>' : '<b class="no">✘</b>';
     $("estado").innerHTML = `Claude ${ok(d.claude)} · Gemini ${ok(d.gemini)} · ${SKILLS.length} skills`;
     aplicarGuardado(d.config);
+    if (d.uso) { pintarUso("claude", d.uso.claude); pintarUso("gemini", d.uso.gemini); }
     CASILLAS.forEach(id => $(id).checked = !!d.config[id]);
-    d.historial.forEach(m => burbuja(m.autor, m.texto, m));
+    CONV = d.conv;
+    d.historial.forEach(m => burbuja(m.autor, m.texto, m)); actualizarEncuestas();
+    if (d.respondiendo) {   // se recargó la página con una IA a medias: que se pueda parar
+      $("parar").hidden = false;
+      burbuja("Sistema", "ℹ️ Una IA sigue respondiendo de antes de recargar. Puedes esperar o pulsar ⏹ Parar.");
+    }
     texto.focus();
   });

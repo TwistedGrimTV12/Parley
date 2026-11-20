@@ -45,3 +45,43 @@ footer { padding:12px 18px; border-top:1px solid var(--borde); display:flex; gap
 #texto { flex:1; min-width:220px; resize:none; height:52px; font:inherit; }
 #enviar { background:var(--tu); border-color:var(--tu); font-weight:600; }
 body.zona-soltar { outline:3px dashed var(--gemini); outline-offset:-8px; }
+
+/* ==========================================================================
+   Parar y encuestas
+   ========================================================================== */
+
+#parar {
+  background: rgba(248, 81, 73, 0.12);
+  border-color: var(--error);
+  color: #ffb4ae;
+  font-weight: 600;
+  padding: 10px 18px;
+  border-radius: var(--radio-md);
+}
+#parar:hover:not(:disabled) { background: rgba(248, 81, 73, 0.22); color: #fff; }
+
+.msg.detenido { border-style: dashed; }
+
+.encuesta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.encuesta .opcion {
+  border: 1px solid var(--pregunta);
+  background: var(--pregunta-fondo);
+  color: var(--texto);
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 0.92em;
+  text-align: left;
+  transition: background 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+}
+.encuesta .opcion:hover:not(:disabled) { background: rgba(245, 158, 11, 0.22); }
+.encuesta .opcion:active { transform: scale(0.97); }
+.encuesta .opcion.otra { border-style: dashed; color: var(--suave); background: transparent; }
+.encuesta.cerrada .opcion { pointer-events: none; opacity: 0.45; }
+.encuesta.cerrada .opcion.otra { display: none; }
+.encuesta .opcion.elegida { opacity: 1; background: var(--pregunta); color: #1a1205; font-weight: 600; }
+.encuesta .opcion.elegida::before { content: "✓ "; }

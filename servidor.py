@@ -17,11 +17,13 @@ Novedades:
 
 import base64
 import binascii
+import itertools
 import difflib
 import json
 import os
 import re
 import secrets
+import signal
 import shutil
 import subprocess
 import tempfile
@@ -54,6 +56,63 @@ CONFIG_INICIAL = {
     "acceso_pc": False,          # True = las dos IAs ven toda tu carpeta de usuario (~)
     "sin_permisos": False,       # True = ejecutan cualquier comando en tu PC sin preguntar (úsalo con cuidado)
 }
+
+# Uso acumulado + límites que informa Claude Code (no existen para agy). Se guarda en uso.json para
+# sobrevivir a los reinicios. "tope" de Gemini es solo la referencia de la barra (editable a mano en uso.json).
+ARCHIVO_USO = CARPETA / "uso.json"
+TOPE_GEMINI_DEFECTO = 2_000_000
+USO = {"claude": {"tokens": 0, "turnos": 0, "coste": 0.0, "cinco_h": None, "siete_d": None},
+       "gemini": {"tokens": 0, "turnos": 0, "tope": TOPE_GEMINI_DEFECTO}}
+candado_uso = threading.Lock()
+
+
+def cargar_uso():
+    """Recupera el uso guardado; descarta los límites de Claude cuya ventana ya se renovó."""
+    try:
+        datos = json.loads(ARCHIVO_USO.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(datos, dict):
+        return
+    for ia in USO:
+        guardado = datos.get(ia)
+        if isinstance(guardado, dict):
+            for k in USO[ia]:
+                if k in guardado:
+                    USO[ia][k] = guardado[k]
+    ahora = time.time()
+    for k in ("cinco_h", "siete_d"):
+        v = USO["claude"].get(k)
+        if not isinstance(v, dict) or (v.get("reinicia") or 0) < ahora:
+            USO["claude"][k] = None
+    tope = USO["gemini"].get("tope")
+    if not isinstance(tope, (int, float)) or tope <= 0:
+        USO["gemini"]["tope"] = TOPE_GEMINI_DEFECTO
+
+
+def guardar_uso():
+    """Escribe uso.json (con candado_uso tomado). Un fallo de disco no debe romper el chat."""
+    try:
+        tmp = ARCHIVO_USO.with_suffix(".tmp")
+        tmp.write_text(json.dumps(USO, indent=2), encoding="utf-8")
+        tmp.replace(ARCHIVO_USO)
+    except OSError:
+        pass
+
+
+def sumar_uso(ia, tokens, coste=0.0):
+    with candado_uso:
+        u = USO[ia]
+        u["tokens"] += int(tokens or 0)
+        u["turnos"] += 1
+        if "coste" in u:
+            u["coste"] += float(coste or 0)
+        guardar_uso()
+        return dict(u)
+
+
+cargar_uso()
+
 
 HOME = Path.home()
 CARPETAS_SKILLS = [p for p in (HOME / ".claude" / "skills", HOME / ".claude" / "plugins") if p.exists()]
@@ -123,8 +182,147 @@ def skills_en(texto):
 
 
 historial = []               # {"autor", "texto", "chips": [...], "imagenes": [...], "modelo"}
-candado = threading.Lock()   # protege historial y config.json (se suelta enseguida)
+candado = threading.Lock()   # protege historial, conversacion y config.json (se suelta enseguida)
 turno = threading.Lock()     # una IA respondiendo a la vez (puede durar minutos)
+
+
+# ---------- historial de conversaciones (como /resume de Claude Code) ----------
+# Cada conversación se guarda en conversaciones/<id>.json junto a servidor.py (las IAs no escriben ahí).
+# "conversacion" dice cuál es la actual; se crea al primer mensaje, no al arrancar.
+# "gen" cambia cada vez que se cambia de conversación. La página lo manda en /mensaje y /responder:
+# si no coincide (otra ventana, o se cambió mientras tanto) se rechaza, para que nada caiga en otra.
+GENERACIONES = itertools.count(int(time.time() * 1000))
+conversacion = {"id": None, "creada": None, "gen": next(GENERACIONES)}
+# Proceso de la IA que está respondiendo, para poder pararla desde la página.
+en_marcha = {"proc": None, "detenido": False}
+candado_proc = threading.Lock()
+RE_ID_CONVERSACION = re.compile(r"^\d{10,15}$")
+
+
+def carpeta_conversaciones():
+    return CARPETA / "conversaciones"
+
+
+def titulo_de(mensajes):
+    primero = next((m for m in mensajes if m.get("autor") == "Tú" and (m.get("texto") or "").strip()), None)
+    if not primero:
+        return "(solo imágenes)" if mensajes else "(vacía)"
+    linea = " ".join(primero["texto"].split())
+    return linea if len(linea) <= 70 else linea[:69] + "…"
+
+
+def guardar_conversacion():
+    """Escribe la conversación actual (con candado tomado). Un fallo de disco no debe romper el chat."""
+    if not historial:
+        return
+    if not conversacion["id"]:
+        conversacion["id"] = str(int(time.time() * 1000))
+        conversacion["creada"] = time.time()
+    try:
+        destino = carpeta_conversaciones()
+        destino.mkdir(parents=True, exist_ok=True)
+        datos = {"id": conversacion["id"], "titulo": titulo_de(historial), "creada": conversacion["creada"],
+                 "actualizada": time.time(), "mensajes": historial}
+        tmp = destino / f"{conversacion['id']}.tmp"
+        tmp.write_text(json.dumps(datos, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(destino / f"{conversacion['id']}.json")
+    except OSError:
+        pass
+
+
+def nueva_conversacion(mensajes=(), id_=None, creada=None):
+    """Cambia de conversación (con candado tomado). La anterior ya está guardada en disco."""
+    historial[:] = list(mensajes)
+    conversacion.update(id=id_, creada=creada, gen=next(GENERACIONES))
+
+
+def agregar_a_guardada(id_, mensaje):
+    """Añade un mensaje a una conversación que ya no está abierta (con candado tomado)."""
+    datos = leer_conversacion(id_)
+    if not datos:
+        return
+    datos["mensajes"].append(mensaje)
+    datos["actualizada"] = time.time()
+    try:
+        tmp = carpeta_conversaciones() / f"{id_}.tmp"
+        tmp.write_text(json.dumps(datos, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(carpeta_conversaciones() / f"{id_}.json")
+    except OSError:
+        pass
+
+
+def parar():
+    """Corta a la IA que está respondiendo (y a los comandos que haya lanzado). Devuelve si había una."""
+    with candado_proc:
+        proc = en_marcha["proc"]
+        if not proc or proc.poll() is not None:
+            return False
+        en_marcha["detenido"] = True
+    matar(proc)
+    return True
+
+
+def matar(proc):
+    """Termina el grupo entero del proceso; si en 2 s no se fue, a la fuerza."""
+    def senal(s):
+        try:
+            os.killpg(proc.pid, s)
+        except (ProcessLookupError, PermissionError):
+            pass
+    senal(signal.SIGTERM)
+    threading.Timer(2, lambda: proc.poll() is None and senal(signal.SIGKILL)).start()
+
+
+def cortar_al_salir(*_):
+    """Al apagar el servidor (detener o Ctrl+C), la IA en marcha no debe quedar viva: va en su propio grupo."""
+    with candado_proc:
+        proc = en_marcha["proc"]
+    if proc and proc.poll() is None:
+        for s in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(proc.pid, s)
+                proc.wait(timeout=1.5)
+                break
+            except (ProcessLookupError, PermissionError):
+                break
+            except subprocess.TimeoutExpired:
+                continue
+    os._exit(0)
+
+
+def leer_conversacion(id_):
+    """Devuelve el dict guardado o None si no existe o está dañado."""
+    if not RE_ID_CONVERSACION.match(str(id_)):
+        return None
+    try:
+        datos = json.loads((carpeta_conversaciones() / f"{id_}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(datos, dict) or not isinstance(datos.get("mensajes"), list):
+        return None
+    datos["mensajes"] = [m for m in datos["mensajes"]
+                         if isinstance(m, dict) and isinstance(m.get("autor"), str) and isinstance(m.get("texto"), str)]
+    return datos
+
+
+def listar_conversaciones():
+    """Resumen de las conversaciones guardadas, la más reciente primero."""
+    lista = []
+    try:
+        archivos = list(carpeta_conversaciones().glob("*.json"))
+    except OSError:
+        archivos = []
+    with candado:
+        actual = conversacion["id"]
+    for archivo in archivos:
+        datos = leer_conversacion(archivo.stem)
+        if not datos or not datos["mensajes"]:
+            continue
+        lista.append({"id": archivo.stem, "titulo": datos.get("titulo") or titulo_de(datos["mensajes"]),
+                      "actualizada": datos.get("actualizada") or 0, "mensajes": len(datos["mensajes"]),
+                      "actual": archivo.stem == actual})
+    lista.sort(key=lambda c: c["actualizada"], reverse=True)
+    return lista
 
 
 # ---------- utilidades ----------
@@ -186,6 +384,9 @@ def guardar_config(nueva):
     return config
 
 
+RESUMEN_COMPACTACION = "This session is being continued from a previous conversation"
+
+
 def armar_prompt(quien, config):
     otro = "Gemini" if quien == "Claude" else "Claude"
     acceso = (f"También tienes acceso a toda la carpeta del usuario ({HOME}): úsala cuando te lo pida.\n"
@@ -209,6 +410,8 @@ def armar_prompt(quien, config):
                    f"Úsala para responder: lee primero sus instrucciones en {elegida['ruta']} y síguelas.\n")
     lineas = []
     for m in mensajes:
+        if m["texto"].startswith(RESUMEN_COMPACTACION):   # importado de Claude Code: no es tuyo y confunde
+            continue
         linea = f"[{m['autor']}]: {m['texto']}"
         if m.get("imagenes"):
             rutas = ", ".join(str(ADJUNTOS / n) for n in m["imagenes"])
@@ -227,6 +430,11 @@ def armar_prompt(quien, config):
         f"- Si repartes trabajo con {otro}, di claramente qué archivo hace cada uno.\n"
         f"- Si necesitas que el usuario decida o responda algo antes de seguir, empieza tu mensaje con ❓ "
         f"y haz la pregunta. Así {otro} esperará su respuesta.\n"
+        f"- Si la pregunta tiene respuestas concretas, ponlas al final, cada una sola en su línea empezando "
+        f"con \"🔘 \" (entre 2 y 6, cortas). El usuario las verá como una encuesta con botones.\n"
+        f"- La única conversación que vale es la de abajo. Si te llega contexto de otras conversaciones o "
+        f"sesiones (memorias, resúmenes, observaciones de plugins), no lo tomes como parte de esta ni "
+        f"respondas a preguntas de ahí.\n"
         f"- Escribe solo tu mensaje, sin poner tu nombre delante.\n\n"
         f"--- Conversación ---\n{texto}\n--- Fin ---\n\n"
         f"Tu respuesta como {quien}:"
@@ -245,10 +453,13 @@ def correr(comando, entrada, enviar, interpretar_linea, avisos=None):
                 comando, stdin=subprocess.PIPE if entrada is not None else subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=errores, text=True, encoding="utf-8",
                 errors="replace", cwd=TRABAJO, bufsize=1,
+                start_new_session=True,   # grupo propio: al parar se cortan también sus comandos
             )
         except OSError as e:
             return f"No pude abrir el programa: {e}"
-        vigilante = threading.Timer(TIEMPO_MAXIMO, proc.kill)
+        with candado_proc:
+            en_marcha["proc"] = proc
+        vigilante = threading.Timer(TIEMPO_MAXIMO, matar, args=(proc,))
         vigilante.start()
         try:
             if entrada is not None:
@@ -257,8 +468,12 @@ def correr(comando, entrada, enviar, interpretar_linea, avisos=None):
             for linea in proc.stdout:
                 interpretar_linea(linea)
             proc.wait()
+        except BrokenPipeError:   # se paró antes de leer todo el prompt
+            proc.wait()
         finally:
             vigilante.cancel()
+            with candado_proc:
+                en_marcha["proc"] = None
         if avisos is not None:
             errores.seek(0)
             avisos.append(errores.read().strip()[-600:])
@@ -322,7 +537,22 @@ def responder_claude(config, enviar):
                         enviar({"t": "chip", "tipo": "herramienta", "v": etiqueta[:60]})
                     estado["tras_herramienta"] = True
             estado["vio_delta"] = False
+        elif tipo == "rate_limit_event":
+            info = ev.get("rate_limit_info", {})
+            with candado_uso:
+                c = USO["claude"]
+                if info.get("rateLimitType") == "five_hour":
+                    c["cinco_h"] = {"reinicia": info.get("resetsAt"), "estado": info.get("status")}
+                for nombre, v in (info.get("unifiedWindows") or {}).items():
+                    if nombre == "seven_day":
+                        c["siete_d"] = {"uso": v.get("utilization"), "reinicia": v.get("resetsAt")}
+                guardar_uso()
+            enviar({"t": "uso", "ia": "claude", "uso": dict(USO["claude"])})
         elif tipo == "result":
+            u = ev.get("usage") or {}
+            total = sum(u.get(k, 0) or 0 for k in ("input_tokens", "output_tokens",
+                                                   "cache_creation_input_tokens", "cache_read_input_tokens"))
+            enviar({"t": "uso", "ia": "claude", "uso": sumar_uso("claude", total, ev.get("total_cost_usd"))})
             estado["final"] = ev.get("result")
             if ev.get("is_error"):
                 estado["error"] = ev.get("result") or "error desconocido"
@@ -407,6 +637,9 @@ def responder_gemini(config, enviar):
         elif ev.get("event") == "result":
             r = ev.get("result", {})
             estado["final"] = r.get("response")
+            u = r.get("usage") or {}
+            enviar({"t": "uso", "ia": "gemini", "uso": sumar_uso("gemini", u.get("total_tokens") or
+                    (u.get("input_tokens", 0) + u.get("output_tokens", 0)))})
             if r.get("status") not in (None, "SUCCESS"):
                 estado["error"] = r.get("error") or f"agy terminó con estado {r.get('status')}"
 
@@ -665,14 +898,18 @@ class Manejador(BaseHTTPRequestHandler):
             if self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
                 return self._error(403, "Solo desde la página del chat.")
             self._archivo(ADJUNTOS / nombre)
-        elif ruta not in ("/estado", "/skills", "/modelos"):
+        elif ruta not in ("/estado", "/skills", "/modelos", "/conversaciones"):
             self._error(404, "No existe.")
         elif not self._autorizado():
             self._error(403, "Falta la clave de esta sesión. Recarga la página del chat.")
         elif ruta == "/estado":
             with candado:
                 copia = list(historial)
-            self._json({"claude": bool(CLAUDE), "gemini": bool(AGY), "historial": copia, "config": leer_config()})
+            self._json({"claude": bool(CLAUDE), "gemini": bool(AGY), "historial": copia, "config": leer_config(),
+                        "conv": conversacion["gen"], "respondiendo": turno.locked(),
+                        "uso": {"claude": dict(USO["claude"]), "gemini": dict(USO["gemini"])}})
+        elif ruta == "/conversaciones":
+            self._json({"conversaciones": listar_conversaciones()})
         elif ruta == "/skills":
             self._json({"skills": [{k: s[k] for k in ("nombre", "descripcion", "origen")} for s in INFO_SKILLS]})
         else:   # /modelos
@@ -695,10 +932,13 @@ class Manejador(BaseHTTPRequestHandler):
             if not isinstance(lista, list):
                 raise ErrorPeticion(400, "«imagenes» tiene que ser una lista.")
             imagenes = [Path(str(n)).name for n in lista if (ADJUNTOS / Path(str(n)).name).exists()]
-            if texto or imagenes:
-                with candado:
+            with candado:
+                self._misma_conversacion(datos)
+                if texto or imagenes:
                     historial.append({"autor": "Tú", "texto": texto, "imagenes": imagenes, "chips": []})
-            self._json({"ok": True})
+                    guardar_conversacion()
+                gen = conversacion["gen"]
+            self._json({"ok": True, "conv": gen})
         elif ruta == "/subir":
             contenido = str(datos.get("datos", "")).split(",", 1)[-1]   # quita el "data:image/png;base64,"
             try:
@@ -719,9 +959,42 @@ class Manejador(BaseHTTPRequestHandler):
                 raise ErrorPeticion(400, problema)
             self._json(guardar_config(datos))
         elif ruta == "/reiniciar":
+            if turno.locked():
+                raise ErrorPeticion(409, "Hay una IA respondiendo. Párala (⏹) o espera a que termine.")
             with candado:
-                historial.clear()
-            self._json({"ok": True})
+                nueva_conversacion()   # la anterior queda guardada en el historial
+                gen = conversacion["gen"]
+            self._json({"ok": True, "conv": gen})
+        elif ruta == "/parar":
+            self._json({"parado": parar()})
+        elif ruta == "/reanudar":
+            if turno.locked():
+                raise ErrorPeticion(409, "Hay una IA respondiendo. Espera a que termine para cambiar de conversación.")
+            datos_conv = leer_conversacion(datos.get("id", ""))
+            if not datos_conv or not datos_conv["mensajes"]:
+                raise ErrorPeticion(404, "Esa conversación ya no existe o está dañada.")
+            with candado:
+                nueva_conversacion(datos_conv["mensajes"], datos_conv["id"], datos_conv.get("creada") or time.time())
+                copia, gen = list(historial), conversacion["gen"]
+            self._json({"historial": copia, "titulo": datos_conv.get("titulo", ""), "conv": gen})
+        elif ruta == "/borrar-conversacion":
+            id_ = str(datos.get("id", ""))
+            if not RE_ID_CONVERSACION.match(id_):
+                raise ErrorPeticion(400, "Identificador no válido.")
+            if turno.locked() and id_ == conversacion["id"]:
+                raise ErrorPeticion(409, "Hay una IA respondiendo en esta conversación.")
+            try:
+                (carpeta_conversaciones() / f"{id_}.json").unlink()
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                raise ErrorPeticion(500, f"No pude borrarla: {e}")
+            with candado:
+                era_la_actual = id_ == conversacion["id"]
+                if era_la_actual:
+                    nueva_conversacion()
+                gen = conversacion["gen"]
+            self._json({"ok": True, "era_la_actual": era_la_actual, "conv": gen})
         elif ruta == "/responder":
             self._responder(datos)
         else:
@@ -730,6 +1003,8 @@ class Manejador(BaseHTTPRequestHandler):
     def _responder(self, datos):
         """Responde en vivo: una línea JSON por cada trozo de texto o herramienta."""
         quien = "Claude" if datos.get("ia") == "claude" else "Gemini"
+        with candado:
+            self._misma_conversacion(datos)
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
         self._cabeceras_seguridad()
@@ -747,6 +1022,13 @@ class Manejador(BaseHTTPRequestHandler):
 
         # Una IA a la vez; mientras tanto el resto del servidor (estado, mensajes, ajustes) sigue respondiendo.
         with turno:
+            with candado:
+                mi_gen, mi_id = conversacion["gen"], conversacion["id"]
+            if "conv" in datos and datos["conv"] != mi_gen:   # cambió mientras esperaba su turno
+                enviar({"t": "fin", "texto": "", "otra_conversacion": True})
+                return
+            with candado_proc:
+                en_marcha["detenido"] = False
             config = leer_config()
             pedido = config.get(f"{quien.lower()}_modelo") or "por defecto"
             esfuerzo = ESFUERZOS.get(config.get("claude_esfuerzo", "")) if quien == "Claude" else ""
@@ -760,16 +1042,33 @@ class Manejador(BaseHTTPRequestHandler):
             else:
                 funcion = responder_claude if quien == "Claude" else responder_gemini
                 texto, error, real = funcion(config, enviar)
+            with candado_proc:
+                detenido, en_marcha["detenido"] = en_marcha["detenido"], False
+            if detenido:
+                texto, error = (texto + "\n\n" if texto else "") + "⏹ *Detenido por el usuario.*", None
             if error and not texto:
                 texto = f"⚠️ {quien} devolvió un error:\n{error}"
             # "✓" = el modelo lo confirmó la propia IA; sin ✓ es solo el que pediste.
             modelo = (f"✓ {real}" if real else pedido) + extra
             imagenes = imagenes_de(texto)
+            mensaje = {"autor": quien, "texto": texto, "chips": chips, "modelo": modelo,
+                       "modelo_real": bool(real), "imagenes": imagenes}
             with candado:
-                historial.append({"autor": quien, "texto": texto, "chips": chips, "modelo": modelo,
-                                  "modelo_real": bool(real), "imagenes": imagenes})
+                if conversacion["gen"] == mi_gen:
+                    historial.append(mensaje)
+                    guardar_conversacion()
+                    otra = False
+                else:   # se cambió de conversación mientras respondía: va a la suya, no a la abierta
+                    if mi_id:
+                        agregar_a_guardada(mi_id, mensaje)
+                    otra = True
         enviar({"t": "fin", "texto": texto, "modelo": modelo, "real": bool(real), "imagenes": imagenes,
-                "error": bool(error and texto.startswith("⚠️"))})
+                "error": bool(error and texto.startswith("⚠️")), "detenido": detenido, "otra_conversacion": otra})
+
+    def _misma_conversacion(self, datos):
+        """Con candado tomado: si la página habla de otra conversación, 409 (no se mezclan)."""
+        if "conv" in datos and datos["conv"] != conversacion["gen"]:
+            raise ErrorPeticion(409, "Esta ventana tiene otra conversación abierta. Recarga la página.")
 
     def log_message(self, *args):
         pass
@@ -787,9 +1086,10 @@ if __name__ == "__main__":
     print(f"  Carpeta de trabajo de las IAs: {TRABAJO}")
     print(f"\nAbre en tu navegador: http://127.0.0.1:{PUERTO}")
     print("Para apagarlo: ./chat-ias.sh detener (o Ctrl + C si lo arrancaste a mano).\n", flush=True)
+    signal.signal(signal.SIGTERM, cortar_al_salir)
     try:
         servidor.serve_forever()
     except KeyboardInterrupt:
-        pass
+        cortar_al_salir()
     finally:
         servidor.server_close()

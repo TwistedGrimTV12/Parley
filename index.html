@@ -12,8 +12,13 @@
 <header>
   <h1>⚡ SupremacyChat <small>Tú + Claude + Gemini</small></h1>
   <span class="estado" id="estado">Comprobando…</span>
+  <div class="usos" id="usos">
+    <div class="uso claude" id="uso-claude" title="Claude: sin datos todavía"><span class="uso-n">✳️ Claude</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span></div>
+    <div class="uso gemini" id="uso-gemini" title="Gemini: sin datos todavía"><span class="uso-n">✦ Gemini</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span></div>
+  </div>
   <button id="ajustes" title="Ajustes">⚙️</button>
-  <button id="reiniciar" title="Borra la conversación">Nueva conversación</button>
+  <button id="historial-btn" title="Ver y reanudar conversaciones anteriores (/resume)">🕘 Historial</button>
+  <button id="reiniciar" title="Empieza una conversación nueva; la actual queda en el historial">Nueva conversación</button>
 </header>
 
 <div id="panel-ajustes" hidden>
@@ -64,6 +69,15 @@
   </div>
 </div>
 
+<div id="panel-historial" hidden>
+  <div class="aj-cabecera">
+    <h2>🕘 Conversaciones</h2>
+    <input id="hist-buscar" type="search" placeholder="Buscar por título…" autocomplete="off">
+    <button id="cerrar-historial" class="aj-cerrar" title="Cerrar">✕</button>
+  </div>
+  <div id="hist-lista"></div>
+</div>
+
 <div id="chat"></div>
 
 <footer>
@@ -79,6 +93,7 @@
   <input type="file" id="archivo" accept="image/*" multiple hidden>
   <textarea id="texto" rows="1" placeholder="Escribe tu mensaje…  ( / skills y acciones · Enter envía · Shift+Enter salto de línea )"></textarea>
   <button id="enviar">Enviar</button>
+  <button id="parar" title="Cortar a la IA que está respondiendo (y que no hable la siguiente)" hidden>⏹ Parar</button>
   <button id="debatir" title="Que cada uno opine sobre lo que dijo el otro">Que conversen entre ellos</button>
   <div id="barra-modelos">
     <button class="modelo-rapido" data-ia="claude" title="Cambiar el modelo de Claude">✳️ Claude · <span id="mr-claude">por defecto</span> ▾</button>

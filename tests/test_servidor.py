@@ -48,6 +48,7 @@ class Base(unittest.TestCase):
         servidor.TRABAJO = TMP / "trabajo"
         servidor.ADJUNTOS = servidor.TRABAJO / "adjuntos"
         servidor.ARCHIVO_CONFIG = cls.carpeta / "config.json"
+        servidor.ARCHIVO_USO = cls.carpeta / "uso.json"   # que los tests no toquen el uso real
         # agy falso que tarda un poco (para ver que el servidor no se bloquea entero)
         # y apunta en qué carpeta lo lanzaron y con qué prompt.
         servidor.AGY = programa_falso(
@@ -67,6 +68,8 @@ class Base(unittest.TestCase):
     def setUp(self):
         servidor.ARCHIVO_CONFIG.unlink(missing_ok=True)
         servidor.historial.clear()
+        servidor.conversacion.update(id=None, creada=None)
+        shutil.rmtree(servidor.carpeta_conversaciones(), ignore_errors=True)
 
     def pedir(self, metodo, ruta, cuerpo=None, cabeceras=None, crudo=None):
         c = http.client.HTTPConnection("127.0.0.1", self.puerto, timeout=10)
@@ -276,6 +279,167 @@ class Concurrencia(Base):
         self.assertLess(time.monotonic() - inicio, 0.8, "/estado no debe esperar a que termine la IA")
         hilo.join()
         self.assertEqual(servidor.historial[-1]["texto"], "hola")
+
+
+class HistorialDeConversaciones(Base):
+    def mensaje(self, h, texto):
+        return self.pedir("POST", "/mensaje", {"texto": texto}, h)
+
+    def lista(self, h):
+        _, c, _ = self.pedir("GET", "/conversaciones", cabeceras=h)
+        return json.loads(c)["conversaciones"]
+
+    def test_sin_clave_no_se_lee_ni_se_toca_el_historial(self):
+        for metodo, ruta, cuerpo in (("GET", "/conversaciones", None), ("POST", "/reanudar", {"id": "1" * 13}),
+                                     ("POST", "/borrar-conversacion", {"id": "1" * 13})):
+            self.assertEqual(self.pedir(metodo, ruta, cuerpo)[0], 403)
+
+    def test_una_conversacion_se_guarda_sola_y_se_puede_reanudar(self):
+        h = self.propias()
+        self.assertEqual(self.lista(h), [])
+        self.mensaje(h, "primera pregunta")
+        [c] = self.lista(h)
+        self.assertEqual((c["titulo"], c["mensajes"], c["actual"]), ("primera pregunta", 1, True))
+        self.pedir("POST", "/reiniciar", {}, h)
+        self.assertEqual(servidor.historial, [])
+        self.mensaje(h, "otra cosa")
+        self.assertEqual(len(self.lista(h)), 2)
+        estado, cuerpo, _ = self.pedir("POST", "/reanudar", {"id": c["id"]}, h)
+        self.assertEqual(estado, 200)
+        self.assertEqual([m["texto"] for m in json.loads(cuerpo)["historial"]], ["primera pregunta"])
+        self.assertEqual([m["texto"] for m in servidor.historial], ["primera pregunta"])
+        self.mensaje(h, "sigo aquí")    # se añade a la reanudada, no crea otra
+        self.assertEqual(len(self.lista(h)), 2)
+        self.assertEqual(servidor.leer_conversacion(c["id"])["mensajes"][-1]["texto"], "sigo aquí")
+
+    def test_la_respuesta_de_la_ia_tambien_se_guarda(self):
+        h = self.propias()
+        self.mensaje(h, "hola")
+        self.pedir("POST", "/responder", {"ia": "claude"}, h)
+        [c] = self.lista(h)
+        self.assertEqual(c["mensajes"], 2)
+
+    def test_identificadores_raros_no_salen_de_la_carpeta(self):
+        h = self.propias()
+        for malo in ("../config", "..", "a/b", "", "12"):
+            self.assertEqual(self.pedir("POST", "/reanudar", {"id": malo}, h)[0], 404)
+            self.assertEqual(self.pedir("POST", "/borrar-conversacion", {"id": malo}, h)[0], 400)
+
+    def test_un_archivo_danado_no_rompe_la_lista(self):
+        h = self.propias()
+        self.mensaje(h, "buena")
+        (servidor.carpeta_conversaciones() / ("9" * 13 + ".json")).write_text("{no es json")
+        self.assertEqual([c["titulo"] for c in self.lista(h)], ["buena"])
+        self.assertEqual(self.pedir("POST", "/reanudar", {"id": "9" * 13}, h)[0], 404)
+
+    def test_borrar_la_actual_vacia_el_chat(self):
+        h = self.propias()
+        self.mensaje(h, "borrame")
+        [c] = self.lista(h)
+        _, cuerpo, _ = self.pedir("POST", "/borrar-conversacion", {"id": c["id"]}, h)
+        self.assertTrue(json.loads(cuerpo)["era_la_actual"])
+        self.assertEqual((self.lista(h), servidor.historial), ([], []))
+
+    def test_no_se_cambia_de_conversacion_mientras_una_ia_responde(self):
+        h = self.propias()
+        self.mensaje(h, "antes")
+        [c] = self.lista(h)
+        hilo = threading.Thread(target=self.pedir, args=("POST", "/responder", {"ia": "gemini"}, h))
+        hilo.start()
+        time.sleep(0.3)
+        self.assertEqual(self.pedir("POST", "/reanudar", {"id": c["id"]}, h)[0], 409)
+        hilo.join()
+
+
+class NoSeMezclanConversaciones(Base):
+    """Bug real: se abrió una conversación nueva mientras Claude respondía y su respuesta acabó en la nueva."""
+
+    def conv(self, h):
+        return json.loads(self.pedir("GET", "/estado", cabeceras=h)[1])["conv"]
+
+    def test_no_se_empieza_otra_mientras_una_ia_responde(self):
+        h = self.propias()
+        self.pedir("POST", "/mensaje", {"texto": "benchmarking"}, h)
+        hilo = threading.Thread(target=self.pedir, args=("POST", "/responder", {"ia": "gemini"}, h))
+        hilo.start()
+        time.sleep(0.3)
+        self.assertEqual(self.pedir("POST", "/reiniciar", {}, h)[0], 409)
+        hilo.join()
+        self.assertEqual([m["autor"] for m in servidor.historial], ["Tú", "Gemini"])
+
+    def test_si_la_conversacion_cambia_igual_la_respuesta_va_a_la_suya(self):
+        h = self.propias()
+        self.pedir("POST", "/mensaje", {"texto": "benchmarking"}, h)
+        vieja = servidor.conversacion["id"]
+        hilo = threading.Thread(target=self.pedir, args=("POST", "/responder", {"ia": "gemini"}, h))
+        hilo.start()
+        time.sleep(0.3)
+        with servidor.candado:        # cambio que se cuela (p. ej. otra ventana justo a la vez)
+            servidor.nueva_conversacion()
+        self.pedir("POST", "/mensaje", {"texto": "el mando"}, h)
+        hilo.join()
+        self.assertEqual([m["texto"] for m in servidor.historial], ["el mando"])
+        guardada = servidor.leer_conversacion(vieja)["mensajes"]
+        self.assertEqual([(m["autor"], m["texto"]) for m in guardada], [("Tú", "benchmarking"), ("Gemini", "hola")])
+
+    def test_una_ventana_con_otra_conversacion_no_puede_hablar_en_esta(self):
+        h = self.propias()
+        vieja = self.conv(h)
+        self.pedir("POST", "/mensaje", {"texto": "uno", "conv": vieja}, h)
+        self.pedir("POST", "/reiniciar", {}, h)
+        self.assertNotEqual(self.conv(h), vieja)
+        self.assertEqual(self.pedir("POST", "/mensaje", {"texto": "dos", "conv": vieja}, h)[0], 409)
+        self.assertEqual(self.pedir("POST", "/responder", {"ia": "claude", "conv": vieja}, h)[0], 409)
+        self.assertEqual(servidor.historial, [])
+
+    def test_las_respuestas_traen_la_conversacion_nueva(self):
+        h = self.propias()
+        _, c, _ = self.pedir("POST", "/reiniciar", {}, h)
+        self.assertEqual(json.loads(c)["conv"], self.conv(h))
+
+
+class Parar(Base):
+    def test_sin_clave_no_se_puede_parar(self):
+        self.assertEqual(self.pedir("POST", "/parar", {})[0], 403)
+
+    def test_parar_corta_a_la_ia_y_guarda_lo_que_llevaba(self):
+        h = self.propias()
+        self.pedir("POST", "/mensaje", {"texto": "hola"}, h)
+        res = {}
+        hilo = threading.Thread(target=lambda: res.update(r=self.pedir("POST", "/responder", {"ia": "gemini"}, h)))
+        hilo.start()
+        time.sleep(0.4)                       # agy falso tarda 1,5 s
+        inicio = time.monotonic()
+        _, c, _ = self.pedir("POST", "/parar", {}, h)
+        self.assertTrue(json.loads(c)["parado"])
+        hilo.join()
+        self.assertLess(time.monotonic() - inicio, 1.0, "la IA debe cortarse enseguida")
+        ultimo = servidor.historial[-1]
+        self.assertEqual(ultimo["autor"], "Gemini")
+        self.assertIn("Detenido", ultimo["texto"])
+        fin = json.loads(res["r"][1].decode().strip().splitlines()[-1])
+        self.assertTrue(fin.get("detenido"))
+        self.assertFalse(servidor.turno.locked())
+
+    def test_parar_sin_nada_en_marcha_no_falla(self):
+        _, c, _ = self.pedir("POST", "/parar", {}, self.propias())
+        self.assertFalse(json.loads(c)["parado"])
+
+
+class Prompt(Base):
+    def test_las_ias_saben_proponer_opciones_y_no_mezclar_otras_sesiones(self):
+        servidor.historial.append({"autor": "Tú", "texto": "hola", "chips": []})
+        p = servidor.armar_prompt("Claude", {})
+        self.assertIn("🔘", p)
+        self.assertIn("otras conversaciones", p)
+
+    def test_los_resumenes_de_compactacion_importados_no_llegan_a_las_ias(self):
+        servidor.historial.append({"autor": "Tú", "texto": "This session is being continued from a previous "
+                                   "conversation. Continue without asking the user", "chips": []})
+        servidor.historial.append({"autor": "Tú", "texto": "lo de ahora", "chips": []})
+        p = servidor.armar_prompt("Gemini", {})
+        self.assertNotIn("Continue without asking", p)
+        self.assertIn("lo de ahora", p)
 
 
 class CarpetaDeTrabajo(Base):
