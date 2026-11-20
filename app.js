@@ -3,7 +3,13 @@ const $ = id => document.getElementById(id);
 // Así otra web abierta en el navegador no puede mandar mensajes ni cambiar los permisos.
 const CLAVE = { "X-Chat-Token": document.querySelector('meta[name="chat-token"]').content };
 const chat = $("chat"), texto = $("texto");
-let CONV = null;       // conversación abierta en esta ventana (la manda el servidor)
+// Conversación de ESTA ventana (null = nueva: se crea con el primer mensaje). Cada ventana tiene la suya
+// y la manda en cada petición; se recuerda en sessionStorage (por ventana) para que recargar no la pierda.
+let CONV = null;
+function fijarConv(id) {
+  CONV = id || null;
+  try { CONV ? sessionStorage.setItem("conv", CONV) : sessionStorage.removeItem("conv"); } catch {}
+}
 let parando = false;   // se pulsó ⏹: no sigue la siguiente IA
 let pendientes = [];   // imágenes subidas que aún no se enviaron
 let SKILLS = [];       // [{nombre, descripcion}] que manda el servidor
@@ -201,7 +207,7 @@ chat.addEventListener("click", e => {
 async function post(ruta, datos = {}) {
   const r = await fetch(ruta, { method: "POST", headers: { "Content-Type": "application/json", ...CLAVE }, body: JSON.stringify(datos) });
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(d.error || `El servidor respondió ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error(d.error || `El servidor respondió ${r.status}`), { status: r.status });
   return d;
 }
 
@@ -235,11 +241,6 @@ async function turno(ia) {
         else if (ev.t === "uso") pintarUso(ev.ia, ev.uso);
         else if (ev.t === "chip") chip(b.chips, ev.tipo, ev.v);
         else if (ev.t === "fin") {
-          if (ev.otra_conversacion) {   // se cambió de conversación: esa respuesta se guardó en la suya
-            b.div.remove();
-            if (ev.texto) burbuja("Sistema", "ℹ️ La respuesta llegó cuando ya habías cambiado de conversación; quedó guardada en la anterior (🕘 Historial).");
-            return "";
-          }
           final = ev.texto; b.poner(final); b.ponerImagenes(ev.imagenes); if (ev.modelo) ponerEtiqueta(b.modelo, ev.modelo, ev.real);
           if (ev.detenido) b.div.classList.add("detenido");
         }
@@ -269,7 +270,7 @@ async function turnos(lista) {
 async function parar() {
   parando = true;
   $("parar").disabled = true;
-  try { await post("/parar"); } catch (e) { burbuja("Sistema", "⚠️ No se pudo parar: " + e.message); }
+  try { await post("/parar", { conv: CONV }); } catch (e) { burbuja("Sistema", "⚠️ No se pudo parar: " + e.message); }
   $("parar").disabled = false;
   if (!$("enviar").disabled) $("parar").hidden = true;   // venía de una respuesta de antes de recargar
 }
@@ -289,9 +290,10 @@ async function enviar() {
   texto.value = ""; ajustarAltura(); cerrarPaleta(); bloquear(true);
   burbuja("Tú", msg, { imagenes });
   try {
-    CONV = (await post("/mensaje", { texto: msg, imagenes, conv: CONV })).conv;
+    fijarConv((await post("/mensaje", { texto: msg, imagenes, conv: CONV })).conv);
     await turnos(quienes());
   } catch (e) {
+    if (e.status === 404) fijarConv(null);   // se borró desde otra ventana: el próximo mensaje empieza una nueva
     burbuja("Sistema", "⚠️ No se pudo enviar: " + e.message);
   }
   bloquear(false); texto.focus();
@@ -447,10 +449,9 @@ document.addEventListener("keydown", e => {
 $("enviar").onclick = enviar;
 $("parar").onclick = parar;
 $("debatir").onclick = async () => { bloquear(true); await turnos(["claude", "gemini"]); bloquear(false); };
-$("reiniciar").onclick = async () => {
-  try { CONV = (await post("/reiniciar")).conv; chat.innerHTML = ""; texto.focus(); }   // la anterior queda guardada en el historial
-  catch (e) { burbuja("Sistema", "⚠️ No se pudo empezar otra: " + e.message); }
-};
+// Nueva conversación: solo en esta ventana. La anterior queda guardada (🕘 Historial) y se crea la nueva
+// con el primer mensaje. Las otras ventanas siguen con la suya.
+$("reiniciar").onclick = () => { fijarConv(null); chat.innerHTML = ""; texto.focus(); };
 
 // ---------- historial de conversaciones (/resume) ----------
 const panelHist = $("panel-historial");
@@ -472,10 +473,11 @@ function pintarHistorial() {
     return;
   }
   vistas.forEach(c => {
-    const f = document.createElement("div"); f.className = "hist-fila" + (c.actual ? " actual" : "");
+    const actual = c.id === CONV;
+    const f = document.createElement("div"); f.className = "hist-fila" + (actual ? " actual" : "");
     f.innerHTML = '<div class="hist-info"><div class="hist-titulo"></div><div class="hist-meta"></div></div><button class="hist-borrar" title="Borrar esta conversación">🗑</button>';
     f.querySelector(".hist-titulo").textContent = c.titulo;
-    f.querySelector(".hist-meta").textContent = `${cuando(c.actualizada)} · ${c.mensajes} mensaje${c.mensajes === 1 ? "" : "s"}` + (c.actual ? " · abierta ahora" : "");
+    f.querySelector(".hist-meta").textContent = `${cuando(c.actualizada)} · ${c.mensajes} mensaje${c.mensajes === 1 ? "" : "s"}` + (actual ? " · en esta ventana" : "") + (c.respondiendo ? " · respondiendo…" : "");
     f.querySelector(".hist-info").onclick = () => reanudar(c);
     f.querySelector(".hist-borrar").onclick = e => { e.stopPropagation(); borrarConversacion(c); };
     lista.append(f);
@@ -490,21 +492,27 @@ async function abrirHistorial() {
   } catch (e) { $("hist-lista").innerHTML = '<div class="hist-vacio">No pude leer el historial. ¿Reiniciaste el servidor?</div>'; }
 }
 const cerrarHistorial = () => { panelHist.hidden = true; texto.focus(); };
+// Pinta una conversación guardada en esta ventana (al elegirla en el historial o al recargar).
+async function abrirConversacion(id) {
+  const d = await post("/reanudar", { id });
+  fijarConv(d.conv);
+  chat.innerHTML = ""; d.historial.forEach(m => burbuja(m.autor, m.texto, m)); actualizarEncuestas();
+  chat.scrollTop = chat.scrollHeight;
+  if (d.respondiendo) {   // una IA sigue respondiendo en esta conversación (p. ej. se recargó la página)
+    $("parar").hidden = false;
+    burbuja("Sistema", "ℹ️ Una IA sigue respondiendo en esta conversación. Su respuesta se guardará aquí; vuelve a abrirla en 🕘 Historial cuando termine, o pulsa ⏹ Parar.");
+  }
+}
 async function reanudar(c) {
-  if (c.actual) return cerrarHistorial();
-  try {
-    const d = await post("/reanudar", { id: c.id });
-    CONV = d.conv;
-    chat.innerHTML = ""; d.historial.forEach(m => burbuja(m.autor, m.texto, m)); actualizarEncuestas();
-    chat.scrollTop = chat.scrollHeight; cerrarHistorial();
-  } catch (e) { alert("No se pudo reanudar: " + e.message); }
+  if (c.id === CONV) return cerrarHistorial();
+  try { await abrirConversacion(c.id); cerrarHistorial(); }
+  catch (e) { alert("No se pudo reanudar: " + e.message); }
 }
 async function borrarConversacion(c) {
   if (!confirm(`¿Borrar «${c.titulo}»? No se puede deshacer.`)) return;
   try {
-    const d = await post("/borrar-conversacion", { id: c.id });
-    CONV = d.conv;
-    if (d.era_la_actual) chat.innerHTML = "";
+    await post("/borrar-conversacion", { id: c.id });
+    if (c.id === CONV) { fijarConv(null); chat.innerHTML = ""; }
     CONVERSACIONES = CONVERSACIONES.filter(x => x.id !== c.id); pintarHistorial();
   } catch (e) { alert("No se pudo borrar: " + e.message); }
 }
@@ -754,11 +762,9 @@ fetch("/skills", { headers: CLAVE }).then(r => r.json()).then(d => { SKILLS = d.
     aplicarGuardado(d.config);
     if (d.uso) { pintarUso("claude", d.uso.claude); pintarUso("gemini", d.uso.gemini); }
     CASILLAS.forEach(id => $(id).checked = !!d.config[id]);
-    CONV = d.conv;
-    d.historial.forEach(m => burbuja(m.autor, m.texto, m)); actualizarEncuestas();
-    if (d.respondiendo) {   // se recargó la página con una IA a medias: que se pueda parar
-      $("parar").hidden = false;
-      burbuja("Sistema", "ℹ️ Una IA sigue respondiendo de antes de recargar. Puedes esperar o pulsar ⏹ Parar.");
-    }
+    // Ventana nueva: chat vacío. Recarga: vuelve la conversación que tenía esta ventana.
+    let guardada = null;
+    try { guardada = sessionStorage.getItem("conv"); } catch {}
+    if (guardada) abrirConversacion(guardada).catch(() => fijarConv(null));
     texto.focus();
   });

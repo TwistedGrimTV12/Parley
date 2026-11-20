@@ -1,6 +1,7 @@
 """Pruebas de chat-ias.sh (iniciar / detener / estado) con un servidor de verdad pero IAs y navegador falsos."""
 
 import http.client
+import json
 import os
 import socket
 import subprocess
@@ -35,7 +36,7 @@ class Lanzador(unittest.TestCase):
             os.environ, HOME=str(self.tmp / "home"), PATH=f"{bin_}:/usr/bin:/bin",
             CHAT_IAS_PUERTO=str(self.puerto), CHAT_IAS_ESTADO=str(self.tmp / "estado"),
             CHAT_IAS_TRABAJO=str(self.tmp / "trabajo"), CHAT_IAS_NAVEGADOR=str(navegador),
-            CHAT_IAS_SIN_AVISOS="1")
+            CHAT_IAS_SIN_AVISOS="1", CHAT_IAS_CONVERSACIONES=str(self.tmp / "conversaciones"))
         self.url = f"http://127.0.0.1:{self.puerto}/"
 
     def tearDown(self):
@@ -104,9 +105,11 @@ class Lanzador(unittest.TestCase):
         self.correr("iniciar")
         pagina = urllib.request.urlopen(self.url, timeout=2).read().decode()
         clave = pagina.split('name="chat-token" content="', 1)[1].split('"', 1)[0]
+        cabeceras = {"X-Chat-Token": clave, "Content-Type": "application/json"}
         c = http.client.HTTPConnection("127.0.0.1", self.puerto, timeout=5)
-        c.request("POST", "/responder", body=b'{"ia": "gemini"}',
-                  headers={"X-Chat-Token": clave, "Content-Type": "application/json"})
+        c.request("POST", "/mensaje", body=b'{"texto": "hola"}', headers=cabeceras)
+        conv = json.loads(c.getresponse().read())["conv"]
+        c.request("POST", "/responder", body=json.dumps({"ia": "gemini", "conv": conv}).encode(), headers=cabeceras)
         for _ in range(50):
             if (self.tmp / "agy.pid").exists():
                 break

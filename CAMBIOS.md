@@ -75,3 +75,26 @@ El markdown ya escapaba el HTML antes de darle formato; en la prueba, una respue
 | Rutas de imagen solo de Linux (`/home/...`, `file:///...`), sin trozos de URLs | La expresión original solo entendía `C:\...`. |
 | Puerto configurable con `CHAT_IAS_PUERTO`; mensaje claro si está ocupado | |
 | Fuera `iniciar.bat` y los textos que hablaban de CMD o de su ventana | |
+
+## Varias ventanas a la vez sin que se mezclen las conversaciones
+
+Con dos ventanas abiertas, las conversaciones se cruzaban: el servidor tenía **una sola «conversación actual»
+para todas las ventanas**, así que lo que escribías en una (y la respuesta de la IA) acababa en la que la otra
+hubiera abierto la última vez. Además, el plugin **claude-mem** (si está instalado en Claude Code) le inyectaba a
+cada `claude -p` «lo último que se hizo en esta carpeta», y como todas las conversaciones trabajan en la misma
+carpeta, temas de una aparecían en otra (unos 18 000 caracteres de más por mensaje).
+
+| Cambio | Efecto |
+|---|---|
+| Ya no hay conversación «del servidor»: cada ventana manda el id de la suya en cada petición (`/mensaje`, `/responder`, `/parar`) y lo recuerda en `sessionStorage` | Cada ventana tiene su conversación; recargar la conserva; «Nueva conversación» afecta solo a esa ventana. |
+| Un turno por conversación (antes uno para todo el servidor) | Dos ventanas pueden tener a sus IAs respondiendo a la vez. |
+| ⏹ Parar corta solo a la IA de esa ventana | |
+| La respuesta se guarda siempre en la conversación donde se pidió | Aunque cambies de conversación mientras la IA escribe. |
+| Borrar una conversación con una IA respondiendo en ella da 409; escribir en una borrada da 404 | No se resucitan conversaciones borradas desde otra ventana. |
+| `CLAUDE_MEM_EXCLUDED_PROJECTS` += `<carpeta de trabajo>/**` solo en el entorno de `claude`/`agy` (respeta lo que ya tuvieras en la variable o en `~/.claude-mem/settings.json`, que no se toca) | Las IAs no reciben recuerdos de otras sesiones. |
+| `CHAT_IAS_CONVERSACIONES` cambia la carpeta del historial | Para que las pruebas no escriban en el historial real. |
+| Se cierran los tubos de cada proceso de IA al terminar | El servidor pasa horas encendido; antes quedaba un descriptor abierto por respuesta. |
+
+Probado con dos ventanas reales de Brave contra IAs falsas que repiten lo que ven en su prompt: con la versión
+anterior la respuesta de una ventana veía el tema de la otra; con esta, cada una ve solo lo suyo, las encuestas 🔘
+funcionan y ⏹ corta en ~0,2 s sin afectar a la otra ventana.

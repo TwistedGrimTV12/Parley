@@ -181,26 +181,30 @@ def skills_en(texto):
     return vistas
 
 
-historial = []               # {"autor", "texto", "chips": [...], "imagenes": [...], "modelo"}
-candado = threading.Lock()   # protege historial, conversacion y config.json (se suelta enseguida)
-turno = threading.Lock()     # una IA respondiendo a la vez (puede durar minutos)
+candado = threading.Lock()   # protege las conversaciones en memoria y config.json (se suelta enseguida)
 
 
-# ---------- historial de conversaciones (como /resume de Claude Code) ----------
+# ---------- conversaciones (como /resume de Claude Code) ----------
 # Cada conversación se guarda en conversaciones/<id>.json junto a servidor.py (las IAs no escriben ahí).
-# "conversacion" dice cuál es la actual; se crea al primer mensaje, no al arrancar.
-# "gen" cambia cada vez que se cambia de conversación. La página lo manda en /mensaje y /responder:
-# si no coincide (otra ventana, o se cambió mientras tanto) se rechaza, para que nada caiga en otra.
-GENERACIONES = itertools.count(int(time.time() * 1000))
-conversacion = {"id": None, "creada": None, "gen": next(GENERACIONES)}
-# Proceso de la IA que está respondiendo, para poder pararla desde la página.
-en_marcha = {"proc": None, "detenido": False}
+# No hay una «conversación actual» del servidor: cada ventana del navegador manda el id de la suya en
+# cada petición. Así dos ventanas abiertas a la vez no se mezclan nunca (antes compartían una sola).
+conversaciones = {}          # id -> {"id", "creada", "mensajes": [...]}: las que se han usado desde que arrancó
+turnos = {}                  # id -> Lock: una IA a la vez en cada conversación (puede durar minutos)
+# Proceso de la IA que responde en cada conversación, para poder pararla desde su ventana.
+en_marcha = {}               # id -> {"proc": Popen | None, "detenido": bool}
 candado_proc = threading.Lock()
 RE_ID_CONVERSACION = re.compile(r"^\d{10,15}$")
+_IDS = itertools.count(int(time.time() * 1000))
+
+
+class ConversacionDesconocida(Exception):
+    pass
 
 
 def carpeta_conversaciones():
-    return CARPETA / "conversaciones"
+    # CHAT_IAS_CONVERSACIONES: sobre todo para las pruebas, que no escriban en el historial real.
+    otra = os.environ.get("CHAT_IAS_CONVERSACIONES")
+    return Path(otra) if otra else CARPETA / "conversaciones"
 
 
 def titulo_de(mensajes):
@@ -211,53 +215,64 @@ def titulo_de(mensajes):
     return linea if len(linea) <= 70 else linea[:69] + "…"
 
 
-def guardar_conversacion():
-    """Escribe la conversación actual (con candado tomado). Un fallo de disco no debe romper el chat."""
-    if not historial:
+def nueva_conversacion():
+    """Crea una conversación vacía con id único (con candado tomado). Se escribe al disco con su primer mensaje."""
+    while True:
+        id_ = str(next(_IDS))
+        if id_ not in conversaciones and not (carpeta_conversaciones() / f"{id_}.json").exists():
+            break
+    conversaciones[id_] = {"id": id_, "creada": time.time(), "mensajes": []}
+    return conversaciones[id_]
+
+
+def obtener(id_):
+    """La conversación con ese id (con candado tomado), leída del disco si hace falta.
+    Lanza ConversacionDesconocida si no existe o se borró."""
+    id_ = str(id_ or "")
+    if id_ in conversaciones:
+        return conversaciones[id_]
+    datos = leer_conversacion(id_)
+    if not datos:
+        raise ConversacionDesconocida(id_)
+    conversaciones[id_] = {"id": id_, "creada": datos.get("creada") or time.time(), "mensajes": datos["mensajes"]}
+    return conversaciones[id_]
+
+
+def guardar(conv):
+    """Escribe la conversación en disco (con candado tomado). Un fallo de disco no debe romper el chat."""
+    if not conv["mensajes"]:
         return
-    if not conversacion["id"]:
-        conversacion["id"] = str(int(time.time() * 1000))
-        conversacion["creada"] = time.time()
     try:
         destino = carpeta_conversaciones()
         destino.mkdir(parents=True, exist_ok=True)
-        datos = {"id": conversacion["id"], "titulo": titulo_de(historial), "creada": conversacion["creada"],
-                 "actualizada": time.time(), "mensajes": historial}
-        tmp = destino / f"{conversacion['id']}.tmp"
+        datos = {"id": conv["id"], "titulo": titulo_de(conv["mensajes"]), "creada": conv["creada"],
+                 "actualizada": time.time(), "mensajes": conv["mensajes"]}
+        tmp = destino / f"{conv['id']}.tmp"
         tmp.write_text(json.dumps(datos, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(destino / f"{conversacion['id']}.json")
+        tmp.replace(destino / f"{conv['id']}.json")
     except OSError:
         pass
 
 
-def nueva_conversacion(mensajes=(), id_=None, creada=None):
-    """Cambia de conversación (con candado tomado). La anterior ya está guardada en disco."""
-    historial[:] = list(mensajes)
-    conversacion.update(id=id_, creada=creada, gen=next(GENERACIONES))
+def turno_de(id_):
+    with candado:
+        return turnos.setdefault(id_, threading.Lock())
 
 
-def agregar_a_guardada(id_, mensaje):
-    """Añade un mensaje a una conversación que ya no está abierta (con candado tomado)."""
-    datos = leer_conversacion(id_)
-    if not datos:
-        return
-    datos["mensajes"].append(mensaje)
-    datos["actualizada"] = time.time()
-    try:
-        tmp = carpeta_conversaciones() / f"{id_}.tmp"
-        tmp.write_text(json.dumps(datos, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(carpeta_conversaciones() / f"{id_}.json")
-    except OSError:
-        pass
+def respondiendo():
+    """Ids de las conversaciones donde ahora mismo responde una IA."""
+    with candado:
+        return [id_ for id_, t in turnos.items() if t.locked()]
 
 
-def parar():
-    """Corta a la IA que está respondiendo (y a los comandos que haya lanzado). Devuelve si había una."""
+def parar(id_):
+    """Corta a la IA que responde en esa conversación (y a los comandos que haya lanzado). Devuelve si había una."""
     with candado_proc:
-        proc = en_marcha["proc"]
+        marcha = en_marcha.get(str(id_ or ""))
+        proc = marcha and marcha["proc"]
         if not proc or proc.poll() is not None:
             return False
-        en_marcha["detenido"] = True
+        marcha["detenido"] = True
     matar(proc)
     return True
 
@@ -274,10 +289,10 @@ def matar(proc):
 
 
 def cortar_al_salir(*_):
-    """Al apagar el servidor (detener o Ctrl+C), la IA en marcha no debe quedar viva: va en su propio grupo."""
+    """Al apagar el servidor (detener o Ctrl+C), ninguna IA en marcha debe quedar viva: van en su propio grupo."""
     with candado_proc:
-        proc = en_marcha["proc"]
-    if proc and proc.poll() is None:
+        procesos = [m["proc"] for m in en_marcha.values() if m["proc"] and m["proc"].poll() is None]
+    for proc in procesos:
         for s in (signal.SIGTERM, signal.SIGKILL):
             try:
                 os.killpg(proc.pid, s)
@@ -312,15 +327,14 @@ def listar_conversaciones():
         archivos = list(carpeta_conversaciones().glob("*.json"))
     except OSError:
         archivos = []
-    with candado:
-        actual = conversacion["id"]
+    activas = set(respondiendo())
     for archivo in archivos:
         datos = leer_conversacion(archivo.stem)
         if not datos or not datos["mensajes"]:
             continue
         lista.append({"id": archivo.stem, "titulo": datos.get("titulo") or titulo_de(datos["mensajes"]),
                       "actualizada": datos.get("actualizada") or 0, "mensajes": len(datos["mensajes"]),
-                      "actual": archivo.stem == actual})
+                      "respondiendo": archivo.stem in activas})
     lista.sort(key=lambda c: c["actualizada"], reverse=True)
     return lista
 
@@ -387,7 +401,7 @@ def guardar_config(nueva):
 RESUMEN_COMPACTACION = "This session is being continued from a previous conversation"
 
 
-def armar_prompt(quien, config):
+def armar_prompt(quien, config, mensajes):
     otro = "Gemini" if quien == "Claude" else "Claude"
     acceso = (f"También tienes acceso a toda la carpeta del usuario ({HOME}): úsala cuando te lo pida.\n"
               if config.get("acceso_pc") else "")
@@ -402,7 +416,7 @@ def armar_prompt(quien, config):
     else:
         skills = ""
     with candado:
-        mensajes = list(historial)
+        mensajes = list(mensajes)
     # Si el último mensaje del usuario menciona /skills (en cualquier parte), se lo decimos a la IA.
     ultimo = next((m for m in reversed(mensajes) if m["autor"] == "Tú"), None)
     for elegida in skills_en(ultimo["texto"] if ultimo else ""):
@@ -443,7 +457,30 @@ def armar_prompt(quien, config):
 
 # ---------- ejecutar cada IA en vivo ----------
 
-def correr(comando, entrada, enviar, interpretar_linea, avisos=None):
+def ajustes_claude_mem():
+    """Lista de exclusiones que el usuario ya tenga en claude-mem (variable de entorno o su settings.json)."""
+    if "CLAUDE_MEM_EXCLUDED_PROJECTS" in os.environ:
+        return os.environ["CLAUDE_MEM_EXCLUDED_PROJECTS"]
+    try:
+        datos = json.loads((HOME / ".claude-mem" / "settings.json").read_text(encoding="utf-8"))
+        return str(datos.get("CLAUDE_MEM_EXCLUDED_PROJECTS") or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def entorno_ias():
+    """Entorno de claude/agy. Todas las conversaciones trabajan en la misma carpeta y el plugin claude-mem
+    (si está instalado) inyecta al arrancar «lo último que se hizo en esta carpeta»: era lo que mezclaba
+    temas entre conversaciones (y añadía ~9 000 tokens por mensaje). Se excluye solo para estos procesos;
+    la configuración global de claude-mem no se toca."""
+    entorno = dict(os.environ)
+    propias = ajustes_claude_mem()
+    nuestra = f"{TRABAJO}/**"
+    entorno["CLAUDE_MEM_EXCLUDED_PROJECTS"] = f"{propias},{nuestra}" if propias.strip() else nuestra
+    return entorno
+
+
+def correr(comando, entrada, enviar, interpretar_linea, avisos=None, marcha=None):
     """Lanza el proceso y va pasando cada línea de salida a interpretar_linea.
     Si se pasa la lista avisos, se le agrega lo que el programa escribió en stderr aunque terminara bien."""
     TRABAJO.mkdir(parents=True, exist_ok=True)
@@ -452,13 +489,14 @@ def correr(comando, entrada, enviar, interpretar_linea, avisos=None):
             proc = subprocess.Popen(
                 comando, stdin=subprocess.PIPE if entrada is not None else subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=errores, text=True, encoding="utf-8",
-                errors="replace", cwd=TRABAJO, bufsize=1,
+                errors="replace", cwd=TRABAJO, bufsize=1, env=entorno_ias(),
                 start_new_session=True,   # grupo propio: al parar se cortan también sus comandos
             )
         except OSError as e:
             return f"No pude abrir el programa: {e}"
+        marcha = marcha if marcha is not None else {}
         with candado_proc:
-            en_marcha["proc"] = proc
+            marcha["proc"] = proc
         vigilante = threading.Timer(TIEMPO_MAXIMO, matar, args=(proc,))
         vigilante.start()
         try:
@@ -472,8 +510,14 @@ def correr(comando, entrada, enviar, interpretar_linea, avisos=None):
             proc.wait()
         finally:
             vigilante.cancel()
+            for tubo in (proc.stdin, proc.stdout):   # el servidor vive horas: no dejar descriptores abiertos
+                if tubo:
+                    try:
+                        tubo.close()
+                    except OSError:
+                        pass
             with candado_proc:
-                en_marcha["proc"] = None
+                marcha["proc"] = None
         if avisos is not None:
             errores.seek(0)
             avisos.append(errores.read().strip()[-600:])
@@ -484,7 +528,7 @@ def correr(comando, entrada, enviar, interpretar_linea, avisos=None):
     return None
 
 
-def responder_claude(config, enviar):
+def responder_claude(config, enviar, mensajes, marcha=None):
     comando = [CLAUDE, "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
     if config.get("claude_modelo"):
         comando += ["--model", config["claude_modelo"]]
@@ -557,13 +601,13 @@ def responder_claude(config, enviar):
             if ev.get("is_error"):
                 estado["error"] = ev.get("result") or "error desconocido"
 
-    error = correr(comando, armar_prompt("Claude", config), enviar, interpretar)
+    error = correr(comando, armar_prompt("Claude", config, mensajes), enviar, interpretar, marcha=marcha)
     if not estado["texto"] and estado["final"]:
         agregar(estado["final"])
     return estado["texto"].strip(), error or estado.get("error"), estado.get("modelo_real")
 
 
-def responder_gemini(config, enviar):
+def responder_gemini(config, enviar, mensajes, marcha=None):
     comando = [AGY]
     if config.get("gemini_modelo"):
         comando += ["--model", config["gemini_modelo"]]
@@ -579,7 +623,7 @@ def responder_gemini(config, enviar):
     # stream-json: el texto llega en vivo y vemos cada herramienta. En modo texto agy solo imprime
     # al final (o nada si su último paso fue una herramienta), y el chat parecía muerto.
     comando += ["--output-format", "stream-json"]
-    comando += ["-p", armar_prompt("Gemini", config)]   # agy necesita el mensaje como argumento, al final
+    comando += ["-p", armar_prompt("Gemini", config, mensajes)]   # agy necesita el mensaje como argumento, al final
     estado = {"texto": "", "linea": "", "a_medias": False, "tras_herramienta": False,
               "final": None, "error": None, "pasos": set()}
     MARCA = "🧩 Skill:"
@@ -644,7 +688,7 @@ def responder_gemini(config, enviar):
                 estado["error"] = r.get("error") or f"agy terminó con estado {r.get('status')}"
 
     avisos = []
-    error = correr(comando, None, enviar, interpretar, avisos)
+    error = correr(comando, None, enviar, interpretar, avisos, marcha=marcha)
     if estado["linea"]:                             # lo que quedó sin salto de línea al final
         (emitir if estado["a_medias"] else procesar_linea)(estado["linea"])
     if not estado["texto"].strip() and estado["final"]:
@@ -717,7 +761,7 @@ def _pedir_modelos_claude():
         proc = subprocess.Popen(
             [CLAUDE, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-            encoding="utf-8", errors="replace", cwd=TRABAJO)
+            encoding="utf-8", errors="replace", cwd=TRABAJO, env=entorno_ias())
     except OSError:
         return []
     vigilante = threading.Timer(45, proc.kill)
@@ -903,10 +947,9 @@ class Manejador(BaseHTTPRequestHandler):
         elif not self._autorizado():
             self._error(403, "Falta la clave de esta sesión. Recarga la página del chat.")
         elif ruta == "/estado":
-            with candado:
-                copia = list(historial)
-            self._json({"claude": bool(CLAUDE), "gemini": bool(AGY), "historial": copia, "config": leer_config(),
-                        "conv": conversacion["gen"], "respondiendo": turno.locked(),
+            # Ya no hay historial «del servidor»: cada ventana pide el de su conversación con /reanudar.
+            self._json({"claude": bool(CLAUDE), "gemini": bool(AGY), "config": leer_config(),
+                        "respondiendo": respondiendo(),
                         "uso": {"claude": dict(USO["claude"]), "gemini": dict(USO["gemini"])}})
         elif ruta == "/conversaciones":
             self._json({"conversaciones": listar_conversaciones()})
@@ -933,12 +976,12 @@ class Manejador(BaseHTTPRequestHandler):
                 raise ErrorPeticion(400, "«imagenes» tiene que ser una lista.")
             imagenes = [Path(str(n)).name for n in lista if (ADJUNTOS / Path(str(n)).name).exists()]
             with candado:
-                self._misma_conversacion(datos)
-                if texto or imagenes:
-                    historial.append({"autor": "Tú", "texto": texto, "imagenes": imagenes, "chips": []})
-                    guardar_conversacion()
-                gen = conversacion["gen"]
-            self._json({"ok": True, "conv": gen})
+                # Sin conversación (ventana nueva o «Nueva conversación») se crea una con el primer mensaje.
+                conv = self._conversacion(datos, crear=bool(texto or imagenes))
+                if conv and (texto or imagenes):
+                    conv["mensajes"].append({"autor": "Tú", "texto": texto, "imagenes": imagenes, "chips": []})
+                    guardar(conv)
+            self._json({"ok": True, "conv": conv["id"] if conv else None})
         elif ruta == "/subir":
             contenido = str(datos.get("datos", "")).split(",", 1)[-1]   # quita el "data:image/png;base64,"
             try:
@@ -959,30 +1002,28 @@ class Manejador(BaseHTTPRequestHandler):
                 raise ErrorPeticion(400, problema)
             self._json(guardar_config(datos))
         elif ruta == "/reiniciar":
-            if turno.locked():
-                raise ErrorPeticion(409, "Hay una IA respondiendo. Párala (⏹) o espera a que termine.")
-            with candado:
-                nueva_conversacion()   # la anterior queda guardada en el historial
-                gen = conversacion["gen"]
-            self._json({"ok": True, "conv": gen})
+            # La conversación nueva se crea con su primer mensaje; la de esta ventana queda guardada y,
+            # si una IA sigue respondiendo en ella, su respuesta se guarda allí (no en la nueva).
+            self._json({"ok": True, "conv": None})
         elif ruta == "/parar":
-            self._json({"parado": parar()})
+            self._json({"parado": parar(datos.get("conv"))})
         elif ruta == "/reanudar":
-            if turno.locked():
-                raise ErrorPeticion(409, "Hay una IA respondiendo. Espera a que termine para cambiar de conversación.")
-            datos_conv = leer_conversacion(datos.get("id", ""))
-            if not datos_conv or not datos_conv["mensajes"]:
-                raise ErrorPeticion(404, "Esa conversación ya no existe o está dañada.")
             with candado:
-                nueva_conversacion(datos_conv["mensajes"], datos_conv["id"], datos_conv.get("creada") or time.time())
-                copia, gen = list(historial), conversacion["gen"]
-            self._json({"historial": copia, "titulo": datos_conv.get("titulo", ""), "conv": gen})
+                try:
+                    conv = obtener(datos.get("id", ""))
+                except ConversacionDesconocida:
+                    conv = None
+                if not conv or not conv["mensajes"]:
+                    raise ErrorPeticion(404, "Esa conversación ya no existe o está dañada.")
+                copia = list(conv["mensajes"])
+            self._json({"historial": copia, "titulo": titulo_de(copia), "conv": conv["id"],
+                        "respondiendo": conv["id"] in respondiendo()})
         elif ruta == "/borrar-conversacion":
             id_ = str(datos.get("id", ""))
             if not RE_ID_CONVERSACION.match(id_):
                 raise ErrorPeticion(400, "Identificador no válido.")
-            if turno.locked() and id_ == conversacion["id"]:
-                raise ErrorPeticion(409, "Hay una IA respondiendo en esta conversación.")
+            if id_ in respondiendo():
+                raise ErrorPeticion(409, "Hay una IA respondiendo en esa conversación. Párala (⏹) o espera.")
             try:
                 (carpeta_conversaciones() / f"{id_}.json").unlink()
             except FileNotFoundError:
@@ -990,21 +1031,23 @@ class Manejador(BaseHTTPRequestHandler):
             except OSError as e:
                 raise ErrorPeticion(500, f"No pude borrarla: {e}")
             with candado:
-                era_la_actual = id_ == conversacion["id"]
-                if era_la_actual:
-                    nueva_conversacion()
-                gen = conversacion["gen"]
-            self._json({"ok": True, "era_la_actual": era_la_actual, "conv": gen})
+                conversaciones.pop(id_, None)
+            self._json({"ok": True})
         elif ruta == "/responder":
             self._responder(datos)
         else:
             raise ErrorPeticion(404, "No existe.")
 
     def _responder(self, datos):
-        """Responde en vivo: una línea JSON por cada trozo de texto o herramienta."""
+        """Responde en vivo: una línea JSON por cada trozo de texto o herramienta.
+        La respuesta va siempre a la conversación que mandó la ventana, aunque mientras tanto
+        esa ventana (u otra) abra otra conversación."""
         quien = "Claude" if datos.get("ia") == "claude" else "Gemini"
         with candado:
-            self._misma_conversacion(datos)
+            conv = self._conversacion(datos, crear=False)
+            if not conv:
+                raise ErrorPeticion(400, "Falta la conversación. Escribe un mensaje primero.")
+            id_ = conv["id"]
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
         self._cabeceras_seguridad()
@@ -1020,30 +1063,29 @@ class Manejador(BaseHTTPRequestHandler):
             except OSError:
                 pass  # el navegador se cerró; seguimos para guardar el historial
 
-        # Una IA a la vez; mientras tanto el resto del servidor (estado, mensajes, ajustes) sigue respondiendo.
-        with turno:
-            with candado:
-                mi_gen, mi_id = conversacion["gen"], conversacion["id"]
-            if "conv" in datos and datos["conv"] != mi_gen:   # cambió mientras esperaba su turno
-                enviar({"t": "fin", "texto": "", "otra_conversacion": True})
-                return
+        # Una IA a la vez en esta conversación; otras conversaciones (otras ventanas) siguen a su ritmo.
+        with turno_de(id_):
+            marcha = {"proc": None, "detenido": False}
             with candado_proc:
-                en_marcha["detenido"] = False
-            config = leer_config()
-            pedido = config.get(f"{quien.lower()}_modelo") or "por defecto"
-            esfuerzo = ESFUERZOS.get(config.get("claude_esfuerzo", "")) if quien == "Claude" else ""
-            extra = f" · esfuerzo {esfuerzo}" if esfuerzo else ""
-            enviar({"t": "inicio", "modelo": pedido + extra})
-            real = None
-            if quien == "Claude" and not CLAUDE:
-                texto, error = "", "No encuentro Claude Code. Revisa que `claude --version` funcione en una terminal."
-            elif quien == "Gemini" and not AGY:
-                texto, error = "", "No encuentro Antigravity CLI (agy). Revisa que `agy --version` funcione en una terminal."
-            else:
-                funcion = responder_claude if quien == "Claude" else responder_gemini
-                texto, error, real = funcion(config, enviar)
-            with candado_proc:
-                detenido, en_marcha["detenido"] = en_marcha["detenido"], False
+                en_marcha[id_] = marcha
+            try:
+                config = leer_config()
+                pedido = config.get(f"{quien.lower()}_modelo") or "por defecto"
+                esfuerzo = ESFUERZOS.get(config.get("claude_esfuerzo", "")) if quien == "Claude" else ""
+                extra = f" · esfuerzo {esfuerzo}" if esfuerzo else ""
+                enviar({"t": "inicio", "modelo": pedido + extra})
+                real = None
+                if quien == "Claude" and not CLAUDE:
+                    texto, error = "", "No encuentro Claude Code. Revisa que `claude --version` funcione en una terminal."
+                elif quien == "Gemini" and not AGY:
+                    texto, error = "", "No encuentro Antigravity CLI (agy). Revisa que `agy --version` funcione en una terminal."
+                else:
+                    funcion = responder_claude if quien == "Claude" else responder_gemini
+                    texto, error, real = funcion(config, enviar, conv["mensajes"], marcha)
+            finally:
+                with candado_proc:
+                    en_marcha.pop(id_, None)
+            detenido = marcha["detenido"]
             if detenido:
                 texto, error = (texto + "\n\n" if texto else "") + "⏹ *Detenido por el usuario.*", None
             if error and not texto:
@@ -1054,21 +1096,23 @@ class Manejador(BaseHTTPRequestHandler):
             mensaje = {"autor": quien, "texto": texto, "chips": chips, "modelo": modelo,
                        "modelo_real": bool(real), "imagenes": imagenes}
             with candado:
-                if conversacion["gen"] == mi_gen:
-                    historial.append(mensaje)
-                    guardar_conversacion()
-                    otra = False
-                else:   # se cambió de conversación mientras respondía: va a la suya, no a la abierta
-                    if mi_id:
-                        agregar_a_guardada(mi_id, mensaje)
-                    otra = True
+                if id_ in conversaciones:          # se borró mientras respondía: no la resucitamos
+                    conv["mensajes"].append(mensaje)
+                    guardar(conv)
         enviar({"t": "fin", "texto": texto, "modelo": modelo, "real": bool(real), "imagenes": imagenes,
-                "error": bool(error and texto.startswith("⚠️")), "detenido": detenido, "otra_conversacion": otra})
+                "error": bool(error and texto.startswith("⚠️")), "detenido": detenido, "conv": id_})
 
-    def _misma_conversacion(self, datos):
-        """Con candado tomado: si la página habla de otra conversación, 409 (no se mezclan)."""
-        if "conv" in datos and datos["conv"] != conversacion["gen"]:
-            raise ErrorPeticion(409, "Esta ventana tiene otra conversación abierta. Recarga la página.")
+    def _conversacion(self, datos, crear):
+        """Con candado tomado: la conversación que manda la ventana. Sin id, una nueva si crear=True
+        (o None). Con un id que no existe (p. ej. se borró desde otra ventana), 404."""
+        id_ = datos.get("conv")
+        if not id_:
+            return nueva_conversacion() if crear else None
+        try:
+            return obtener(id_)
+        except ConversacionDesconocida:
+            raise ErrorPeticion(404, "Esta conversación ya no existe (¿se borró desde otra ventana?). "
+                                     "Empieza una nueva.")
 
     def log_message(self, *args):
         pass

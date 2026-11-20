@@ -20,6 +20,9 @@ en su propia ventana, como una app (con Brave o Chromium; con otro navegador, en
 
 Desde una terminal: `./chat-ias.sh iniciar | detener | estado`, o en primer plano `python3 servidor.py`.
 
+Puedes tener **varias ventanas** abiertas (vuelve a abrir «SupremacyChat»): cada una lleva su propia conversación
+y sus IAs responden a la vez sin mezclarse. Las anteriores están en 🕘 Historial.
+
 | Qué | Dónde |
 |---|---|
 | Archivos que crean las IAs y adjuntos | `~/proyectos/chat-ias-trabajo` (cámbialo con `CHAT_IAS_TRABAJO`) |
