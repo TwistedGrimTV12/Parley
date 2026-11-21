@@ -12,6 +12,7 @@ conversations.json y projects.json. Se lee el ZIP directamente (no se descomprim
 
 Uso:
   python3 importar_web.py ~/Descargas/data-2026-11-20.zip
+  python3 importar_web.py ~/Descargas/conversations-000.zip ~/Descargas/projects-000.zip   # exportación por partes
   python3 importar_web.py EXPORTACION --simular     # muestra qué haría, sin escribir nada
 También se puede importar desde el chat: 🕘 Historial → «Importar de claude.ai».
 """
@@ -47,28 +48,51 @@ def limpio(nombre, defecto):
     return n or defecto
 
 
-def leer_json(origen, nombre):
-    """Lee <nombre> de un ZIP o de una carpeta ya descomprimida. Devuelve None si no está."""
-    origen = Path(origen)
-    if origen.is_dir():
-        candidatos = sorted(origen.rglob(nombre))
-        if not candidatos:
-            return None
-        if candidatos[0].stat().st_size > MAX_JSON:
-            raise ErrorExportacion(f"{nombre} es demasiado grande.")
-        return json.loads(candidatos[0].read_text(encoding="utf-8"))
-    try:
-        with zipfile.ZipFile(origen) as z:
-            miembros = [i for i in z.infolist() if Path(i.filename).name == nombre]
-            if not miembros:
-                return None
-            if miembros[0].file_size > MAX_JSON:
-                raise ErrorExportacion(f"{nombre} es demasiado grande.")
-            return json.loads(z.read(miembros[0]).decode("utf-8"))
-    except zipfile.BadZipFile:
-        if origen.name == nombre:     # pasaron directamente conversations.json
-            return json.loads(origen.read_text(encoding="utf-8"))
-        raise ErrorExportacion("No es un ZIP de exportación de claude.ai.")
+def _decodificar(nombre, datos):
+    """Elementos de un archivo: un .json con una lista o un objeto, o un .jsonl con uno por línea."""
+    texto = datos.decode("utf-8")
+    if nombre.endswith(".jsonl"):
+        return [json.loads(l) for l in texto.splitlines() if l.strip()]
+    d = json.loads(texto)
+    return d if isinstance(d, list) else [d]
+
+
+def _es_de(ruta, tipo):
+    """Formato antiguo: un solo <tipo>.json con la lista. Formato nuevo (manifiesto con varios ZIP):
+    <tipo>/<uuid>.json, un archivo por elemento."""
+    partes = Path(ruta).parts
+    return partes[-1] == f"{tipo}.json" or (tipo in partes[:-1] and partes[-1].endswith((".json", ".jsonl")))
+
+
+def leer_elementos(origenes, tipo):
+    """Junta los elementos de <tipo> ("conversations" o "projects") de uno o varios ZIP, carpetas o JSON.
+    Devuelve None si ninguno trae ese tipo."""
+    elementos, visto = [], False
+    for origen in map(Path, origenes):
+        if origen.is_dir():
+            for f in sorted(origen.rglob("*.json*")):
+                if _es_de(f.relative_to(origen), tipo):
+                    if f.stat().st_size > MAX_JSON:
+                        raise ErrorExportacion(f"{f.name} es demasiado grande.")
+                    visto = True
+                    elementos += _decodificar(f.name, f.read_bytes())
+            continue
+        try:
+            with zipfile.ZipFile(origen) as z:
+                for i in z.infolist():
+                    if i.is_dir() or not _es_de(i.filename, tipo):
+                        continue
+                    if i.file_size > MAX_JSON:
+                        raise ErrorExportacion(f"{i.filename} es demasiado grande.")
+                    visto = True
+                    elementos += _decodificar(i.filename, z.read(i))
+        except zipfile.BadZipFile:
+            if origen.name == f"{tipo}.json":     # pasaron directamente conversations.json
+                visto = True
+                elementos += _decodificar(origen.name, origen.read_bytes())
+            elif origen.suffix.lower() == ".zip" or origen.name not in ("conversations.json", "projects.json"):
+                raise ErrorExportacion(f"«{origen.name}» no es un ZIP de exportación de claude.ai.")
+    return [e for e in elementos if isinstance(e, dict)] if visto else None
 
 
 def texto_mensaje(m):
@@ -155,13 +179,15 @@ def guardar_proyecto(p, carpeta):
     return True
 
 
-def importar(origen, destino, trabajo, simular=False, avisar=print):
-    """Importa una exportación. Devuelve un resumen con lo hecho."""
-    conversaciones = leer_json(origen, "conversations.json")
-    if not isinstance(conversaciones, list):
-        raise ErrorExportacion("No encontré conversations.json en la exportación (¿es el ZIP de claude.ai?).")
-    lista_proyectos = leer_json(origen, "projects.json") or []
-    lista_proyectos = [p for p in lista_proyectos if isinstance(p, dict)] if isinstance(lista_proyectos, list) else []
+def importar(origenes, destino, trabajo, simular=False, avisar=print):
+    """Importa una exportación (un ZIP, o los varios ZIP del formato con manifiesto). Devuelve un resumen."""
+    if isinstance(origenes, (str, Path)):
+        origenes = [origenes]
+    conversaciones = leer_elementos(origenes, "conversations")
+    lista_proyectos = leer_elementos(origenes, "projects")
+    if conversaciones is None and lista_proyectos is None:
+        raise ErrorExportacion("No encontré conversaciones ni proyectos (¿son los ZIP de la exportación de claude.ai?).")
+    conversaciones, lista_proyectos = conversaciones or [], lista_proyectos or []
     proyectos = {p.get("uuid"): str(p.get("name") or "Proyecto") for p in lista_proyectos}
 
     destino, trabajo = Path(destino), Path(trabajo)
@@ -173,6 +199,7 @@ def importar(origen, destino, trabajo, simular=False, avisar=print):
             pass
 
     r = {"importadas": 0, "ya_estaban": 0, "vacias": 0, "con_proyecto": 0, "proyectos_guardados": 0,
+         "proyectos": len(lista_proyectos), "sin_conversaciones": not conversaciones,
          "carpeta_proyectos": str(trabajo / "proyectos-claude")}
     for conv in conversaciones:
         if not isinstance(conv, dict):
@@ -207,7 +234,8 @@ def importar(origen, destino, trabajo, simular=False, avisar=print):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("exportacion", type=Path, help="ZIP de la exportación (o la carpeta ya descomprimida)")
+    ap.add_argument("exportacion", type=Path, nargs="+",
+                    help="ZIP de la exportación (o los varios ZIP: conversations-000.zip projects-000.zip …)")
     ap.add_argument("--simular", action="store_true")
     a = ap.parse_args()
     carpeta = Path(__file__).resolve().parent
@@ -219,6 +247,8 @@ def main():
         sys.exit(f"No pude importar: {e}")
     print(f"\nImportadas: {r['importadas']} (con proyecto: {r['con_proyecto']}) · ya estaban: {r['ya_estaban']} · "
           f"sin conversación útil: {r['vacias']} · proyectos con instrucciones o documentos: {r['proyectos_guardados']}")
+    if r["sin_conversaciones"]:
+        print("Ojo: no venían conversaciones; falta conversations-000.zip.")
     if r["proyectos_guardados"]:
         print(f"Instrucciones y documentos de los proyectos en {r['carpeta_proyectos']}")
     print("Si SupremacyChat está abierto, abre 🕘 Historial para verlos.")

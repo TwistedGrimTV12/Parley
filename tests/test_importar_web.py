@@ -104,6 +104,30 @@ class Importar(unittest.TestCase):
         importar_web.importar(carpeta, self.destino, self.trabajo, avisar=lambda *_: None)
         self.assertEqual(self.guardadas()["Receta de ceviche"]["proyecto"], "Cocina")
 
+    def partes(self):
+        """Exportación nueva (manifiesto): un ZIP por categoría, un JSON por elemento."""
+        conv, proj = self.tmp / "conversations-000.zip", self.tmp / "projects-000.zip"
+        with zipfile.ZipFile(conv, "w") as z:
+            for c in CONVERSACIONES:
+                z.writestr(f"conversations/{c['uuid']}.json", json.dumps(c))
+        with zipfile.ZipFile(proj, "w") as z:
+            for p in PROYECTOS:
+                z.writestr(f"projects/{p['uuid']}.json", json.dumps(p))
+        return conv, proj
+
+    def test_exportacion_por_partes_con_un_json_por_elemento(self):
+        conv, proj = self.partes()
+        r = importar_web.importar([conv, proj], self.destino, self.trabajo, avisar=lambda *_: None)
+        self.assertEqual((r["importadas"], r["con_proyecto"], r["proyectos_guardados"]), (2, 1, 1))
+        self.assertEqual(self.guardadas()["Login de la tienda"]["proyecto"], "Tienda online")
+
+    def test_solo_proyectos_y_luego_las_conversaciones(self):
+        conv, proj = self.partes()
+        r = importar_web.importar([proj], self.destino, self.trabajo, avisar=lambda *_: None)
+        self.assertEqual((r["importadas"], r["proyectos"], r["sin_conversaciones"], r["proyectos_guardados"]), (0, 2, True, 1))
+        r = importar_web.importar([conv, proj], self.destino, self.trabajo, avisar=lambda *_: None)
+        self.assertEqual((r["importadas"], r["sin_conversaciones"]), (2, False))
+
     def test_un_zip_que_no_es_de_claude_da_un_error_claro(self):
         otro = self.tmp / "otro.zip"
         with zipfile.ZipFile(otro, "w") as z:

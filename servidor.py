@@ -1141,16 +1141,21 @@ class Manejador(BaseHTTPRequestHandler):
                 guardar(conv, tocar=False)
             self._json({"ok": True, "proyecto": proyecto})
         elif ruta == "/importar-claude-web":
-            archivo = ADJUNTOS / Path(str(datos.get("nombre", ""))).name
-            if not archivo.is_file():
-                raise ErrorPeticion(404, "No encuentro el archivo subido.")
+            # Uno o varios ZIP (la exportación nueva de claude.ai viene en partes: conversations, projects…).
+            nombres = datos.get("nombres") or [datos.get("nombre", "")]
+            if not isinstance(nombres, list):
+                raise ErrorPeticion(400, "«nombres» tiene que ser una lista.")
+            archivos = [ADJUNTOS / Path(str(n)).name for n in nombres]
             try:
+                if not archivos or not all(a.is_file() for a in archivos):
+                    raise ErrorPeticion(404, "No encuentro el archivo subido.")
                 with candado:
-                    r = importar_web.importar(archivo, carpeta_conversaciones(), TRABAJO, avisar=lambda *_: None)
+                    r = importar_web.importar(archivos, carpeta_conversaciones(), TRABAJO, avisar=lambda *_: None)
             except (importar_web.ErrorExportacion, OSError, ValueError, UnicodeDecodeError) as e:
                 raise ErrorPeticion(400, f"No pude importarla: {e}")
             finally:
-                archivo.unlink(missing_ok=True)   # trae todos tus chats: no dejarlo en la carpeta de las IAs
+                for a in archivos:   # traen todos tus chats: no dejarlos en la carpeta de las IAs
+                    a.unlink(missing_ok=True)
             self._json(r)
         elif ruta == "/responder":
             self._responder(datos)

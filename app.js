@@ -620,15 +620,17 @@ $("hist-proyecto").onchange = e => {
 // Importar la exportación oficial de claude.ai (Ajustes → Privacidad → Exportar datos).
 $("hist-importar").onclick = () => $("hist-zip").click();
 $("hist-zip").onchange = async e => {
-  const f = e.target.files[0]; e.target.value = "";
-  if (!f) return;
+  const lista = [...e.target.files]; e.target.value = "";   // puede ser un ZIP o varios (exportación por partes)
+  if (!lista.length) return;
   const boton = $("hist-importar"); boton.disabled = true; boton.textContent = "⏳ Importando…";
   try {
-    const { nombre } = await subirUno(f);
-    const r = await post("/importar-claude-web", { nombre });
+    const nombres = [];
+    for (const f of lista) nombres.push((await subirUno(f)).nombre);
+    const r = await post("/importar-claude-web", { nombres });
     let aviso = `Importadas ${r.importadas} conversaciones de claude.ai` +
       (r.con_proyecto ? ` (${r.con_proyecto} con su proyecto)` : "") + ".";
     if (r.ya_estaban) aviso += ` ${r.ya_estaban} ya estaban.`;
+    if (r.sin_conversaciones) aviso = `Se leyeron ${r.proyectos} proyectos, pero no venían conversaciones: falta conversations-000.zip (puedes subirlo luego; no se duplica nada).`;
     if (r.importadas && !r.con_proyecto) aviso += " La exportación no dice a qué proyecto pertenece cada chat: puedes moverlos con 📁.";
     if (r.proyectos_guardados) aviso += `\n\nLas instrucciones y documentos de ${r.proyectos_guardados} proyecto(s) quedaron en ${r.carpeta_proyectos}: las IAs los leen cuando sigues uno de esos chats aquí.`;
     alert(aviso);
