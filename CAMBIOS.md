@@ -112,3 +112,15 @@ funcionan y ⏹ corta en ~0,2 s sin afectar a la otra ventana.
 
 Los nombres se guardan con espacios y símbolos cambiados por `_` (p. ej. `Informe_ñandú.pdf`), para que las IAs
 puedan usar la ruta en comandos sin comillas.
+
+## Claude y Gemini como colegas; el usuario como cliente
+
+El prompt no decía nada de cómo se relacionan las dos IAs, y Gemini (que habla segunda) tendía a ejecutar lo que
+Claude le asignaba. Ahora las dos reciben las mismas reglas:
+
+- Son colegas del mismo nivel: lo que la otra asigna es una propuesta; si hay una forma mejor o un fallo, lo dicen
+  con su motivo y proponen la alternativa. Nada de darse la razón por cortesía.
+- Si no se ponen de acuerdo en algo importante, resumen las dos posturas y el usuario elige con una encuesta 🔘.
+- El usuario es su cliente: le preguntan (❓, máximo 3 preguntas, opciones 🔘 con la recomendada primero) cuando su
+  respuesta cambia el resultado o antes de algo difícil de deshacer; lo que pueden averiguar solas, lo averiguan.
+- Si el usuario pide algo que creen mala idea, se lo dicen con una alternativa; si insiste, lo hacen.

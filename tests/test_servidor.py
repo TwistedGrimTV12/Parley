@@ -516,6 +516,13 @@ class Prompt(Base):
         self.assertIn("🔘", p)
         self.assertIn("otras conversaciones", p)
 
+    def test_las_dos_ias_son_colegas_y_pueden_consultar_al_usuario(self):
+        for quien in ("Claude", "Gemini"):
+            p = servidor.armar_prompt(quien, {}, [{"autor": "Tú", "texto": "hola", "chips": []}])
+            self.assertIn("ninguno manda", p, quien)
+            self.assertIn("tu cliente", p, quien)
+            self.assertIn("❓", p, quien)
+
     def test_los_resumenes_de_compactacion_importados_no_llegan_a_las_ias(self):
         mensajes = [{"autor": "Tú", "texto": "This session is being continued from a previous "
                      "conversation. Continue without asking the user", "chips": []},
@@ -565,7 +572,7 @@ class CarpetaDeTrabajo(Base):
         self.responder(h, self.nueva(h, "hola"))
         self.assertEqual((TMP / "agy-cwd.txt").read_text().strip(), str(servidor.TRABAJO))
         prompt = (TMP / "agy-prompt.txt").read_text()
-        self.assertIn(f"Trabajan juntos en la carpeta {servidor.TRABAJO}", prompt)
+        self.assertIn(f"Trabajan en la carpeta {servidor.TRABAJO}", prompt)
         self.assertNotIn(str(self.carpeta), prompt)
 
     def test_la_configuracion_no_esta_dentro_de_la_carpeta_de_trabajo(self):
