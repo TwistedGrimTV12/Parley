@@ -85,3 +85,15 @@ body.zona-soltar { outline:3px dashed var(--gemini); outline-offset:-8px; }
 .encuesta.cerrada .opcion.otra { display: none; }
 .encuesta .opcion.elegida { opacity: 1; background: var(--pregunta); color: #1a1205; font-weight: 600; }
 .encuesta .opcion.elegida::before { content: "✓ "; }
+
+/* Adjuntos que no son imágenes: enlace de descarga con icono */
+.archivo { display: inline-flex; align-items: center; gap: 8px; max-width: 320px; padding: 7px 12px;
+  border-radius: var(--radio-md, 8px); border: 1px solid var(--borde, #888); background: var(--panel-elevado, transparent);
+  color: inherit; text-decoration: none; font-size: .9em; }
+a.archivo:hover { border-color: var(--borde-foco, #aaa); }
+.archivo-nombre { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.archivo-peso { color: var(--suave, #888); font-size: .85em; white-space: nowrap; }
+.archivo-quitar { color: var(--suave, #888); margin-left: 2px; }
+#previas .previa { cursor: pointer; }
+#previas .previa:hover .archivo-quitar { color: var(--error, #e55); }
+#previas .subiendo { opacity: .6; cursor: progress; }

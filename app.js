@@ -11,7 +11,34 @@ function fijarConv(id) {
   try { CONV ? sessionStorage.setItem("conv", CONV) : sessionStorage.removeItem("conv"); } catch {}
 }
 let parando = false;   // se pulsó ⏹: no sigue la siguiente IA
-let pendientes = [];   // imágenes subidas que aún no se enviaron
+let pendientes = [];   // adjuntos subidos que aún no se enviaron: [{nombre, imagen}]
+const MAX_ADJUNTO = 200 * 1024 * 1024;   // igual que en servidor.py
+const nombreVisible = n => n.replace(/^\d+_/, "");   // sin el prefijo numérico que pone el servidor
+function fmtBytes(b) {
+  if (b < 1024) return b + " B";
+  if (b < 1024 * 1024) return (b / 1024).toFixed(b < 10240 ? 1 : 0) + " KB";
+  return (b / 1024 / 1024).toFixed(b < 10 * 1024 * 1024 ? 1 : 0) + " MB";
+}
+function iconoArchivo(n) {
+  const e = (n.split(".").pop() || "").toLowerCase();
+  if (e === "pdf") return "📕";
+  if (["zip", "rar", "7z", "tar", "gz", "xz", "zst"].includes(e)) return "🗜️";
+  if (["mp4", "mkv", "webm", "mov", "avi"].includes(e)) return "🎞️";
+  if (["mp3", "wav", "ogg", "flac", "m4a", "opus"].includes(e)) return "🎵";
+  if (["xls", "xlsx", "ods", "csv"].includes(e)) return "📊";
+  if (["doc", "docx", "odt", "rtf", "txt", "md"].includes(e)) return "📝";
+  if (["ppt", "pptx", "odp"].includes(e)) return "📽️";
+  return "📄";
+}
+// Enlace a un adjunto que no es imagen: se descarga (el servidor nunca lo abre como página).
+function enlaceArchivo(n) {
+  const a = document.createElement("a"); a.className = "archivo";
+  a.href = "/adjuntos/" + encodeURIComponent(n); a.download = nombreVisible(n); a.title = "Descargar";
+  const i = document.createElement("span"); i.className = "archivo-icono"; i.textContent = iconoArchivo(n);
+  const t = document.createElement("span"); t.className = "archivo-nombre"; t.textContent = nombreVisible(n);
+  a.append(i, t);
+  return a;
+}
 let SKILLS = [];       // [{nombre, descripcion}] que manda el servidor
 
 // ---------- markdown sencillo (escapa el HTML antes de formatear) ----------
@@ -90,7 +117,7 @@ function skillsInvocadas(t) {
   return vistas;
 }
 
-function burbuja(autor, contenido = "", { modelo = "", chips = [], imagenes = [] } = {}) {
+function burbuja(autor, contenido = "", { modelo = "", chips = [], imagenes = [], archivos = [] } = {}) {
   const esIA = autor !== "Tú";
   const div = document.createElement("div");
   div.className = `msg ${autor}`;
@@ -132,6 +159,7 @@ function burbuja(autor, contenido = "", { modelo = "", chips = [], imagenes = []
     f.append(i, d); im.append(f);
   });
   ponerImagenes(imagenes);
+  (archivos || []).forEach(n => im.append(enlaceArchivo(n)));
   chat.append(div); bajar(true);
   return { div, chips: ch, modelo: m, poner, ponerImagenes, agregar: t => poner(raw + t), texto: () => raw };
 }
@@ -286,11 +314,13 @@ async function enviar() {
   const msg = texto.value.trim();
   if (!msg && !pendientes.length) return;
   if ($("enviar").disabled) return;
-  const imagenes = pendientes; pendientes = []; $("previas").innerHTML = "";
+  const imagenes = pendientes.filter(p => p.imagen).map(p => p.nombre);
+  const archivos = pendientes.filter(p => !p.imagen).map(p => p.nombre);
+  pendientes = []; $("previas").innerHTML = "";
   texto.value = ""; ajustarAltura(); cerrarPaleta(); bloquear(true);
-  burbuja("Tú", msg, { imagenes });
+  burbuja("Tú", msg, { imagenes, archivos });
   try {
-    fijarConv((await post("/mensaje", { texto: msg, imagenes, conv: CONV })).conv);
+    fijarConv((await post("/mensaje", { texto: msg, imagenes, archivos, conv: CONV })).conv);
     await turnos(quienes());
   } catch (e) {
     if (e.status === 404) fijarConv(null);   // se borró desde otra ventana: el próximo mensaje empieza una nueva
@@ -299,18 +329,35 @@ async function enviar() {
   bloquear(false); texto.focus();
 }
 
+// Sube cualquier tipo de archivo tal cual (sin base64). Las imágenes se ven en el chat; el resto, como enlace.
 async function subir(archivos) {
-  for (const f of archivos) {
-    if (!f.type.startsWith("image/")) continue;
-    if (f.size > 20_000_000) { alert(`«${f.name}» pesa más de 20 MB.`); continue; }
-    const datos = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(f); });
-    let nombre;
-    try { ({ nombre } = await post("/subir", { nombre: f.name || "captura.png", datos })); }
-    catch (e) { alert(`No se pudo adjuntar «${f.name}»: ${e.message}`); continue; }
-    pendientes.push(nombre);
-    const i = document.createElement("img"); i.src = "/adjuntos/" + nombre; i.title = "Clic para quitar";
-    i.onclick = () => { pendientes = pendientes.filter(n => n !== nombre); i.remove(); };
-    $("previas").append(i);
+  // Copia: el FileList del <input> es «vivo» y se vacía al limpiar el input mientras aún se sube el primero.
+  for (const f of [...archivos]) {
+    if (f.size > MAX_ADJUNTO) { alert(`«${f.name}» pesa más de ${fmtBytes(MAX_ADJUNTO)}.`); continue; }
+    const caja = document.createElement("div"); caja.className = "previa subiendo"; caja.title = "Subiendo…";
+    const etiqueta = document.createElement("span"); etiqueta.className = "archivo";
+    etiqueta.innerHTML = '<span class="archivo-icono">⏳</span><span class="archivo-nombre"></span>';
+    etiqueta.querySelector(".archivo-nombre").textContent = f.name || "archivo";
+    caja.append(etiqueta); $("previas").append(caja);
+    let d;
+    try {
+      const r = await fetch("/subir?nombre=" + encodeURIComponent(f.name || "captura.png"),
+        { method: "POST", headers: { "Content-Type": "application/octet-stream", ...CLAVE }, body: f });
+      d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || `El servidor respondió ${r.status}`);
+    } catch (e) { caja.remove(); alert(`No se pudo adjuntar «${f.name}»: ${e.message}`); continue; }
+    const adjunto = { nombre: d.nombre, imagen: d.imagen };
+    pendientes.push(adjunto);
+    caja.classList.remove("subiendo"); caja.innerHTML = ""; caja.title = "Clic para quitar";
+    if (d.imagen) {
+      const i = document.createElement("img"); i.src = "/adjuntos/" + encodeURIComponent(d.nombre); caja.append(i);
+    } else {
+      etiqueta.querySelector(".archivo-icono").textContent = iconoArchivo(d.nombre);
+      const peso = document.createElement("span"); peso.className = "archivo-peso"; peso.textContent = fmtBytes(d.tamano);
+      const x = document.createElement("span"); x.className = "archivo-quitar"; x.textContent = "✕";
+      etiqueta.append(peso, x); caja.append(etiqueta);
+    }
+    caja.onclick = () => { pendientes = pendientes.filter(p => p !== adjunto); caja.remove(); };
   }
 }
 
@@ -318,7 +365,7 @@ async function subir(archivos) {
 const paleta = $("paleta");
 const elegirQuien = v => () => { $("quien").value = v; };
 const ACCIONES = [
-  { icono: "📎", nombre: "Adjuntar imagen", desc: "Sube una o varias imágenes", hacer: () => $("archivo").click() },
+  { icono: "📎", nombre: "Adjuntar archivo", desc: "Imágenes, PDF, ZIP, código… (hasta 200 MB cada uno)", hacer: () => $("archivo").click() },
   { icono: "🔁", nombre: "Que conversen entre ellos", desc: "Cada IA opina sobre lo que dijo la otra", hacer: () => $("debatir").click() },
   { icono: "✳️", nombre: "Responde solo Claude", desc: "", hacer: elegirQuien("claude") },
   { icono: "✦", nombre: "Responde solo Gemini", desc: "", hacer: elegirQuien("gemini") },

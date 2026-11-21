@@ -98,3 +98,17 @@ carpeta, temas de una aparecían en otra (unos 18 000 caracteres de más por men
 Probado con dos ventanas reales de Brave contra IAs falsas que repiten lo que ven en su prompt: con la versión
 anterior la respuesta de una ventana veía el tema de la otra; con esta, cada una ve solo lo suyo, las encuestas 🔘
 funcionan y ⏹ corta en ~0,2 s sin afectar a la otra ventana.
+
+## Adjuntar cualquier tipo de archivo
+
+| Cambio | Por qué |
+|---|---|
+| 📎, arrastrar y pegar aceptan cualquier archivo (PDF, ZIP, código, audio…), hasta 200 MB cada uno | Antes solo imágenes de hasta 20 MB. |
+| El archivo viaja tal cual (`POST /subir?nombre=…`) y se escribe a disco por trozos; las descargas también salen por trozos | Antes iba en base64 dentro de JSON y entero en memoria. Una subida cortada no deja restos. |
+| Las imágenes de verdad (según sus primeros bytes) se ven en el chat; el resto sale como enlace con icono, nombre y peso, y **solo se descarga** (`application/octet-stream` + `Content-Disposition: attachment`) | Un `.html` o `.svg` adjunto nunca se abre como página del chat, así que no puede ejecutar nada. Un archivo que no es imagen nunca se guarda con extensión de imagen. |
+| A las IAs se les pasa la ruta de cada archivo en `<trabajo>/adjuntos/` | Pueden abrirlo con sus herramientas (Claude y Gemini leen PDF, texto, código…). |
+| Arreglado: al elegir varios archivos con 📎 solo se subía el primero | La lista del `<input>` se vaciaba al limpiarlo mientras subía el primero. |
+| Peticiones JSON limitadas a 5 MB | Ya no transportan archivos. |
+
+Los nombres se guardan con espacios y símbolos cambiados por `_` (p. ej. `Informe_ñandú.pdf`), para que las IAs
+puedan usar la ruta en comandos sin comillas.

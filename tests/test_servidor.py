@@ -6,6 +6,8 @@ Ejecutar desde la carpeta del proyecto:  python3 -m unittest discover -s tests -
 import base64
 import http.client
 import json
+from urllib.parse import quote
+import socket
 import os
 import shutil
 import stat
@@ -226,8 +228,8 @@ class Configuracion(Base):
 
 class Adjuntos(Base):
     def subir(self, nombre, datos):
-        return self.pedir("POST", "/subir", {"nombre": nombre, "datos": base64.b64encode(datos).decode()},
-                          self.propias())
+        h = self.propias(**{"Content-Type": "application/octet-stream"})
+        return self.pedir("POST", "/subir?nombre=" + quote(nombre), crudo=datos, cabeceras=h)
 
     def test_una_imagen_de_verdad_se_guarda_y_se_sirve(self):
         estado, cuerpo, _ = self.subir("foto.png", PNG)
@@ -237,27 +239,67 @@ class Adjuntos(Base):
         self.assertEqual((estado, datos), (200, PNG))
         self.assertEqual(r.getheader("X-Content-Type-Options"), "nosniff")
 
-    def test_una_pagina_html_disfrazada_no_se_acepta(self):
-        estado, _, _ = self.subir("trampa.html", b"<script>alert(1)</script>")
-        self.assertEqual(estado, 400)
-        estado, _, _ = self.subir("trampa.png", b"<script>alert(1)</script>")
-        self.assertEqual(estado, 400)
-        self.assertFalse(any(servidor.ADJUNTOS.glob("*trampa*")) if servidor.ADJUNTOS.exists() else False)
+    def test_cualquier_archivo_se_acepta_pero_solo_se_descarga(self):
+        for nombre in ("informe.pdf", "trampa.html", "trampa.png", "notas"):
+            estado, cuerpo, _ = self.subir(nombre, b"<script>alert(1)</script>")
+            self.assertEqual(estado, 200, nombre)
+            d = json.loads(cuerpo)
+            self.assertFalse(d["imagen"], nombre)
+            self.assertNotIn(Path(d["nombre"]).suffix, servidor.EXT_IMAGEN, "no se disfraza de imagen")
+            estado, datos, r = self.pedir("GET", "/adjuntos/" + d["nombre"])
+            self.assertEqual((estado, datos), (200, b"<script>alert(1)</script>"))
+            self.assertEqual(r.getheader("Content-Type"), "application/octet-stream")
+            self.assertTrue(r.getheader("Content-Disposition").startswith("attachment"))
+
+    def test_los_archivos_adjuntos_llegan_a_las_ias(self):
+        h = self.propias()
+        d = json.loads(self.subir("datos.csv", b"a,b\n1,2\n")[1])
+        _, c, _ = self.pedir("POST", "/mensaje", {"texto": "", "archivos": [d["nombre"], "../config.json"]}, h)
+        [m] = servidor.leer_conversacion(json.loads(c)["conv"])["mensajes"]
+        self.assertEqual(m["archivos"], [d["nombre"]])
+        self.assertIn(str(servidor.ADJUNTOS / d["nombre"]), servidor.armar_prompt("Claude", {}, [m]))
 
     def test_la_extension_sale_del_contenido_y_no_del_nombre(self):
         estado, cuerpo, _ = self.subir("foto.html", PNG)
         self.assertEqual(estado, 200)
         self.assertTrue(json.loads(cuerpo)["nombre"].endswith(".png"))
 
-    def test_base64_roto_da_error_y_no_tumba_la_conexion(self):
-        estado, _, _ = self.pedir("POST", "/subir", {"nombre": "a.png", "datos": "esto no es base64!!"},
-                                  self.propias())
-        self.assertEqual(estado, 400)
+    def test_un_archivo_grande_con_nombre_raro_llega_entero(self):
+        datos = os.urandom(3 * 1024 * 1024 + 7)
+        estado, cuerpo, _ = self.subir("Informe ñandú (v2).pdf", datos)
+        self.assertEqual(estado, 200)
+        d = json.loads(cuerpo)
+        self.assertTrue(d["nombre"].endswith("Informe_ñandú__v2_.pdf"), d["nombre"])
+        self.assertEqual(d["tamano"], len(datos))
+        estado, recibido, r = self.pedir("GET", "/adjuntos/" + quote(d["nombre"]))
+        self.assertEqual((estado, recibido == datos), (200, True))
+        self.assertIn(quote("Informe_ñandú__v2_.pdf"), r.getheader("Content-Disposition"))
 
-    def test_un_cuerpo_enorme_se_rechaza_sin_leerlo(self):
+    def test_una_subida_cortada_no_deja_restos(self):
+        clave = self.token()
+        s = socket.create_connection(("127.0.0.1", self.puerto))
+        s.sendall((f"POST /subir?nombre=a.zip HTTP/1.1\r\nHost: 127.0.0.1:{self.puerto}\r\n"
+                   f"X-Chat-Token: {clave}\r\nContent-Length: 100000\r\n\r\n").encode() + b"x" * 10)
+        s.shutdown(socket.SHUT_WR)
+        respuesta = s.recv(1000)
+        s.close()
+        self.assertIn(b" 400 ", respuesta)
+        self.assertEqual(list(servidor.ADJUNTOS.glob("*a.zip")) + list(servidor.ADJUNTOS.glob(".subiendo-*")), [])
+
+    def test_sin_clave_no_se_sube_nada(self):
+        estado, _, _ = self.pedir("POST", "/subir?nombre=x.txt", crudo=b"hola")
+        self.assertEqual(estado, 403)
+
+    def test_un_archivo_enorme_se_rechaza_sin_leerlo(self):
+        h = self.propias()
+        h["Content-Length"] = str(servidor.MAX_ADJUNTO + 1)
+        estado, _, _ = self.pedir("POST", "/subir?nombre=a.iso", crudo=b"x", cabeceras=h)
+        self.assertEqual(estado, 413)
+
+    def test_un_json_enorme_se_rechaza_sin_leerlo(self):
         h = self.propias()
         h["Content-Length"] = str(servidor.MAX_CUERPO + 1)
-        estado, _, _ = self.pedir("POST", "/subir", crudo=b"{}", cabeceras=h)
+        estado, _, _ = self.pedir("POST", "/mensaje", crudo=b"{}", cabeceras=h)
         self.assertEqual(estado, 413)
 
     def test_json_roto_da_400(self):
@@ -279,11 +321,13 @@ class Adjuntos(Base):
         self.assertEqual(servidor.tipo_imagen(b"RIFF\x10\x00\x00\x00WEBPVP8 "), ".webp")
         self.assertIsNone(servidor.tipo_imagen(b"<svg onload=alert(1)>"))
 
-    def test_solo_se_sirven_imagenes_desde_adjuntos(self):
+    def test_un_html_en_adjuntos_nunca_se_abre_como_pagina(self):
         servidor.ADJUNTOS.mkdir(exist_ok=True)
         (servidor.ADJUNTOS / "viejo.html").write_text("<script>alert(1)</script>")
-        estado, _, _ = self.pedir("GET", "/adjuntos/viejo.html")
-        self.assertEqual(estado, 404)
+        estado, _, r = self.pedir("GET", "/adjuntos/viejo.html")
+        self.assertEqual(estado, 200)
+        self.assertEqual(r.getheader("Content-Type"), "application/octet-stream")
+        self.assertTrue(r.getheader("Content-Disposition").startswith("attachment"))
 
 
 class Concurrencia(Base):

@@ -8,7 +8,7 @@ Novedades:
 - Si una IA empieza su mensaje con ❓, la otra espera a que tú contestes.
 - Modelo configurable por IA (se guarda en config.json).
 - Etiquetas de skills y herramientas que usa Claude.
-- Subir imágenes (se guardan en <carpeta de trabajo>/adjuntos y las dos IAs pueden abrirlas).
+- Adjuntar archivos de cualquier tipo (se guardan en <carpeta de trabajo>/adjuntos y las dos IAs pueden abrirlos).
 - Los estilos están en estilos.css (si no existe, usa estilos-basico.css).
 - Las dos IAs crean y editan archivos en la carpeta de trabajo (CHAT_IAS_TRABAJO,
   por defecto ~/proyectos/chat-ias-trabajo), no en la carpeta del programa: así no
@@ -31,7 +31,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 PUERTO = int(os.environ.get("CHAT_IAS_PUERTO", "8765"))
 CARPETA = Path(__file__).resolve().parent                  # el programa (aquí no escriben las IAs)
@@ -42,7 +42,8 @@ TIEMPO_MAXIMO = 600          # segundos que esperamos a cada IA
 # Caracteres de historial que se envían en cada turno (más = más tokens). agy recibe todo el prompt como
 # un solo argumento y Linux no acepta argumentos de más de 128 KiB: 15 000 caracteres quedan muy por debajo.
 MAX_HISTORIAL = 15000
-MAX_CUERPO = 30_000_000      # bytes máximos de una petición (una imagen de ~20 MB en base64)
+MAX_CUERPO = 5_000_000       # bytes máximos de una petición JSON (mensajes, ajustes)
+MAX_ADJUNTO = 200 * 1024 * 1024   # bytes máximos de un archivo adjunto (llega tal cual y se escribe por trozos)
 # Clave nueva en cada arranque. Va dentro de la página y el servidor la exige en cada petición:
 # sin ella, cualquier web abierta en el navegador podría escribir en el chat y lanzar a las IAs.
 CLAVE = secrets.token_urlsafe(32)
@@ -210,7 +211,7 @@ def carpeta_conversaciones():
 def titulo_de(mensajes):
     primero = next((m for m in mensajes if m.get("autor") == "Tú" and (m.get("texto") or "").strip()), None)
     if not primero:
-        return "(solo imágenes)" if mensajes else "(vacía)"
+        return "(solo adjuntos)" if mensajes else "(vacía)"
     linea = " ".join(primero["texto"].split())
     return linea if len(linea) <= 70 else linea[:69] + "…"
 
@@ -430,6 +431,9 @@ def armar_prompt(quien, config, mensajes):
         if m.get("imagenes"):
             rutas = ", ".join(str(ADJUNTOS / n) for n in m["imagenes"])
             linea += f"\n(Imágenes adjuntas, ábrelas con tu herramienta de lectura de archivos: {rutas})"
+        if m.get("archivos"):
+            rutas = ", ".join(str(ADJUNTOS / n) for n in m["archivos"])
+            linea += f"\n(Archivos adjuntos, ábrelos con tus herramientas: {rutas})"
         lineas.append(linea)
     texto = "\n\n".join(lineas)
     if len(texto) > MAX_HISTORIAL:
@@ -883,6 +887,22 @@ class Manejador(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(cuerpo)
 
+    def _descarga(self, ruta):
+        if not ruta.is_file():
+            return self._error(404, "No existe.")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        visible = re.sub(r"^\d+_", "", ruta.name)    # sin el prefijo numérico que pone /subir
+        self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{quote(visible)}")
+        self.send_header("Content-Length", str(ruta.stat().st_size))
+        self._cabeceras_seguridad()
+        self.end_headers()
+        with open(ruta, "rb") as f:   # por trozos: puede pesar cientos de MB
+            try:
+                shutil.copyfileobj(f, self.wfile, 1 << 20)
+            except OSError:
+                pass   # el navegador canceló la descarga
+
     # ----- quién puede hablar con el servidor -----
 
     def _host_valido(self):
@@ -935,13 +955,14 @@ class Manejador(BaseHTTPRequestHandler):
             self._archivo(propio if propio.exists() else CARPETA / "estilos-basico.css")
         elif ruta.startswith("/adjuntos/"):
             nombre = Path(ruta).name            # evita salir de la carpeta adjuntos
-            if Path(nombre).suffix.lower() not in EXT_IMAGEN:
-                return self._error(404, "No existe.")   # en adjuntos solo se sirven imágenes
             # Un <img> no puede llevar la clave, pero el navegador dice desde dónde se pide. Si es otra
             # web (incluido 127.0.0.1 en otro puerto), no la servimos: así no puede ni saber si existe.
             if self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
                 return self._error(403, "Solo desde la página del chat.")
-            self._archivo(ADJUNTOS / nombre)
+            if Path(nombre).suffix.lower() in EXT_IMAGEN:
+                self._archivo(ADJUNTOS / nombre)
+            else:   # cualquier otro archivo: solo como descarga, nunca se abre como página
+                self._descarga(ADJUNTOS / nombre)
         elif ruta not in ("/estado", "/skills", "/modelos", "/conversaciones"):
             self._error(404, "No existe.")
         elif not self._autorizado():
@@ -963,10 +984,57 @@ class Manejador(BaseHTTPRequestHandler):
             return self._error(403, "Nombre de servidor no permitido.")
         if not self._autorizado():
             return self._error(403, "Falta la clave de esta sesión. Recarga la página del chat.")
+        ruta = self.path.split("?")[0]
         try:
-            self._post(self.path.split("?")[0], self._leer())
+            if ruta == "/subir":
+                self._subir()
+            else:
+                self._post(ruta, self._leer())
         except ErrorPeticion as e:
             self._error(e.codigo, str(e))
+
+    def _subir(self):
+        """Adjunto de cualquier tipo: el cuerpo es el archivo tal cual (sin base64) y el nombre va en
+        ?nombre=. Se escribe a disco por trozos, así un archivo grande no ocupa memoria."""
+        try:
+            largo = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            raise ErrorPeticion(400, "Falta Content-Length.")
+        if largo < 0:
+            raise ErrorPeticion(400, "Content-Length no válido.")
+        if largo > MAX_ADJUNTO:
+            self.close_connection = True     # no leemos el cuerpo: cerramos al terminar
+            raise ErrorPeticion(413, f"El archivo pesa más de {MAX_ADJUNTO // 1024 // 1024} MB.")
+        original = Path(parse_qs(urlsplit(self.path).query).get("nombre", ["archivo"])[0])
+        ADJUNTOS.mkdir(parents=True, exist_ok=True)
+        tmp = ADJUNTOS / f".subiendo-{secrets.token_hex(8)}"
+        try:
+            cabeza, recibidos = b"", 0
+            with open(tmp, "wb") as f:
+                while recibidos < largo:
+                    trozo = self.rfile.read(min(1 << 20, largo - recibidos))
+                    if not trozo:
+                        self.close_connection = True
+                        raise ErrorPeticion(400, "La subida se cortó antes de terminar.")
+                    if len(cabeza) < 16:
+                        cabeza += trozo[:16 - len(cabeza)]
+                    f.write(trozo)
+                    recibidos += len(trozo)
+            base = re.sub(r"[^\w.\-]", "_", original.stem)[:80] or "archivo"
+            extension = tipo_imagen(cabeza)    # imagen: la extensión sale del contenido, no del nombre
+            if not extension:
+                # Cualquier otro archivo se guarda con su extensión, pero nunca con una de imagen
+                # (solo las imágenes de verdad se muestran dentro del chat; el resto solo se descarga).
+                extension = re.sub(r"[^\w.]", "", original.suffix)[:12].lower()
+                if extension in EXT_IMAGEN:
+                    extension += ".bin"
+            nombre = f"{int(time.time() * 1000)}_{base}{extension}"
+            tmp.replace(ADJUNTOS / nombre)
+        except OSError as e:
+            raise ErrorPeticion(500, f"No pude guardar el archivo: {e}")
+        finally:
+            tmp.unlink(missing_ok=True)
+        self._json({"nombre": nombre, "imagen": extension in EXT_IMAGEN, "tamano": largo})
 
     def _post(self, ruta, datos):
         if ruta == "/mensaje":
@@ -975,27 +1043,18 @@ class Manejador(BaseHTTPRequestHandler):
             if not isinstance(lista, list):
                 raise ErrorPeticion(400, "«imagenes» tiene que ser una lista.")
             imagenes = [Path(str(n)).name for n in lista if (ADJUNTOS / Path(str(n)).name).exists()]
+            otros = datos.get("archivos", [])
+            if not isinstance(otros, list):
+                raise ErrorPeticion(400, "«archivos» tiene que ser una lista.")
+            archivos = [Path(str(n)).name for n in otros if (ADJUNTOS / Path(str(n)).name).is_file()]
             with candado:
                 # Sin conversación (ventana nueva o «Nueva conversación») se crea una con el primer mensaje.
-                conv = self._conversacion(datos, crear=bool(texto or imagenes))
-                if conv and (texto or imagenes):
-                    conv["mensajes"].append({"autor": "Tú", "texto": texto, "imagenes": imagenes, "chips": []})
+                conv = self._conversacion(datos, crear=bool(texto or imagenes or archivos))
+                if conv and (texto or imagenes or archivos):
+                    conv["mensajes"].append({"autor": "Tú", "texto": texto, "imagenes": imagenes,
+                                             "archivos": archivos, "chips": []})
                     guardar(conv)
             self._json({"ok": True, "conv": conv["id"] if conv else None})
-        elif ruta == "/subir":
-            contenido = str(datos.get("datos", "")).split(",", 1)[-1]   # quita el "data:image/png;base64,"
-            try:
-                binario = base64.b64decode(contenido, validate=True)
-            except (binascii.Error, ValueError):
-                raise ErrorPeticion(400, "La imagen no llegó bien (base64 no válido).")
-            extension = tipo_imagen(binario)
-            if not extension:
-                raise ErrorPeticion(400, "Solo se aceptan imágenes PNG, JPG, GIF o WebP.")
-            base = re.sub(r"[^\w.\-]", "_", Path(str(datos.get("nombre", "imagen"))).stem)[:80] or "imagen"
-            nombre = f"{int(time.time() * 1000)}_{base}{extension}"
-            ADJUNTOS.mkdir(parents=True, exist_ok=True)
-            (ADJUNTOS / nombre).write_bytes(binario)
-            self._json({"nombre": nombre})
         elif ruta == "/config":
             problema = validar_config(datos)
             if problema:
