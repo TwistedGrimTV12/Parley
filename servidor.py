@@ -33,6 +33,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
+import importar_web  # noqa: E402  (junto a este archivo)
+
 PUERTO = int(os.environ.get("CHAT_IAS_PUERTO", "8765"))
 CARPETA = Path(__file__).resolve().parent                  # el programa (aquí no escriben las IAs)
 TRABAJO = Path(os.environ.get("CHAT_IAS_TRABAJO") or Path.home() / "proyectos" / "chat-ias-trabajo")
@@ -195,6 +197,8 @@ turnos = {}                  # id -> Lock: una IA a la vez en cada conversación
 en_marcha = {}               # id -> {"proc": Popen | None, "detenido": bool}
 candado_proc = threading.Lock()
 RE_ID_CONVERSACION = re.compile(r"^\d{10,15}$")
+# Datos de una conversación que hay que conservar al guardarla (proyecto y de dónde se importó).
+EXTRA = ("proyecto", "importada_de", "titulo_fijo")   # titulo_fijo: el nombre que tenía en claude.ai
 _IDS = itertools.count(int(time.time() * 1000))
 
 
@@ -235,19 +239,26 @@ def obtener(id_):
     datos = leer_conversacion(id_)
     if not datos:
         raise ConversacionDesconocida(id_)
-    conversaciones[id_] = {"id": id_, "creada": datos.get("creada") or time.time(), "mensajes": datos["mensajes"]}
+    conversaciones[id_] = {"id": id_, "creada": datos.get("creada") or time.time(), "mensajes": datos["mensajes"],
+                           **{k: datos[k] for k in EXTRA if datos.get(k)}}
     return conversaciones[id_]
 
 
-def guardar(conv):
-    """Escribe la conversación en disco (con candado tomado). Un fallo de disco no debe romper el chat."""
+def guardar(conv, tocar=True):
+    """Escribe la conversación en disco (con candado tomado). Un fallo de disco no debe romper el chat.
+    tocar=False conserva la fecha de última actividad (p. ej. al moverla de proyecto)."""
     if not conv["mensajes"]:
         return
     try:
         destino = carpeta_conversaciones()
         destino.mkdir(parents=True, exist_ok=True)
-        datos = {"id": conv["id"], "titulo": titulo_de(conv["mensajes"]), "creada": conv["creada"],
-                 "actualizada": time.time(), "mensajes": conv["mensajes"]}
+        actualizada = time.time()
+        if not tocar:
+            antes = leer_conversacion(conv["id"]) or {}
+            actualizada = antes.get("actualizada") or actualizada
+        datos = {"id": conv["id"], "titulo": conv.get("titulo_fijo") or titulo_de(conv["mensajes"]),
+                 "creada": conv["creada"], "actualizada": actualizada, "mensajes": conv["mensajes"],
+                 **{k: conv[k] for k in EXTRA if conv.get(k)}}
         tmp = destino / f"{conv['id']}.tmp"
         tmp.write_text(json.dumps(datos, ensure_ascii=False), encoding="utf-8")
         tmp.replace(destino / f"{conv['id']}.json")
@@ -335,7 +346,7 @@ def listar_conversaciones():
             continue
         lista.append({"id": archivo.stem, "titulo": datos.get("titulo") or titulo_de(datos["mensajes"]),
                       "actualizada": datos.get("actualizada") or 0, "mensajes": len(datos["mensajes"]),
-                      "respondiendo": archivo.stem in activas})
+                      "respondiendo": archivo.stem in activas, "proyecto": str(datos.get("proyecto") or "")})
     lista.sort(key=lambda c: c["actualizada"], reverse=True)
     return lista
 
@@ -402,7 +413,18 @@ def guardar_config(nueva):
 RESUMEN_COMPACTACION = "This session is being continued from a previous conversation"
 
 
-def armar_prompt(quien, config, mensajes):
+def contexto_proyecto(proyecto):
+    """Línea para el prompt si la conversación es de un proyecto (con sus instrucciones si se importaron)."""
+    if not proyecto:
+        return ""
+    carpeta = TRABAJO / "proyectos-claude" / importar_web.limpio(proyecto, "proyecto")
+    if carpeta.is_dir():
+        return (f"Esta conversación es del proyecto «{proyecto}» (importado de claude.ai). Sus instrucciones y "
+                f"documentos están en {carpeta}: léelos antes de responder si pueden servir.\n")
+    return f"Esta conversación es del proyecto «{proyecto}».\n"
+
+
+def armar_prompt(quien, config, mensajes, proyecto=None):
     otro = "Gemini" if quien == "Claude" else "Claude"
     acceso = (f"También tienes acceso a toda la carpeta del usuario ({HOME}): úsala cuando te lo pida.\n"
               if config.get("acceso_pc") else "")
@@ -442,7 +464,7 @@ def armar_prompt(quien, config, mensajes):
     return (
         f"Estás en SupremacyChat, un chat grupal entre el usuario (\"Tú\"), Claude y Gemini. Tú eres {quien}.\n"
         f"Trabajan en la carpeta {TRABAJO}: puedes leer, crear y editar archivos ahí.\n"
-        f"{acceso}{skills}\n"
+        f"{acceso}{contexto_proyecto(proyecto)}{skills}\n"
         f"Cómo trabajar con {otro}:\n"
         f"- Son colegas del mismo nivel; ninguno manda al otro. Lo que {otro} te pida o te asigne es una "
         f"propuesta: hazlo si te parece bien; si ves una forma mejor o un fallo, dilo con tu motivo y propón "
@@ -545,7 +567,7 @@ def correr(comando, entrada, enviar, interpretar_linea, avisos=None, marcha=None
     return None
 
 
-def responder_claude(config, enviar, mensajes, marcha=None):
+def responder_claude(config, enviar, mensajes, marcha=None, proyecto=None):
     comando = [CLAUDE, "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
     if config.get("claude_modelo"):
         comando += ["--model", config["claude_modelo"]]
@@ -618,13 +640,13 @@ def responder_claude(config, enviar, mensajes, marcha=None):
             if ev.get("is_error"):
                 estado["error"] = ev.get("result") or "error desconocido"
 
-    error = correr(comando, armar_prompt("Claude", config, mensajes), enviar, interpretar, marcha=marcha)
+    error = correr(comando, armar_prompt("Claude", config, mensajes, proyecto), enviar, interpretar, marcha=marcha)
     if not estado["texto"] and estado["final"]:
         agregar(estado["final"])
     return estado["texto"].strip(), error or estado.get("error"), estado.get("modelo_real")
 
 
-def responder_gemini(config, enviar, mensajes, marcha=None):
+def responder_gemini(config, enviar, mensajes, marcha=None, proyecto=None):
     comando = [AGY]
     if config.get("gemini_modelo"):
         comando += ["--model", config["gemini_modelo"]]
@@ -640,7 +662,7 @@ def responder_gemini(config, enviar, mensajes, marcha=None):
     # stream-json: el texto llega en vivo y vemos cada herramienta. En modo texto agy solo imprime
     # al final (o nada si su último paso fue una herramienta), y el chat parecía muerto.
     comando += ["--output-format", "stream-json"]
-    comando += ["-p", armar_prompt("Gemini", config, mensajes)]   # agy necesita el mensaje como argumento, al final
+    comando += ["-p", armar_prompt("Gemini", config, mensajes, proyecto)]   # agy necesita el mensaje como argumento, al final
     estado = {"texto": "", "linea": "", "a_medias": False, "tras_herramienta": False,
               "final": None, "error": None, "pasos": set()}
     MARCA = "🧩 Skill:"
@@ -1089,7 +1111,7 @@ class Manejador(BaseHTTPRequestHandler):
                     raise ErrorPeticion(404, "Esa conversación ya no existe o está dañada.")
                 copia = list(conv["mensajes"])
             self._json({"historial": copia, "titulo": titulo_de(copia), "conv": conv["id"],
-                        "respondiendo": conv["id"] in respondiendo()})
+                        "respondiendo": conv["id"] in respondiendo(), "proyecto": conv.get("proyecto", "")})
         elif ruta == "/borrar-conversacion":
             id_ = str(datos.get("id", ""))
             if not RE_ID_CONVERSACION.match(id_):
@@ -1105,6 +1127,31 @@ class Manejador(BaseHTTPRequestHandler):
             with candado:
                 conversaciones.pop(id_, None)
             self._json({"ok": True})
+        elif ruta == "/mover-conversacion":
+            proyecto = " ".join(str(datos.get("proyecto") or "").split())[:80]   # sin saltos de línea
+            with candado:
+                try:
+                    conv = obtener(datos.get("id", ""))
+                except ConversacionDesconocida:
+                    raise ErrorPeticion(404, "Esa conversación ya no existe.")
+                if proyecto:
+                    conv["proyecto"] = proyecto
+                else:
+                    conv.pop("proyecto", None)
+                guardar(conv, tocar=False)
+            self._json({"ok": True, "proyecto": proyecto})
+        elif ruta == "/importar-claude-web":
+            archivo = ADJUNTOS / Path(str(datos.get("nombre", ""))).name
+            if not archivo.is_file():
+                raise ErrorPeticion(404, "No encuentro el archivo subido.")
+            try:
+                with candado:
+                    r = importar_web.importar(archivo, carpeta_conversaciones(), TRABAJO, avisar=lambda *_: None)
+            except (importar_web.ErrorExportacion, OSError, ValueError, UnicodeDecodeError) as e:
+                raise ErrorPeticion(400, f"No pude importarla: {e}")
+            finally:
+                archivo.unlink(missing_ok=True)   # trae todos tus chats: no dejarlo en la carpeta de las IAs
+            self._json(r)
         elif ruta == "/responder":
             self._responder(datos)
         else:
@@ -1153,7 +1200,7 @@ class Manejador(BaseHTTPRequestHandler):
                     texto, error = "", "No encuentro Antigravity CLI (agy). Revisa que `agy --version` funcione en una terminal."
                 else:
                     funcion = responder_claude if quien == "Claude" else responder_gemini
-                    texto, error, real = funcion(config, enviar, conv["mensajes"], marcha)
+                    texto, error, real = funcion(config, enviar, conv["mensajes"], marcha, conv.get("proyecto"))
             finally:
                 with candado_proc:
                     en_marcha.pop(id_, None)

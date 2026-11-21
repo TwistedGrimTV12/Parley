@@ -1458,3 +1458,18 @@ a.archivo:hover { border-color: var(--borde-foco, #aaa); }
 #previas .previa { cursor: pointer; }
 #previas .previa:hover .archivo-quitar { color: var(--error, #e55); }
 #previas .subiendo { opacity: .6; cursor: progress; }
+
+/* Proyectos en el historial */
+#hist-barra { display: flex; gap: 8px; padding: 8px 8px 0; align-items: center; }
+#hist-proyecto, .hist-elegir { flex: 1; min-width: 0; background: var(--fondo, #fff); color: var(--texto, inherit);
+  border: 1px solid var(--borde, #888); border-radius: var(--radio-sm, 6px); padding: 6px 8px; font: inherit; font-size: 13px; }
+.hist-elegir { flex: 0 1 200px; margin: 0 6px; }
+#hist-importar { background: none; color: var(--texto, inherit); border: 1px solid var(--borde, #888);
+  border-radius: var(--radio-sm, 6px); padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+#hist-importar:hover { border-color: var(--borde-foco, #aaa); }
+#hist-importar:disabled { opacity: .6; cursor: progress; }
+.hist-etiqueta { display: inline-block; margin-right: 8px; padding: 1px 7px; border-radius: 999px; font-size: 11px;
+  background: var(--skill-fondo, #eee); color: var(--skill-color, #555); vertical-align: 1px; }
+.hist-mover { background: none; border: 0; cursor: pointer; opacity: 0; padding: 8px 6px; font-size: 14px; }
+.hist-fila:hover .hist-mover { opacity: 0.7; }
+.hist-mover:hover { opacity: 1 !important; }

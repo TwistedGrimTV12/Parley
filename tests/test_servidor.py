@@ -563,6 +563,69 @@ class MemoriaDeOtrasSesiones(Base):
         ajustes.unlink()
 
 
+class Proyectos(Base):
+    def test_mover_a_un_proyecto_se_conserva_al_seguir_hablando_y_no_la_sube_en_la_lista(self):
+        h = self.propias()
+        vieja = self.nueva(h, "vieja")
+        time.sleep(0.01)
+        self.nueva(h, "reciente")
+        estado, _, _ = self.pedir("POST", "/mover-conversacion", {"id": vieja, "proyecto": "  Tienda\nonline "}, h)
+        self.assertEqual(estado, 200)
+        lista = json.loads(self.pedir("GET", "/conversaciones", cabeceras=h)[1])["conversaciones"]
+        self.assertEqual([(c["titulo"], c["proyecto"]) for c in lista], [("reciente", ""), ("vieja", "Tienda online")])
+        servidor.conversaciones.clear()                 # como tras reiniciar el servidor
+        self.nueva(h, "sigo", conv=vieja)
+        self.assertEqual(servidor.leer_conversacion(vieja)["proyecto"], "Tienda online")
+        self.pedir("POST", "/mover-conversacion", {"id": vieja, "proyecto": ""}, h)
+        self.assertNotIn("proyecto", servidor.leer_conversacion(vieja))
+        self.assertEqual(self.pedir("POST", "/mover-conversacion", {"id": "1" * 13, "proyecto": "x"}, h)[0], 404)
+        self.assertEqual(self.pedir("POST", "/mover-conversacion", {"id": vieja}, {})[0], 403)
+
+    def test_seguir_una_importada_no_pierde_la_marca_y_no_se_duplica(self):
+        carpeta = servidor.carpeta_conversaciones()
+        carpeta.mkdir(parents=True, exist_ok=True)
+        (carpeta / "1759312800000.json").write_text(json.dumps({
+            "id": "1759312800000", "titulo": "Login", "creada": 1759312800, "actualizada": 1759312800,
+            "importada_de": "claude.ai:c-login", "proyecto": "Tienda online", "titulo_fijo": "Login",
+            "mensajes": [{"autor": "Tú", "texto": "login", "chips": []}, {"autor": "Claude", "texto": "ok", "chips": []}]}))
+        self.nueva(self.propias(), "y el registro?", conv="1759312800000")
+        guardada = servidor.leer_conversacion("1759312800000")
+        self.assertEqual((guardada["importada_de"], guardada["proyecto"], guardada["titulo"]),
+                         ("claude.ai:c-login", "Tienda online", "Login"))
+
+    def test_las_ias_saben_de_que_proyecto_es_y_donde_estan_sus_instrucciones(self):
+        m = [{"autor": "Tú", "texto": "hola", "chips": []}]
+        self.assertNotIn("proyecto", servidor.armar_prompt("Claude", {}, m))
+        self.assertIn("del proyecto «Cocina».", servidor.armar_prompt("Claude", {}, m, "Cocina"))
+        carpeta = servidor.TRABAJO / "proyectos-claude" / "Tienda online"
+        carpeta.mkdir(parents=True, exist_ok=True)
+        try:
+            self.assertIn(str(carpeta), servidor.armar_prompt("Gemini", {}, m, "Tienda online"))
+        finally:
+            shutil.rmtree(servidor.TRABAJO / "proyectos-claude")
+
+    def test_importar_desde_el_chat_y_el_zip_no_se_queda_en_adjuntos(self):
+        import zipfile, io
+        datos = io.BytesIO()
+        with zipfile.ZipFile(datos, "w") as z:
+            z.writestr("x/conversations.json", json.dumps([{
+                "uuid": "c1", "name": "Desde la web", "created_at": "2026-10-01T10:00:00Z", "project_uuid": "p1",
+                "chat_messages": [{"sender": "human", "text": "hola"}, {"sender": "assistant", "text": "hola!"}]}]))
+            z.writestr("x/projects.json", json.dumps([{"uuid": "p1", "name": "Web", "docs": []}]))
+        h = self.propias(**{"Content-Type": "application/octet-stream"})
+        nombre = json.loads(self.pedir("POST", "/subir?nombre=data.zip", crudo=datos.getvalue(), cabeceras=h)[1])["nombre"]
+        estado, cuerpo, _ = self.pedir("POST", "/importar-claude-web", {"nombre": nombre}, self.propias())
+        self.assertEqual(estado, 200, cuerpo)
+        self.assertEqual(json.loads(cuerpo)["importadas"], 1)
+        self.assertFalse((servidor.ADJUNTOS / nombre).exists())
+        lista = json.loads(self.pedir("GET", "/conversaciones", cabeceras=self.propias())[1])["conversaciones"]
+        self.assertEqual([(c["titulo"], c["proyecto"]) for c in lista], [("Desde la web", "Web")])
+        # algo que no es una exportación: error claro, y tampoco se queda
+        nombre = json.loads(self.pedir("POST", "/subir?nombre=otro.zip", crudo=b"no zip", cabeceras=h)[1])["nombre"]
+        self.assertEqual(self.pedir("POST", "/importar-claude-web", {"nombre": nombre}, self.propias())[0], 400)
+        self.assertFalse((servidor.ADJUNTOS / nombre).exists())
+
+
 class CarpetaDeTrabajo(Base):
     """Las IAs trabajan en su propia carpeta, no en la del programa (donde está config.json)."""
 

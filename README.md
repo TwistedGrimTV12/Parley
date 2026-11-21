@@ -23,6 +23,10 @@ Desde una terminal: `./chat-ias.sh iniciar | detener | estado`, o en primer plan
 Puedes tener **varias ventanas** abiertas (vuelve a abrir «SupremacyChat»): cada una lleva su propia conversación
 y sus IAs responden a la vez sin mezclarse. Las anteriores están en 🕘 Historial.
 
+**Tus chats de claude.ai:** pide la exportación en claude.ai → Ajustes → Privacidad → Exportar datos y, cuando
+llegue el ZIP, súbelo en 🕘 Historial → «⬇ Importar de claude.ai». Quedan organizados por proyecto (filtro 📁) y
+puedes seguirlos aquí con Claude y Gemini.
+
 | Qué | Dónde |
 |---|---|
 | Archivos que crean las IAs y adjuntos | `~/proyectos/chat-ias-trabajo` (cámbialo con `CHAT_IAS_TRABAJO`) |

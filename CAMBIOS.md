@@ -124,3 +124,19 @@ Claude le asignaba. Ahora las dos reciben las mismas reglas:
 - El usuario es su cliente: le preguntan (❓, máximo 3 preguntas, opciones 🔘 con la recomendada primero) cuando su
   respuesta cambia el resultado o antes de algo difícil de deshacer; lo que pueden averiguar solas, lo averiguan.
 - Si el usuario pide algo que creen mala idea, se lo dicen con una alternativa; si insiste, lo hacen.
+
+## Proyectos e importar desde claude.ai
+
+claude.ai no tiene una API oficial para leer tus chats, así que el puente usa la **exportación oficial**
+(claude.ai → Ajustes → Privacidad → Exportar datos: llega un ZIP por correo). Se descartó leer claude.ai con la
+cookie de sesión: da acceso total a la cuenta y depende de una API interna que puede cambiar.
+
+| Cambio | Detalle |
+|---|---|
+| 🕘 Historial → «⬇ Importar de claude.ai» (o `python3 importar_web.py EXPORT.zip [--simular]`) | Cada chat pasa a ser una conversación con su proyecto. Solo texto; de los adjuntos queda el nombre. Repetirlo no duplica. El ZIP subido se borra al terminar (trae todos tus chats). |
+| Instrucciones y documentos de cada proyecto en `<trabajo>/proyectos-claude/<proyecto>/` | Al seguir un chat de ese proyecto, el prompt le dice a las IAs dónde están para que los lean. |
+| Proyectos en el historial: filtro, etiqueta en cada fila y 📁 para mover una conversación a un proyecto (o crear uno) | Sirve también para organizar las conversaciones hechas aquí. |
+| Se conserva el título de claude.ai al seguir el chat aquí | |
+| Arreglado: al seguir una conversación importada se perdía la marca `importada_de` y volver a importar la duplicaba | `guardar()` ahora conserva `proyecto`, `importada_de` y `titulo_fijo`. |
+
+Los chats que sigas aquí quedan solo en SupremacyChat (no vuelven a claude.ai).

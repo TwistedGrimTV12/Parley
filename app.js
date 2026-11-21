@@ -329,6 +329,15 @@ async function enviar() {
   bloquear(false); texto.focus();
 }
 
+// Sube un archivo tal cual al servidor. Devuelve {nombre, imagen, tamano}.
+async function subirUno(f) {
+  const r = await fetch("/subir?nombre=" + encodeURIComponent(f.name || "captura.png"),
+    { method: "POST", headers: { "Content-Type": "application/octet-stream", ...CLAVE }, body: f });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || `El servidor respondió ${r.status}`);
+  return d;
+}
+
 // Sube cualquier tipo de archivo tal cual (sin base64). Las imágenes se ven en el chat; el resto, como enlace.
 async function subir(archivos) {
   // Copia: el FileList del <input> es «vivo» y se vacía al limpiar el input mientras aún se sube el primero.
@@ -340,12 +349,8 @@ async function subir(archivos) {
     etiqueta.querySelector(".archivo-nombre").textContent = f.name || "archivo";
     caja.append(etiqueta); $("previas").append(caja);
     let d;
-    try {
-      const r = await fetch("/subir?nombre=" + encodeURIComponent(f.name || "captura.png"),
-        { method: "POST", headers: { "Content-Type": "application/octet-stream", ...CLAVE }, body: f });
-      d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(d.error || `El servidor respondió ${r.status}`);
-    } catch (e) { caja.remove(); alert(`No se pudo adjuntar «${f.name}»: ${e.message}`); continue; }
+    try { d = await subirUno(f); }
+    catch (e) { caja.remove(); alert(`No se pudo adjuntar «${f.name}»: ${e.message}`); continue; }
     const adjunto = { nombre: d.nombre, imagen: d.imagen };
     pendientes.push(adjunto);
     caja.classList.remove("subiendo"); caja.innerHTML = ""; caja.title = "Clic para quitar";
@@ -511,9 +516,45 @@ function cuando(ts) {
   if (d.toDateString() === ayer.toDateString()) return "ayer " + hora;
   return d.toLocaleDateString("es", { day: "numeric", month: "short", year: d.getFullYear() === hoy.getFullYear() ? undefined : "numeric" }) + " " + hora;
 }
+// Proyectos: "" = todos, SIN = solo las que no tienen proyecto. Se recuerda en esta ventana.
+const SIN = "\u0000sin";
+let FILTRO = "";
+try { FILTRO = sessionStorage.getItem("proyecto") || ""; } catch {}
+const proyectos = () => [...new Set(CONVERSACIONES.map(c => c.proyecto).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es"));
+function pintarFiltro() {
+  const sel = $("hist-proyecto"), lista = proyectos();
+  if (FILTRO && FILTRO !== SIN && !lista.includes(FILTRO)) FILTRO = "";
+  const cuenta = p => CONVERSACIONES.filter(c => p === SIN ? !c.proyecto : c.proyecto === p).length;
+  sel.innerHTML = "";
+  const op = (v, t) => { const o = document.createElement("option"); o.value = v; o.textContent = t; sel.append(o); };
+  op("", `📁 Todos los proyectos (${CONVERSACIONES.length})`);
+  lista.forEach(p => op(p, `📁 ${p} (${cuenta(p)})`));
+  if (lista.length && (cuenta(SIN) || FILTRO === SIN)) op(SIN, `Sin proyecto (${cuenta(SIN)})`);
+  sel.value = FILTRO;
+}
+// Mueve una conversación a un proyecto (o la saca). Muestra un selector en la propia fila.
+function elegirProyecto(c, fila) {
+  const sel = document.createElement("select"); sel.className = "hist-elegir";
+  const op = (v, t) => { const o = document.createElement("option"); o.value = v; o.textContent = t; sel.append(o); };
+  op("\u0000", "Mover a…"); op("", "— Sin proyecto —");
+  proyectos().forEach(p => op(p, "📁 " + p));
+  op("\u0000nuevo", "＋ Nuevo proyecto…");
+  sel.onclick = e => e.stopPropagation();
+  sel.onchange = async () => {
+    let p = sel.value;
+    if (p === "\u0000") return;
+    if (p === "\u0000nuevo") { p = (prompt("Nombre del proyecto nuevo:") || "").trim(); if (!p) return pintarHistorial(); }
+    try { c.proyecto = (await post("/mover-conversacion", { id: c.id, proyecto: p })).proyecto; }
+    catch (e) { alert("No se pudo mover: " + e.message); }
+    pintarFiltro(); pintarHistorial();
+  };
+  sel.onblur = () => setTimeout(() => sel.isConnected && pintarHistorial(), 150);
+  fila.querySelector(".hist-mover").replaceWith(sel); sel.focus();
+}
 function pintarHistorial() {
   const q = $("hist-buscar").value.trim().toLowerCase(), lista = $("hist-lista");
-  const vistas = CONVERSACIONES.filter(c => c.titulo.toLowerCase().includes(q));
+  const vistas = CONVERSACIONES.filter(c => c.titulo.toLowerCase().includes(q) &&
+    (!FILTRO || (FILTRO === SIN ? !c.proyecto : c.proyecto === FILTRO)));
   lista.innerHTML = "";
   if (!vistas.length) {
     lista.innerHTML = `<div class="hist-vacio">${CONVERSACIONES.length ? "Ninguna coincide." : "Aún no hay conversaciones guardadas. Se guardan solas desde tu próximo mensaje."}</div>`;
@@ -522,8 +563,14 @@ function pintarHistorial() {
   vistas.forEach(c => {
     const actual = c.id === CONV;
     const f = document.createElement("div"); f.className = "hist-fila" + (actual ? " actual" : "");
-    f.innerHTML = '<div class="hist-info"><div class="hist-titulo"></div><div class="hist-meta"></div></div><button class="hist-borrar" title="Borrar esta conversación">🗑</button>';
+    f.innerHTML = '<div class="hist-info"><div class="hist-titulo"></div><div class="hist-meta"></div></div>' +
+      '<button class="hist-mover" title="Mover a un proyecto">📁</button><button class="hist-borrar" title="Borrar esta conversación">🗑</button>';
     f.querySelector(".hist-titulo").textContent = c.titulo;
+    if (c.proyecto && !FILTRO) {
+      const etiqueta = document.createElement("span"); etiqueta.className = "hist-etiqueta"; etiqueta.textContent = c.proyecto;
+      f.querySelector(".hist-titulo").prepend(etiqueta);
+    }
+    f.querySelector(".hist-mover").onclick = e => { e.stopPropagation(); elegirProyecto(c, f); };
     f.querySelector(".hist-meta").textContent = `${cuando(c.actualizada)} · ${c.mensajes} mensaje${c.mensajes === 1 ? "" : "s"}` + (actual ? " · en esta ventana" : "") + (c.respondiendo ? " · respondiendo…" : "");
     f.querySelector(".hist-info").onclick = () => reanudar(c);
     f.querySelector(".hist-borrar").onclick = e => { e.stopPropagation(); borrarConversacion(c); };
@@ -535,7 +582,7 @@ async function abrirHistorial() {
   $("hist-lista").innerHTML = '<div class="hist-vacio">Cargando…</div>';
   try {
     CONVERSACIONES = (await (await fetch("/conversaciones", { headers: CLAVE })).json()).conversaciones || [];
-    pintarHistorial(); $("hist-buscar").focus();
+    pintarFiltro(); pintarHistorial(); $("hist-buscar").focus();
   } catch (e) { $("hist-lista").innerHTML = '<div class="hist-vacio">No pude leer el historial. ¿Reiniciaste el servidor?</div>'; }
 }
 const cerrarHistorial = () => { panelHist.hidden = true; texto.focus(); };
@@ -566,6 +613,29 @@ async function borrarConversacion(c) {
 $("historial-btn").onclick = abrirHistorial;
 $("cerrar-historial").onclick = cerrarHistorial;
 $("hist-buscar").oninput = pintarHistorial;
+$("hist-proyecto").onchange = e => {
+  FILTRO = e.target.value; pintarHistorial();
+  try { sessionStorage.setItem("proyecto", FILTRO); } catch {}
+};
+// Importar la exportación oficial de claude.ai (Ajustes → Privacidad → Exportar datos).
+$("hist-importar").onclick = () => $("hist-zip").click();
+$("hist-zip").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  const boton = $("hist-importar"); boton.disabled = true; boton.textContent = "⏳ Importando…";
+  try {
+    const { nombre } = await subirUno(f);
+    const r = await post("/importar-claude-web", { nombre });
+    let aviso = `Importadas ${r.importadas} conversaciones de claude.ai` +
+      (r.con_proyecto ? ` (${r.con_proyecto} con su proyecto)` : "") + ".";
+    if (r.ya_estaban) aviso += ` ${r.ya_estaban} ya estaban.`;
+    if (r.importadas && !r.con_proyecto) aviso += " La exportación no dice a qué proyecto pertenece cada chat: puedes moverlos con 📁.";
+    if (r.proyectos_guardados) aviso += `\n\nLas instrucciones y documentos de ${r.proyectos_guardados} proyecto(s) quedaron en ${r.carpeta_proyectos}: las IAs los leen cuando sigues uno de esos chats aquí.`;
+    alert(aviso);
+    await abrirHistorial();
+  } catch (err) { alert("No se pudo importar: " + err.message); }
+  boton.disabled = false; boton.textContent = "⬇ Importar de claude.ai";
+};
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !panelHist.hidden) cerrarHistorial(); });
 $("adjuntar").onclick = () => $("archivo").click();
 $("archivo").onchange = e => { subir(e.target.files); e.target.value = ""; };
