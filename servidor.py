@@ -198,7 +198,7 @@ en_marcha = {}               # id -> {"proc": Popen | None, "detenido": bool}
 candado_proc = threading.Lock()
 RE_ID_CONVERSACION = re.compile(r"^\d{10,15}$")
 # Datos de una conversación que hay que conservar al guardarla (proyecto y de dónde se importó).
-EXTRA = ("proyecto", "importada_de", "titulo_fijo")   # titulo_fijo: el nombre que tenía en claude.ai
+EXTRA = ("proyecto", "importada_de", "titulo_fijo", "importada_huella")   # titulo_fijo: el nombre que tenía en claude.ai
 _IDS = itertools.count(int(time.time() * 1000))
 
 
@@ -831,6 +831,15 @@ def _pedir_modelos_claude():
     finally:
         vigilante.cancel()
         proc.kill()
+        try:
+            proc.wait(timeout=5)      # sin esto quedaba un proceso «zombi» cada vez que se pedían los modelos
+        except subprocess.TimeoutExpired:
+            pass
+        for tubo in (proc.stdin, proc.stdout):
+            try:
+                tubo.close()
+            except OSError:
+                pass
     return modelos
 
 

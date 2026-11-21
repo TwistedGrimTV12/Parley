@@ -45,11 +45,14 @@ class Importar(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="chat-ias-web-"))
         self.zip = self.tmp / "data-2026-11-20.zip"
+        self.escribir_zip()
+        self.destino, self.trabajo = self.tmp / "conversaciones", self.tmp / "trabajo"
+
+    def escribir_zip(self):
         with zipfile.ZipFile(self.zip, "w") as z:
             z.writestr("data-2026-11-20/conversations.json", json.dumps(CONVERSACIONES))
             z.writestr("data-2026-11-20/projects.json", json.dumps(PROYECTOS))
             z.writestr("data-2026-11-20/users.json", "[]")
-        self.destino, self.trabajo = self.tmp / "conversaciones", self.tmp / "trabajo"
 
     def importar(self, **kw):
         return importar_web.importar(self.zip, self.destino, self.trabajo, avisar=lambda *_: None, **kw)
@@ -103,6 +106,70 @@ class Importar(unittest.TestCase):
         (carpeta / "conversations.json").write_text(json.dumps([conv]))
         importar_web.importar(carpeta, self.destino, self.trabajo, avisar=lambda *_: None)
         self.assertEqual(self.guardadas()["Receta de ceviche"]["proyecto"], "Cocina")
+
+    def test_el_proyecto_se_deduce_de_las_memorias_que_ve_el_chat(self):
+        def con_memoria(uuid, *rutas):
+            listado = "\n".join(rutas)
+            bloque = {"type": "injected_prompt_block",
+                      "prompt": f"<system-reminder><user_memory_snapshot><memory_listing>\n{listado}\n</memory_listing>"}
+            return {"uuid": uuid, "name": uuid, "created_at": "2026-11-01T10:00:00Z", "chat_messages": [
+                {"sender": "human", "text": "hola", "content": [bloque, {"type": "text", "text": "hola"}]},
+                {"sender": "assistant", "text": "hola!"}]}
+        convs = [con_memoria("en-tienda", "/profile.md", "/projects/p-tienda/a.md", "/projects/p-tienda/b.md"),
+                 con_memoria("suelto", "/profile.md", "/projects/p-tienda/a.md", "/projects/p-vacio/c.md"),
+                 con_memoria("sin-pistas", "/profile.md", "/areas/x.md")]
+        carpeta = self.tmp / "memorias"
+        carpeta.mkdir()
+        (carpeta / "conversations.json").write_text(json.dumps(convs))
+        (carpeta / "projects.json").write_text(json.dumps(PROYECTOS))
+        importar_web.importar(carpeta, self.destino, self.trabajo, avisar=lambda *_: None)
+        g = self.guardadas()
+        self.assertEqual(g["en-tienda"].get("proyecto"), "Tienda online")
+        self.assertNotIn("proyecto", g["suelto"], "ve varios proyectos: es un chat suelto")
+        self.assertNotIn("proyecto", g["sin-pistas"])
+
+    def test_si_editaste_un_mensaje_solo_queda_la_rama_actual(self):
+        raiz = "00000000-0000-4000-8000-000000000000"
+        m = lambda u, padre, sender, texto, hora: {"uuid": u, "parent_message_uuid": padre, "sender": sender,
+                                                    "text": texto, "created_at": f"2026-11-01T10:{hora}:00Z"}
+        conv = {"uuid": "ramas", "name": "Ramas", "created_at": "2026-11-01T10:00:00Z", "chat_messages": [
+            m("a", raiz, "human", "pregunta vieja", "00"), m("b", "a", "assistant", "respuesta vieja", "01"),
+            m("c", raiz, "human", "pregunta editada", "05"), m("d", "c", "assistant", "respuesta nueva", "06"),
+            m("e", "d", "human", "sigo", "07"), m("f", "e", "assistant", "fin", "08")]}
+        carpeta = self.tmp / "ramas"
+        carpeta.mkdir()
+        (carpeta / "conversations.json").write_text(json.dumps([conv]))
+        importar_web.importar(carpeta, self.destino, self.trabajo, avisar=lambda *_: None)
+        self.assertEqual([x["texto"] for x in self.guardadas()["Ramas"]["mensajes"]],
+                         ["pregunta editada", "respuesta nueva", "sigo", "fin"])
+
+    def test_reimportar_refresca_las_no_seguidas_y_respeta_las_seguidas(self):
+        self.importar()
+        archivos = {json.loads(f.read_text())["titulo"]: f for f in self.destino.glob("*.json")}
+        # «Login» la sigues aquí; «Receta» la mueves a un proyecto con 📁 pero no la sigues
+        login = json.loads(archivos["Login de la tienda"].read_text())
+        login["mensajes"].append({"autor": "Tú", "texto": "seguí aquí", "chips": []})
+        login.pop("proyecto")
+        archivos["Login de la tienda"].write_text(json.dumps(login))
+        receta = json.loads(archivos["Receta de ceviche"].read_text())
+        receta["proyecto"] = "Cocina"
+        archivos["Receta de ceviche"].write_text(json.dumps(receta))
+        # en claude.ai seguiste las dos
+        for c in CONVERSACIONES[:2]:
+            c["chat_messages"] = c["chat_messages"] + [mensaje("human", "nuevo en la web"), mensaje("assistant", "vale")]
+        try:
+            self.escribir_zip()     # la exportación nueva trae los mensajes nuevos
+            r = self.importar()
+        finally:
+            for c in CONVERSACIONES[:2]:
+                c["chat_messages"] = c["chat_messages"][:-2]
+        self.assertEqual((r["importadas"], r["actualizadas"]), (0, 2))
+        g = self.guardadas()
+        self.assertEqual(g["Login de la tienda"]["mensajes"][-1]["texto"], "seguí aquí", "lo tuyo no se pisa")
+        self.assertEqual(g["Login de la tienda"]["proyecto"], "Tienda online", "pero recibe su proyecto")
+        self.assertEqual(g["Receta de ceviche"]["mensajes"][-1]["texto"], "vale", "trae lo nuevo de la web")
+        self.assertEqual(g["Receta de ceviche"]["proyecto"], "Cocina", "y respeta tu 📁")
+        self.assertEqual(self.importar()["actualizadas"], 0, "una tercera vez no cambia nada")
 
     def partes(self):
         """Exportación nueva (manifiesto): un ZIP por categoría, un JSON por elemento."""

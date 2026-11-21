@@ -17,6 +17,7 @@ Uso:
 También se puede importar desde el chat: 🕘 Historial → «Importar de claude.ai».
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -26,6 +27,7 @@ from datetime import datetime
 from pathlib import Path
 
 MARCA = "importada_de"
+HUELLA = "importada_huella"   # huella de los mensajes al importar: si no cambió, no la seguiste aquí
 PREFIJO = "claude.ai:"
 MAX_JSON = 1024 * 1024 * 1024   # 1 GB descomprimido: más que eso no es una exportación normal (o es una bomba ZIP)
 MAX_DOC = 20 * 1024 * 1024
@@ -106,21 +108,56 @@ def texto_mensaje(m):
     return str(m.get("text") or "").strip()
 
 
+RE_RUTA_PROYECTO = re.compile(r"/projects/([\w-]+)")
+
+
+def proyecto_por_memoria(conv, proyectos):
+    """La exportación no dice a qué proyecto pertenece cada chat. Pista: claude.ai le inyecta al chat una
+    «instantánea» de tus memorias, y dentro de un proyecto solo ve las de ese proyecto (/projects/<uuid>/…),
+    mientras que un chat suelto ve las de todos. Si la instantánea nombra exactamente un proyecto, es ese.
+    Con cero o varios no se adivina (queda sin proyecto y se puede mover con 📁)."""
+    for m in conv.get("chat_messages") or []:
+        for b in (m.get("content") or []) if isinstance(m, dict) else []:
+            if isinstance(b, dict) and b.get("type") == "injected_prompt_block" and \
+                    "<memory_listing>" in str(b.get("prompt") or ""):
+                listado = str(b["prompt"]).split("<memory_listing>", 1)[1].split("</memory_listing>", 1)[0]
+                vistos = set(RE_RUTA_PROYECTO.findall(listado))
+                return proyectos.get(vistos.pop()) if len(vistos) == 1 else None
+    return None
+
+
 def proyecto_de(conv, proyectos):
-    """Nombre del proyecto de un chat, si la exportación lo dice (el campo cambió entre versiones)."""
+    """Nombre del proyecto de un chat: si la exportación lo dice (el campo cambió entre versiones),
+    o deducido de sus memorias."""
     p = conv.get("project")
     if isinstance(p, dict) and p.get("name"):
         return str(p["name"])
     uuid = conv.get("project_uuid") or (p.get("uuid") if isinstance(p, dict) else None)
-    return proyectos.get(uuid) if uuid else None
+    if uuid:
+        return proyectos.get(uuid)
+    return proyecto_por_memoria(conv, proyectos)
+
+
+def rama_actual(mensajes):
+    """Si editaste un mensaje en claude.ai, el chat tiene varias ramas y la exportación las trae todas
+    mezcladas. Se sigue la rama del último mensaje hacia atrás por parent_message_uuid."""
+    mensajes = [m for m in mensajes if isinstance(m, dict)]
+    por_id = {m.get("uuid"): m for m in mensajes if m.get("uuid")}
+    if not por_id or not any(m.get("parent_message_uuid") in por_id for m in mensajes):
+        return mensajes                                  # formato sin ramas: tal cual
+    ultimo = max(mensajes, key=lambda m: (str(m.get("created_at") or ""), mensajes.index(m)))
+    rama, visto = [], set()
+    while ultimo is not None and ultimo.get("uuid") not in visto:
+        visto.add(ultimo.get("uuid"))
+        rama.append(ultimo)
+        ultimo = por_id.get(ultimo.get("parent_message_uuid"))
+    return rama[::-1]
 
 
 def convertir(conv, proyectos):
     """Chat de claude.ai -> conversación de SupremacyChat (o None si no tiene ida y vuelta)."""
     mensajes = []
-    for m in conv.get("chat_messages") or []:
-        if not isinstance(m, dict):
-            continue
+    for m in rama_actual(conv.get("chat_messages") or []):
         texto = texto_mensaje(m)
         nombres = [a.get("file_name") for a in (m.get("attachments") or []) + (m.get("files") or [])
                    if isinstance(a, dict) and a.get("file_name")]
@@ -145,13 +182,35 @@ def convertir(conv, proyectos):
         titulo = " ".join(next(m["texto"] for m in mensajes if m["autor"] == "Tú").split())
     datos = {"titulo": titulo if len(titulo) <= 70 else titulo[:69] + "…", "creada": creada,
              "actualizada": ts(conv.get("updated_at")) or creada, "mensajes": mensajes,
-             MARCA: PREFIJO + str(conv.get("uuid"))}
+             MARCA: PREFIJO + str(conv.get("uuid")), HUELLA: huella(mensajes)}
     if nombre:   # el nombre que le diste (o puso) claude.ai se conserva aunque sigas el chat aquí
         datos["titulo_fijo"] = datos["titulo"]
     proyecto = proyecto_de(conv, proyectos)
     if proyecto:
         datos["proyecto"] = proyecto[:80]
     return datos
+
+
+def huella(mensajes):
+    return hashlib.sha256(json.dumps([(m.get("autor"), m.get("texto")) for m in mensajes],
+                                     ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def refrescar(local, datos):
+    """Una ya importada, frente a la versión nueva de la exportación. Devuelve la conversación actualizada,
+    o None si no hay nada que cambiar.
+    - Si no la seguiste aquí (su huella no cambió), se toma la de claude.ai: mensajes nuevos de la web, ramas
+      bien seguidas, título y proyecto. El proyecto que le pusiste con 📁 se respeta.
+    - Si la seguiste aquí, sus mensajes no se tocan; solo se le pone el proyecto si no tenía."""
+    nueva = dict(local)
+    if datos and local.get(HUELLA) and local[HUELLA] == huella(local.get("mensajes") or []):
+        nueva.update({k: datos[k] for k in ("mensajes", "titulo", "actualizada", HUELLA)})
+        nueva.pop("titulo_fijo", None)
+        if datos.get("titulo_fijo"):
+            nueva["titulo_fijo"] = datos["titulo_fijo"]
+    if datos and datos.get("proyecto") and not local.get("proyecto"):
+        nueva["proyecto"] = datos["proyecto"]
+    return nueva if nueva != local else None
 
 
 def guardar_proyecto(p, carpeta):
@@ -191,23 +250,36 @@ def importar(origenes, destino, trabajo, simular=False, avisar=print):
     proyectos = {p.get("uuid"): str(p.get("name") or "Proyecto") for p in lista_proyectos}
 
     destino, trabajo = Path(destino), Path(trabajo)
-    ya = set()
+    ya = {}   # marca -> (archivo, datos) de las ya importadas
     for existente in destino.glob("*.json") if destino.is_dir() else []:
         try:
-            ya.add(json.loads(existente.read_text(encoding="utf-8")).get(MARCA))
-        except (OSError, ValueError, AttributeError):
-            pass
+            d = json.loads(existente.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(d, dict) and d.get(MARCA):
+            ya[d[MARCA]] = (existente, d)
 
-    r = {"importadas": 0, "ya_estaban": 0, "vacias": 0, "con_proyecto": 0, "proyectos_guardados": 0,
+    r = {"importadas": 0, "ya_estaban": 0, "actualizadas": 0, "vacias": 0, "con_proyecto": 0, "proyectos_guardados": 0,
          "proyectos": len(lista_proyectos), "sin_conversaciones": not conversaciones,
          "carpeta_proyectos": str(trabajo / "proyectos-claude")}
     for conv in conversaciones:
         if not isinstance(conv, dict):
             continue
-        if PREFIJO + str(conv.get("uuid")) in ya:
-            r["ya_estaban"] += 1
-            continue
         datos = convertir(conv, proyectos)
+        marca = PREFIJO + str(conv.get("uuid"))
+        if marca in ya:
+            r["ya_estaban"] += 1
+            archivo, local = ya[marca]
+            nueva = refrescar(local, datos)
+            if nueva:
+                r["actualizadas"] += 1
+                avisar(f"{'[simulado] ' if simular else ''}actualizada  "
+                       f"{'[' + nueva['proyecto'] + '] ' if nueva.get('proyecto') else ''}{nueva.get('titulo')}")
+                if not simular:
+                    tmp = archivo.with_suffix(".tmp")
+                    tmp.write_text(json.dumps(nueva, ensure_ascii=False), encoding="utf-8")
+                    tmp.replace(archivo)
+            continue
         if not datos:
             r["vacias"] += 1
             continue
@@ -245,7 +317,8 @@ def main():
         r = importar(a.exportacion, destino, trabajo, a.simular)
     except (ErrorExportacion, OSError, ValueError) as e:
         sys.exit(f"No pude importar: {e}")
-    print(f"\nImportadas: {r['importadas']} (con proyecto: {r['con_proyecto']}) · ya estaban: {r['ya_estaban']} · "
+    print(f"\nImportadas: {r['importadas']} (con proyecto: {r['con_proyecto']}) · ya estaban: {r['ya_estaban']} "
+          f"(actualizadas: {r['actualizadas']}) · "
           f"sin conversación útil: {r['vacias']} · proyectos con instrucciones o documentos: {r['proyectos_guardados']}")
     if r["sin_conversaciones"]:
         print("Ojo: no venían conversaciones; falta conversations-000.zip.")

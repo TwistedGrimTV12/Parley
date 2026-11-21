@@ -140,3 +140,16 @@ cookie de sesión: da acceso total a la cuenta y depende de una API interna que 
 | Arreglado: al seguir una conversación importada se perdía la marca `importada_de` y volver a importar la duplicaba | `guardar()` ahora conserva `proyecto`, `importada_de` y `titulo_fijo`. |
 
 Los chats que sigas aquí quedan solo en SupremacyChat (no vuelven a claude.ai).
+
+### Exportación real de claude.ai (noviembre 2026)
+
+- Llega como **manifiesto** con varios ZIP (`conversations-000`, `projects-000`, `memories-000`, …). Se importan
+  juntos `conversations-000.zip` y `projects-000.zip`; el resto no hace falta.
+- **No trae a qué proyecto pertenece cada chat.** Se deduce de la instantánea de memorias que claude.ai inyecta en el
+  chat: dentro de un proyecto solo aparecen rutas `/projects/<uuid-de-ese-proyecto>/…`; en un chat suelto, las de
+  todos. Con exactamente un proyecto se asigna; con cero o varios queda sin proyecto (se mueve con 📁).
+- Los chats con mensajes editados traen todas sus ramas mezcladas: se sigue la del último mensaje.
+- Cada conversación importada guarda una huella de sus mensajes. Al reimportar, las que **no** seguiste aquí se
+  actualizan con lo nuevo de claude.ai (mensajes, título, proyecto); las que seguiste aquí no se tocan (solo reciben
+  proyecto si no tenían). Un proyecto puesto a mano con 📁 se respeta.
+- Arreglado: pedir la lista de modelos de Claude dejaba un proceso zombi cada vez.
