@@ -153,3 +153,31 @@ Los chats que sigas aquí quedan solo en SupremacyChat (no vuelven a claude.ai).
   actualizan con lo nuevo de claude.ai (mensajes, título, proyecto); las que seguiste aquí no se tocan (solo reciben
   proyecto si no tenían). Un proyecto puesto a mano con 📁 se respeta.
 - Arreglado: pedir la lista de modelos de Claude dejaba un proceso zombi cada vez.
+
+## Fiabilidad: OmniRoute, reintentos y recorte del historial
+
+| Cambio | Detalle |
+|---|---|
+| `/estado` comprueba OmniRoute de verdad (TCP a `127.0.0.1:20128`, caché de 5 s) | Antes `deepseek` era siempre `True`. Con OmniRoute apagado el error dice cómo arrancarlo. |
+| Reintentos automáticos en `correr_turno` | Hasta 2 (esperas de 2 s y 5 s) solo en 429, 5xx, saturación o timeout, y solo si la IA aún no emitió nada. Evento `reintento` hacia el cliente. |
+| Botón ↻ Reintentar (`POST /ronda` con `reintentar:true`) | Solo si el último mensaje es un `⚠️` de esa IA; ese error se borra para no contaminar el contexto de las demás. |
+| ⏹ entre reintentos | `parar()` marca `detenido` siempre que haya una marcha activa. |
+| `recortar_historial` | Conserva los mensajes recientes completos hasta `MAX_HISTORIAL`; avisa `...(N mensajes anteriores omitidos)...` (solo si N > 0). Un último mensaje enorme conserva principio y final. |
+| Clave de modelo en el log de turno | Usaba `"openrouter free_modelo"`; ahora `f"{ia}_modelo"`. |
+
+El id interno `deepseek` se mantiene (conversaciones guardadas y API); en pantalla es «OpenRouter free».
+
+
+## Revisión posterior al rediseño (agentes de revisión)
+- Servidor: los errores de OpenRouter free ya no se llenan de `***` cuando no hay clave; las imágenes que genera una IA no pisan a otras con el mismo nombre; no se aceptan nombres de adjunto vacíos o `..`; borrar una conversación se rechaza si tiene una ronda en curso y el borrado va dentro del candado; ⏹ justo antes de crear el proceso ya lo corta; `config.json` se escribe de forma atómica; `/reanudar` respeta el título fijo.
+- Frontend: si el envío falla, el texto vuelve al cuadro; el borrador se conserva al recargar; el tema se aplica antes del primer pintado (`tema-inicial.js`); Ajustes e Historial son diálogos accesibles; `#chat` es `role="log"`; mejor contraste del texto tenue; foco visible en el buscador del Historial; en móvil, texto de 16 px (sin zoom en iOS), barra de modelos en una fila con scroll y botones más grandes.
+- Tema: aplicado y sincronizado con el selector de la cabecera y Ajustes (rediseño de Gemini).
+
+
+## Límites de uso reales, diálogos accesibles y migración
+- Servidor: ruta `GET /cuotas` (`?forzar=1` salta la caché de 60 s). Claude: `api.anthropic.com/api/oauth/usage` con el token de Claude Code; Gemini: tabla de `agy -p "/quota"`. Si falta la sesión o `agy`, devuelve `{"ok": false, "error": ...}` y el panel lo muestra.
+- Frontend: panel «Límites de uso» (popover) y barras del encabezado con la cuota real (antes Gemini medía tokens contra un tope inventado). Colores por clase y anchos desde JS, por la CSP.
+- Diálogos de Ajustes e Historial atrapan el foco (`inert` en el resto), devuelven el foco al cerrar y bloquean el atajo `/`. El streaming se pinta con `requestAnimationFrame`. Si falla `/mensaje` se restauran texto y adjuntos.
+- `restaurar.sh`: instala el ZIP de migración en otro equipo (programa, adjuntos, clave, rutas de conversaciones, menú).
+- Pruebas: `tests/test_cuotas.py`; 128 en total.
+\n

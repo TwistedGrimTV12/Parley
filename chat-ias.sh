@@ -44,7 +44,7 @@ puerto_ocupado() {
 
 navegador() {
   if [ -n "${CHAT_IAS_NAVEGADOR:-}" ]; then echo "$CHAT_IAS_NAVEGADOR"; return; fi
-  for n in brave-origin brave firefox xdg-open; do
+  for n in brave-origin brave brave-browser chromium google-chrome-stable google-chrome vivaldi microsoft-edge-stable microsoft-edge firefox xdg-open; do
     if command -v "$n" >/dev/null 2>&1; then echo "$n"; return; fi
   done
 }

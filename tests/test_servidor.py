@@ -21,6 +21,7 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parent.parent
 TMP = Path(tempfile.mkdtemp(prefix="chat-ias-pruebas-"))
 os.environ["HOME"] = str(TMP / "home")          # que no lea las skills reales del usuario
+os.environ.pop("CLAUDE_MEM_EXCLUDED_PROJECTS", None)   # el chat real la define: que no contamine las pruebas
 (TMP / "home").mkdir()
 sys.path.insert(0, str(RAIZ))
 import servidor  # noqa: E402
@@ -72,6 +73,7 @@ class Base(unittest.TestCase):
         servidor.ARCHIVO_CONFIG.unlink(missing_ok=True)
         servidor.conversaciones.clear()
         servidor.turnos.clear()
+        servidor.rondas.clear()
         shutil.rmtree(servidor.carpeta_conversaciones(), ignore_errors=True)
 
     def pedir(self, metodo, ruta, cuerpo=None, cabeceras=None, crudo=None):
@@ -581,6 +583,38 @@ class Proyectos(Base):
         self.assertEqual(self.pedir("POST", "/mover-conversacion", {"id": "1" * 13, "proyecto": "x"}, h)[0], 404)
         self.assertEqual(self.pedir("POST", "/mover-conversacion", {"id": vieja}, {})[0], 403)
 
+    def test_renombrar_se_conserva_y_vacio_vuelve_al_titulo_automatico(self):
+        h = self.propias()
+        c = self.nueva(h, "primer mensaje")
+        antes = servidor.leer_conversacion(c)["actualizada"]
+        estado, cuerpo, _ = self.pedir("POST", "/renombrar-conversacion", {"id": c, "titulo": "  Mi\nplan  "}, h)
+        self.assertEqual((estado, json.loads(cuerpo)["titulo"]), (200, "Mi plan"))
+        datos = servidor.leer_conversacion(c)
+        self.assertEqual((datos["titulo"], datos["actualizada"]), ("Mi plan", antes))   # no la sube en la lista
+        servidor.conversaciones.clear()
+        self.nueva(h, "sigo", conv=c)
+        self.assertEqual(servidor.leer_conversacion(c)["titulo"], "Mi plan")
+        self.pedir("POST", "/renombrar-conversacion", {"id": c, "titulo": "  "}, h)
+        self.assertEqual(servidor.leer_conversacion(c)["titulo"], "primer mensaje")
+        self.assertEqual(self.pedir("POST", "/renombrar-conversacion", {"id": "1" * 13, "titulo": "x"}, h)[0], 404)
+        self.assertEqual(self.pedir("POST", "/renombrar-conversacion", {"id": c, "titulo": "x"}, {})[0], 403)
+
+    def test_exportar_en_markdown_y_json(self):
+        h = self.propias()
+        c = self.nueva(h, "Hola ¿qué tal?")
+        self.pedir("POST", "/renombrar-conversacion", {"id": c, "titulo": "Plan: v2/final"}, h)
+        estado, cuerpo, _ = self.pedir("POST", "/exportar-conversacion", {"id": c, "formato": "md"}, h)
+        d = json.loads(cuerpo)
+        self.assertEqual((estado, d["nombre"]), (200, "Plan-v2-final.md"))
+        self.assertTrue(d["contenido"].startswith("# Plan: v2/final\n"))
+        self.assertIn("## Tú\n\nHola ¿qué tal?", d["contenido"])
+        d = json.loads(self.pedir("POST", "/exportar-conversacion", {"id": c, "formato": "json"}, h)[1])
+        self.assertEqual(d["nombre"], "Plan-v2-final.json")
+        self.assertEqual(json.loads(d["contenido"])["mensajes"][0]["texto"], "Hola ¿qué tal?")
+        self.assertEqual(self.pedir("POST", "/exportar-conversacion", {"id": c, "formato": "exe"}, h)[0], 400)
+        self.assertEqual(self.pedir("POST", "/exportar-conversacion", {"id": "1" * 13}, h)[0], 404)
+        self.assertEqual(self.pedir("POST", "/exportar-conversacion", {"id": c}, {})[0], 403)
+
     def test_seguir_una_importada_no_pierde_la_marca_y_no_se_duplica(self):
         carpeta = servidor.carpeta_conversaciones()
         carpeta.mkdir(parents=True, exist_ok=True)
@@ -676,6 +710,41 @@ class RutasDeImagenes(unittest.TestCase):
         servidor.ADJUNTOS = TMP / "adjuntos-rutas"
         nombres = servidor.imagenes_de(f"La guardé en {carpeta / 'dibujo.png'} para que la veas.")
         self.assertEqual(nombres, ["dibujo.png"])
+
+
+class RecorteDeHistorial(unittest.TestCase):
+    def test_si_cabe_no_toca_nada(self):
+        self.assertEqual(servidor.recortar_historial(["[Tú]: a", "[Claude]: b"], 100), "[Tú]: a\n\n[Claude]: b")
+
+    def test_quita_mensajes_enteros_y_conserva_los_recientes(self):
+        lineas = [f"[Tú]: mensaje {i} " + "x" * 40 for i in range(10)]
+        r = servidor.recortar_historial(lineas, 200)
+        self.assertLessEqual(len(r), 200)
+        self.assertTrue(r.startswith("...("))
+        self.assertIn(lineas[-1], r)
+        cuerpo = r.split("...\n\n", 1)[1]
+        for parte in cuerpo.split("\n\n"):
+            self.assertIn(parte, lineas)        # ninguno cortado por la mitad
+        omitidos = int(r.split("(")[1].split(" ")[0])
+        self.assertEqual(omitidos + len(cuerpo.split("\n\n")), len(lineas))
+
+    def test_ultimo_mensaje_enorme_conserva_principio_y_final(self):
+        enorme = "[Tú]: INICIO " + "y" * 5000 + " FINAL"
+        r = servidor.recortar_historial(["[Claude]: antes", enorme], 300)
+        self.assertLessEqual(len(r), 300)
+        self.assertIn("INICIO", r)
+        self.assertIn("FINAL", r)
+        self.assertIn("recortado", r)
+
+    def test_parar_entre_reintentos_marca_detenido(self):
+        marcha = {"proc": None, "detenido": False}
+        with servidor.candado_proc:
+            servidor.en_marcha["conv-prueba"] = marcha
+        try:
+            self.assertTrue(servidor.parar("conv-prueba"))
+            self.assertTrue(marcha["detenido"])
+        finally:
+            servidor.en_marcha.pop("conv-prueba", None)
 
 
 if __name__ == "__main__":

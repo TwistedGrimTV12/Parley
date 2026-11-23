@@ -7,25 +7,56 @@
 <meta name="chat-token" content="__CHAT_TOKEN__">
 <link rel="icon" href="/icono.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/estilos.css">
+<script src="/tema-inicial.js"></script>
 </head>
 <body>
 <header>
-  <h1>⚡ SupremacyChat <small>Tú + Claude + Gemini</small></h1>
-  <span class="estado" id="estado">Comprobando…</span>
-  <div class="usos" id="usos">
-    <div class="uso claude" id="uso-claude" title="Claude: sin datos todavía"><span class="uso-n">✳️ Claude</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span></div>
-    <div class="uso gemini" id="uso-gemini" title="Gemini: sin datos todavía"><span class="uso-n">✦ Gemini</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span></div>
+  <div class="marca">
+    <h1><span class="marca-icono" aria-hidden="true">⚡</span>SupremacyChat</h1>
+    <small id="subtitulo">Tú + Claude + Gemini</small>
   </div>
-  <button id="ajustes" title="Ajustes">⚙️</button>
-  <button id="historial-btn" title="Ver y reanudar conversaciones anteriores (/resume)">🕘 Historial</button>
-  <button id="reiniciar" title="Empieza una conversación nueva; la actual queda en el historial">Nueva conversación</button>
+  <span class="estado" id="estado">Comprobando…</span>
+  <div class="usos" id="usos" role="button" tabindex="0" aria-haspopup="dialog" aria-expanded="false" aria-controls="cuotas" title="Ver límites de uso del plan">
+    <div class="uso claude" id="uso-claude" title="Claude: sin datos todavía"><span class="uso-n"><span class="uso-punto"></span>Claude</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-claude" title="Claude: tiempo acumulado en esta conversación">⏱ 0s</span></div>
+    <div class="uso gemini" id="uso-gemini" title="Gemini: sin datos todavía"><span class="uso-n"><span class="uso-punto"></span>Gemini</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-gemini" title="Gemini: tiempo acumulado en esta conversación">⏱ 0s</span></div>
+    <div class="uso deepseek" id="uso-deepseek" title="OpenRouter free: sin datos todavía" hidden><span class="uso-n"><span class="uso-punto"></span>OpenRouter</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-deepseek" title="OpenRouter free: tiempo acumulado en esta conversación">⏱ 0s</span></div>
+  </div>
+  <div class="header-acciones">
+    <div class="tema-selector" id="tema-selector" role="group" aria-label="Tema de color">
+      <button type="button" data-tema-opcion="auto" title="Tema automático (según el sistema)" aria-label="Tema automático" aria-pressed="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/></svg>
+      </button>
+      <button type="button" data-tema-opcion="claro" title="Tema claro" aria-label="Tema claro" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      </button>
+      <button type="button" data-tema-opcion="oscuro" title="Tema oscuro" aria-label="Tema oscuro" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>
+      </button>
+    </div>
+    <button id="historial-btn" type="button" title="Ver y reanudar conversaciones anteriores (/resume)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+      <span>Historial</span>
+    </button>
+    <button id="reiniciar" type="button" title="Empieza una conversación nueva; la actual queda en el historial">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      <span>Nueva</span>
+    </button>
+    <button id="ajustes" type="button" title="Ajustes" aria-label="Ajustes">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </button>
+  </div>
 </header>
+<div class="cuotas" id="cuotas" role="dialog" aria-label="Límites de uso" hidden>
+  <div class="cuotas-cab"><b>Límites de uso</b><span class="cuotas-act" id="cuotas-act"></span><button type="button" id="cuotas-refrescar" title="Actualizar" aria-label="Actualizar">↻</button></div>
+  <div class="cuotas-cuerpo" id="cuotas-cuerpo"></div>
+</div>
 
-<div id="panel-ajustes" hidden>
+
+<div id="panel-ajustes" hidden role="dialog" aria-modal="true" aria-labelledby="aj-titulo">
   <div class="aj-cabecera">
-    <h2>Ajustes</h2>
+    <h2 id="aj-titulo">Ajustes</h2>
     <span class="aj-cargando" id="aj-cargando" hidden>Consultando modelos disponibles…</span>
-    <button id="cerrar-ajustes" class="aj-cerrar" title="Cerrar sin guardar">✕</button>
+    <button id="cerrar-ajustes" class="aj-cerrar" type="button" title="Cerrar sin guardar" aria-label="Cerrar ajustes">✕</button>
   </div>
 
   <div class="aj-columnas">
@@ -53,57 +84,101 @@
       </div>
       <input id="gemini_modelo_otro" class="aj-otro" placeholder="¿Otro modelo? Escribe el ID que muestra «agy models»">
     </section>
+
+    <section class="aj-ia deepseek">
+      <h3><span class="aj-logo">🔀</span> OpenRouter free <small>(vía OmniRoute · solo texto)</small></h3>
+      <p class="aj-aviso aj-info-ds">Solo texto: opina y razona, pero no lee ni edita archivos. Tu conversación viaja a OpenRouter a través de OmniRoute; evítalo con código privado.</p>
+      <p class="aj-aviso" id="ds-sin-clave" hidden>OmniRoute no responde en <code>http://127.0.0.1:20128</code>. Arranca OmniRoute para usar OpenRouter free en el chat.</p>
+      <div id="deepseek-esfuerzo-bloque">
+        <p class="aj-paso">1. Razonamiento <span class="aj-ayuda">piensa paso a paso antes de responder (puedes bajarlo o desactivarlo)</span></p>
+        <div class="segmentos" id="deepseek-esfuerzo"></div>
+      </div>
+    </section>
   </div>
 
-  <section class="aj-permisos">
-    <h3>🔐 Permisos</h3>
-    <label class="interruptor"><input type="checkbox" id="claude_puede_editar"><span></span> Claude puede crear y editar archivos sin preguntarme</label>
-    <label class="interruptor"><input type="checkbox" id="gemini_puede_editar"><span></span> Gemini puede crear y editar archivos sin preguntarme</label>
-    <label class="interruptor"><input type="checkbox" id="acceso_pc"><span></span> Las dos IAs ven toda mi carpeta de usuario</label>
-    <label class="interruptor peligro"><input type="checkbox" id="sin_permisos"><span></span> ⚠️ Sin restricciones: pueden ejecutar cualquier comando en mi PC</label>
-  </section>
+  <div class="aj-extras">
+    <section class="aj-permisos">
+      <h3>Permisos</h3>
+      <label class="interruptor"><input type="checkbox" id="claude_puede_editar"><span></span> Claude puede crear y editar archivos sin preguntarme</label>
+      <label class="interruptor"><input type="checkbox" id="gemini_puede_editar"><span></span> Gemini puede crear y editar archivos sin preguntarme</label>
+      <label class="interruptor"><input type="checkbox" id="acceso_pc"><span></span> Las dos IAs ven toda mi carpeta de usuario</label>
+      <label class="interruptor peligro"><input type="checkbox" id="sin_permisos"><span></span> ⚠️ Sin restricciones: pueden ejecutar cualquier comando en mi PC</label>
+    </section>
+
+    <section class="aj-apariencia">
+      <h3>Apariencia</h3>
+      <p class="aj-ayuda">Se aplica al instante y se recuerda en este navegador.</p>
+      <div class="segmentos" id="tema-ajustes" role="group" aria-label="Tema de la interfaz">
+        <button type="button" data-tema-opcion="auto" aria-pressed="true">Auto</button>
+        <button type="button" data-tema-opcion="claro" aria-pressed="false">Claro</button>
+        <button type="button" data-tema-opcion="oscuro" aria-pressed="false">Oscuro</button>
+      </div>
+    </section>
+  </div>
 
   <div class="aj-pie">
     <span class="aj-resumen" id="aj-resumen"></span>
-    <button id="guardar-ajustes">Guardar</button>
+    <button id="guardar-ajustes" type="button">Guardar</button>
   </div>
 </div>
 
-<div id="panel-historial" hidden>
+<div id="panel-historial" hidden role="dialog" aria-modal="true" aria-labelledby="hist-titulo">
   <div class="aj-cabecera">
-    <h2>🕘 Conversaciones</h2>
+    <h2 id="hist-titulo">Conversaciones</h2>
     <input id="hist-buscar" type="search" placeholder="Buscar por título…" autocomplete="off">
-    <button id="cerrar-historial" class="aj-cerrar" title="Cerrar">✕</button>
+    <button id="cerrar-historial" class="aj-cerrar" type="button" title="Cerrar" aria-label="Cerrar historial">✕</button>
   </div>
   <div id="hist-barra">
     <select id="hist-proyecto" title="Ver solo un proyecto"></select>
-    <button id="hist-importar" title="Elige el ZIP (o los ZIP conversations-000 y projects-000) de claude.ai → Ajustes → Privacidad → Exportar datos">⬇ Importar de claude.ai</button>
+    <button id="hist-importar" type="button" title="Elige el ZIP (o los ZIP conversations-000 y projects-000) de claude.ai → Ajustes → Privacidad → Exportar datos">⬇ Importar de claude.ai</button>
     <input type="file" id="hist-zip" accept=".zip,.json" multiple hidden>
   </div>
   <div id="hist-lista"></div>
 </div>
 
-<div id="chat"></div>
+<div id="chat" role="log" aria-live="off" aria-label="Conversación"></div>
+
+<div id="barra-ronda" hidden aria-live="polite">
+  <div class="barra-ronda-inner">
+    <div id="ronda-pasos"></div>
+    <span id="ronda-estado"></span>
+  </div>
+</div>
 
 <footer>
   <div id="paleta" role="listbox" hidden></div>
   <div id="paleta-info" hidden></div>
-  <div id="previas"></div>
-  <select id="quien" title="Quién responde">
-    <option value="ambos">Responden los dos</option>
-    <option value="claude">Solo Claude</option>
-    <option value="gemini">Solo Gemini</option>
-  </select>
-  <button id="adjuntar" title="Adjuntar archivos (o arrástralos aquí)">📎</button>
-  <input type="file" id="archivo" multiple hidden>
-  <textarea id="texto" rows="1" placeholder="Escribe tu mensaje…  ( / skills y acciones · Enter envía · Shift+Enter salto de línea )"></textarea>
-  <button id="enviar">Enviar</button>
-  <button id="parar" title="Cortar a la IA que está respondiendo (y que no hable la siguiente)" hidden>⏹ Parar</button>
-  <button id="debatir" title="Que cada uno opine sobre lo que dijo el otro">Que conversen entre ellos</button>
-  <div id="barra-modelos">
-    <button class="modelo-rapido" data-ia="claude" title="Cambiar el modelo de Claude">✳️ Claude · <span id="mr-claude">por defecto</span> ▾</button>
-    <button class="modelo-rapido" data-ia="gemini" title="Cambiar el modelo de Gemini">✦ Gemini · <span id="mr-gemini">por defecto</span> ▾</button>
-    <span class="pista">Escribe <kbd>/</kbd> en cualquier parte para usar una skill</span>
+  <div class="compositor-envoltura">
+    <div class="compositor">
+      <div id="previas"></div>
+      <textarea id="texto" rows="1" placeholder="Escribe tu mensaje…  (/ skills · Enter envía · Shift+Enter nueva línea)"></textarea>
+      <div class="compositor-acciones">
+        <div class="compositor-izq">
+          <button id="adjuntar" type="button" title="Adjuntar archivos (o arrástralos aquí)" aria-label="Adjuntar archivos">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+          </button>
+          <input type="file" id="archivo" multiple hidden>
+          <select id="quien" title="Quién responde">
+            <option value="todos" hidden>Responden los tres</option>
+            <option value="ambos">Responden los dos</option>
+            <option value="claude">Solo Claude</option>
+            <option value="gemini">Solo Gemini</option>
+            <option value="deepseek" hidden>Solo OpenRouter free</option>
+          </select>
+          <button id="debatir" type="button" title="Que cada uno opine sobre lo que dijo el otro">Que conversen entre ellos</button>
+        </div>
+        <div class="compositor-der">
+          <button id="parar" type="button" title="Cortar a la IA que está respondiendo (y que no hable la siguiente)" hidden>⏹ Parar</button>
+          <button id="enviar" type="button">Enviar</button>
+        </div>
+      </div>
+    </div>
+    <div id="barra-modelos">
+      <button class="modelo-rapido" type="button" data-ia="claude" title="Cambiar el modelo de Claude"><span class="mr-punto claude"></span>Claude · <span id="mr-claude">por defecto</span> ▾</button>
+      <button class="modelo-rapido" type="button" data-ia="gemini" title="Cambiar el modelo de Gemini"><span class="mr-punto gemini"></span>Gemini · <span id="mr-gemini">por defecto</span> ▾</button>
+      <button class="modelo-rapido" type="button" data-ia="deepseek" title="Ajustar razonamiento de OpenRouter free"><span class="mr-punto deepseek"></span><span id="mr-deepseek">OpenRouter free</span> ▾</button>
+      <span class="pista"><kbd>/</kbd> skills y acciones</span>
+    </div>
   </div>
 </footer>
 

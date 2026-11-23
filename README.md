@@ -1,12 +1,13 @@
 # SupremacyChat (Linux)
 
-Chat grupal en el navegador entre tú, Claude Code y Antigravity (Gemini). Las dos IAs leen la
-conversación, se responden entre ellas y pueden crear y editar archivos en su carpeta de trabajo.
+Chat grupal en el navegador entre tú, Claude Code, Antigravity (Gemini) y OpenRouter free (vía OmniRoute, opcional).
+Las IAs leen la conversación, se responden entre ellas y pueden crear y editar archivos en su carpeta de trabajo.
 
 ## Requisitos
 
 - Python 3 (probado con 3.14; solo la biblioteca estándar).
 - `claude` y `agy` instalados y con sesión iniciada (en el PATH o en `~/.local/bin`).
+- Opcional: OmniRoute en `127.0.0.1:20128` para OpenRouter free. Si está apagado, el botón sale en gris y el chat avisa.
 
 ## Uso
 
@@ -33,10 +34,30 @@ puedes seguirlos aquí con Claude y Gemini.
 | Ajustes (modelos y permisos) | `config.json`, junto al programa |
 | Registro del servidor | `~/.local/state/chat-ias/servidor.log` |
 
+**Errores:** ante fallos transitorios (429, 5xx, saturación) cada IA reintenta sola hasta 2 veces; si aun así falla,
+la burbuja `⚠️` trae un botón ↻ Reintentar. ⏹ corta también las esperas.
+
+## Límites de uso
+
+Pulsa las barras de uso del encabezado para abrir «Límites de uso» (se cierra con `Esc`, con clic fuera o con ↻ para refrescar).
+Claude muestra el % usado de la sesión (5 h) y de la semana, igual que `/usage`; Gemini muestra el % restante de cada grupo de
+Antigravity (`agy -p "/quota"`). El servidor guarda la respuesta 60 s y la página la pide cada 5 min. Necesita tener la sesión
+de `claude` iniciada (lee `~/.claude/.credentials.json` solo para esa consulta) y `agy` instalado.
+
+## Pasarlo a otro equipo
+
+1. Descomprime el ZIP de migración y, dentro de `chat-ias-v2-mejorado/`, ejecuta `sh restaurar.sh`.
+   Copia el programa, tus conversaciones y ajustes, los adjuntos y la clave de OpenRouter free; corrige las rutas si el usuario
+   del equipo nuevo se llama distinto, y crea las entradas del menú.
+2. Inicia sesión una vez con `claude` y `agy` (las sesiones no se copian).
+3. Opcional: instala OmniRoute para OpenRouter free.
+
+El ZIP lleva la clave de OpenRouter free: bórralo cuando termines.
+
 ## Antes de usarlo
 
 - **Cada mensaje gasta tokens** de tus cuentas: cada IA arranca de cero, recibe hasta 15 000 caracteres de
-  conversación y carga todo lo que tengas configurado en Claude Code (plugins, MCP, skills, hooks). No hay tope.
+  conversación (se omiten mensajes antiguos enteros, nunca a mitad de frase) y carga todo lo que tengas configurado en Claude Code (plugins, MCP, skills, hooks). No hay tope.
   Para charlas largas, elige en ⚙️ modelos baratos (Haiku, Flash).
 - **Las IAs editan sin preguntar** dentro de la carpeta de trabajo. «Ven toda mi carpeta de usuario» y
   «Sin restricciones» amplían eso a todo tu usuario: actívalos solo cuando haga falta.
