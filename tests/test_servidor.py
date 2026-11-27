@@ -50,6 +50,8 @@ class Base(unittest.TestCase):
         servidor.CARPETA = cls.carpeta
         servidor.TRABAJO = TMP / "trabajo"
         servidor.ADJUNTOS = servidor.TRABAJO / "adjuntos"
+        servidor.CARPETA_TEMPORAL = TMP / "temporal"      # que /tmp entero no cuente como carpeta permitida
+        servidor.CARPETA_TEMPORAL.mkdir(exist_ok=True)
         servidor.ARCHIVO_CONFIG = cls.carpeta / "config.json"
         servidor.ARCHIVO_USO = cls.carpeta / "uso.json"   # que los tests no toquen el uso real
         # agy falso que tarda un poco (para ver que el servidor no se bloquea entero)
@@ -704,12 +706,130 @@ class RutasDeImagenes(unittest.TestCase):
             self.assertEqual(servidor.RE_RUTA_IMAGEN.findall(texto), esperado, texto)
 
     def test_reconoce_rutas_de_linux(self):
-        carpeta = TMP / "imgs"
+        carpeta = servidor.CARPETA_TEMPORAL / "imgs"
         carpeta.mkdir(exist_ok=True)
         (carpeta / "dibujo.png").write_bytes(PNG)
         servidor.ADJUNTOS = TMP / "adjuntos-rutas"
         nombres = servidor.imagenes_de(f"La guardé en {carpeta / 'dibujo.png'} para que la veas.")
         self.assertEqual(nombres, ["dibujo.png"])
+
+
+class SeguridadDeArchivos(Base):
+    """F-01, F-03 y F-05 de docs/seguridad/REPORT.md."""
+
+    def setUp(self):
+        super().setUp()
+        servidor.ADJUNTOS = servidor.TRABAJO / "adjuntos"
+        servidor.ADJUNTOS.mkdir(parents=True, exist_ok=True)
+        self.secreto = TMP / "fuera-secreto.txt"
+        self.secreto.write_text("clave privada")
+
+    def test_f01_un_enlace_simbolico_en_adjuntos_no_saca_archivos_de_fuera(self):
+        for nombre in ("enlace.png", "enlace.txt"):
+            enlace = servidor.ADJUNTOS / nombre
+            enlace.unlink(missing_ok=True)
+            enlace.symlink_to(self.secreto)
+            estado, cuerpo, _ = self.pedir("GET", "/adjuntos/" + nombre)
+            self.assertEqual(estado, 404, nombre)
+            self.assertNotIn(b"clave privada", cuerpo)
+
+    def test_f01_un_adjunto_normal_sigue_sirviendose(self):
+        (servidor.ADJUNTOS / "ok.png").write_bytes(PNG)
+        self.assertEqual(self.pedir("GET", "/adjuntos/ok.png")[:2], (200, PNG))
+
+    def test_f03_no_copia_imagenes_de_sitios_ocultos_del_usuario(self):
+        home = Path.home()
+        oculta = home / ".config" / "parley-prueba"
+        oculta.mkdir(parents=True, exist_ok=True)
+        (oculta / "secreto.png").write_bytes(PNG)
+        servidor.guardar_config({**servidor.leer_config(), "acceso_pc": True})
+        self.assertEqual(servidor.imagenes_de(f"mira {oculta / 'secreto.png'}"), [])
+
+    def test_f03_sin_acceso_al_pc_no_copia_imagenes_de_la_carpeta_de_usuario(self):
+        visible = Path.home() / "Imagenes"
+        visible.mkdir(exist_ok=True)
+        (visible / "foto.png").write_bytes(PNG)
+        servidor.guardar_config({**servidor.leer_config(), "acceso_pc": False})
+        self.assertEqual(servidor.imagenes_de(f"mira {visible / 'foto.png'}"), [])
+        servidor.guardar_config({**servidor.leer_config(), "acceso_pc": True})
+        self.assertEqual(servidor.imagenes_de(f"mira {visible / 'foto.png'}"), ["foto.png"])
+
+    def test_f03_un_archivo_que_no_es_imagen_no_se_copia_aunque_se_llame_png(self):
+        falso = servidor.TRABAJO / "falso.png"
+        falso.write_text("no soy una imagen")
+        self.assertEqual(servidor.imagenes_de(f"mira {falso}"), [])
+
+    def test_f03_la_carpeta_de_trabajo_si_vale(self):
+        buena = servidor.TRABAJO / "grafico.png"
+        buena.write_bytes(PNG)
+        self.assertEqual(servidor.imagenes_de(f"mira {buena}"), ["grafico.png"])
+
+    def test_f05_un_js_de_trabajo_no_se_sirve_como_script(self):
+        (servidor.TRABAJO / "x.js").write_text("alert(1)")
+        estado, _, r = self.pedir("GET", "/documento/crudo?ruta=x.js", cabeceras=self.propias())
+        self.assertEqual(estado, 200)
+        self.assertNotIn("javascript", (r.getheader("Content-Type") or "").lower())
+        self.assertEqual(r.getheader("Content-Disposition", "").split(";")[0], "attachment")
+
+    def test_f05_un_archivo_enorme_se_descarga_en_vez_de_cargarse_entero(self):
+        grande = servidor.TRABAJO / "grande.pdf"
+        grande.write_bytes(b"%PDF-" + b"0" * 2048)
+        anterior = servidor.MAX_VISTA_CRUDA
+        servidor.MAX_VISTA_CRUDA = 1024
+        try:
+            _, _, r = self.pedir("GET", "/documento/crudo?ruta=grande.pdf", cabeceras=self.propias())
+        finally:
+            servidor.MAX_VISTA_CRUDA = anterior
+        self.assertEqual(r.getheader("Content-Disposition", "").split(";")[0], "attachment")
+
+    def test_la_comprobacion_de_actualizacion_responde(self):
+        estado, cuerpo, _ = self.pedir("GET", "/actualizacion", cabeceras=self.propias())
+        self.assertNotEqual(estado, 404)
+
+    def test_diagnostico_exige_token_y_devuelve_comprobaciones(self):
+        estado, _, _ = self.pedir("GET", "/diagnostico")
+        self.assertEqual(estado, 403)
+        estado, cuerpo, _ = self.pedir("GET", "/diagnostico?refrescar=1", cabeceras=self.propias())
+        self.assertEqual(estado, 200)
+        datos = json.loads(cuerpo)
+        self.assertIn("todo_esencial_ok", datos)
+        self.assertIn("comprobaciones", datos)
+        ids = [c["id"] for c in datos["comprobaciones"]]
+        self.assertEqual(ids, ["python", "claude", "gemini", "omniroute", "trabajo", "menu"])
+
+    def test_app_angular_inyecta_clave_y_bloquea_traversal(self):
+        dist = self.carpeta / "web" / "dist"
+        dist.mkdir(parents=True, exist_ok=True)
+        (dist / "index.html").write_text('<meta name="chat-token" content="__CHAT_TOKEN__"><p>Angular</p>', encoding="utf-8")
+        (dist / "main.js").write_text("console.log('ok');", encoding="utf-8")
+        secreto = self.carpeta / "secreto.txt"
+        secreto.write_text("NO_LEER", encoding="utf-8")
+        enlace = dist / "fuga.txt"
+        enlace.unlink(missing_ok=True)
+        enlace.symlink_to(secreto)
+        try:
+            est_redir, _, r_redir = self.pedir("GET", "/app")
+            self.assertEqual(est_redir, 302)
+            self.assertEqual(r_redir.getheader("Location"), "/app/")
+
+            est_idx, cuerpo_idx, r_idx = self.pedir("GET", "/app/")
+            self.assertEqual(est_idx, 200)
+            self.assertIn(servidor.CLAVE.encode(), cuerpo_idx)
+            self.assertNotIn(b"__CHAT_TOKEN__", cuerpo_idx)
+            self.assertIn("style-src 'self'", r_idx.getheader("Content-Security-Policy", ""))
+
+            est_js, cuerpo_js, _ = self.pedir("GET", "/app/main.js")
+            self.assertEqual(est_js, 200)
+            self.assertIn(b"console.log", cuerpo_js)
+
+            est_trav, _, _ = self.pedir("GET", "/app/../../secreto.txt")
+            self.assertEqual(est_trav, 404)
+
+            est_sym, _, _ = self.pedir("GET", "/app/fuga.txt")
+            self.assertEqual(est_sym, 404)
+        finally:
+            shutil.rmtree(self.carpeta / "web", ignore_errors=True)
+            secreto.unlink(missing_ok=True)
 
 
 class RecorteDeHistorial(unittest.TestCase):

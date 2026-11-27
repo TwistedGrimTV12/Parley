@@ -6,6 +6,7 @@
 <title>Parley</title>
 <meta name="chat-token" content="__CHAT_TOKEN__">
 <link rel="icon" href="/icono.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/tokens.css">
 <link rel="stylesheet" href="/estilos.css">
 <script src="/tema-inicial.js"></script>
 </head>
@@ -61,7 +62,7 @@
 
   <div class="aj-columnas">
     <section class="aj-ia claude">
-      <h3><span class="aj-logo">✳️</span> Claude</h3>
+      <h3><span class="aj-logo"><img src="/iconos/ias/claude.svg" alt="" width="20" height="20"></span> Claude</h3>
       <p class="aj-paso">1. Elige el modelo</p>
       <div class="tarjetas" id="claude-tarjetas"></div>
       <details class="aj-mas"><summary>Versiones anteriores</summary><div class="tarjetas" id="claude-antiguos"></div></details>
@@ -75,7 +76,7 @@
     </section>
 
     <section class="aj-ia gemini">
-      <h3><span class="aj-logo">✦</span> Gemini <small>(Antigravity)</small></h3>
+      <h3><span class="aj-logo"><img src="/iconos/ias/gemini.svg" alt="" width="20" height="20"></span> Gemini <small>(Antigravity)</small></h3>
       <p class="aj-paso">1. Elige el modelo</p>
       <div class="tarjetas" id="gemini-tarjetas"></div>
       <div id="gemini-nivel-bloque">
@@ -86,7 +87,7 @@
     </section>
 
     <section class="aj-ia deepseek">
-      <h3><span class="aj-logo">🔀</span> OpenRouter free <small>(vía OmniRoute · solo texto)</small></h3>
+      <h3><span class="aj-logo"><img src="/iconos/ias/openrouter.svg" alt="" width="20" height="20"></span> OpenRouter free <small>(vía OmniRoute · solo texto)</small></h3>
       <p class="aj-aviso aj-info-ds">Solo texto: opina y razona, pero no lee ni edita archivos. Tu conversación viaja a OpenRouter a través de OmniRoute; evítalo con código privado.</p>
       <p class="aj-aviso" id="ds-sin-clave" hidden>OmniRoute no responde en <code>http://127.0.0.1:20128</code>. Arranca OmniRoute para usar OpenRouter free en el chat.</p>
       <div id="deepseek-esfuerzo-bloque">
@@ -112,6 +113,9 @@
         <button type="button" data-tema-opcion="auto" aria-pressed="true">Auto</button>
         <button type="button" data-tema-opcion="claro" aria-pressed="false">Claro</button>
         <button type="button" data-tema-opcion="oscuro" aria-pressed="false">Oscuro</button>
+      </div>
+      <div class="aj-asistente-fila">
+        <a id="aj-asistente" class="aj-asistente-link" href="/app/">Asistente de instalación y diagnóstico →</a>
       </div>
     </section>
   </div>

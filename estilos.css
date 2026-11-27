@@ -2,231 +2,7 @@
    Parley — Diseño Moderno y Minimalista (Tema Oscuro / Claro / Auto)
    ========================================================================== */
 
-:root {
-  color-scheme: dark;
-
-  /* Superficies (Oscuro por defecto: obsidiana neutra mate) */
-  --fondo: #0e0f12;
-  --cabecera-fondo: rgba(14, 15, 18, 0.86);
-  --superficie: #15171c;
-  --superficie-2: #1c1f26;
-  --superficie-hover: #242832;
-  --superficie-sutil: rgba(255, 255, 255, 0.035);
-  --superficie-codigo: #101217;
-  --popover-fondo: rgba(24, 26, 33, 0.96);
-
-  /* Bordes */
-  --borde: rgba(255, 255, 255, 0.09);
-  --borde-suave: rgba(255, 255, 255, 0.055);
-  --borde-foco: rgba(255, 255, 255, 0.2);
-  --img-contorno: oklch(1 0 0 / 0.1);
-
-  /* Tipografía */
-  --texto: #eceef2;
-  --texto-fuerte: #ffffff;
-  --suave: #8f96a8;
-  --muy-suave: #7a8296;
-  --enlace: #7bb3ff;
-  --enlace-hover: #a8cdff;
-
-  /* Acción principal y burbuja del usuario */
-  --acento: #2563eb;
-  --acento-hover: #1d4ed8;
-  --acento-suave: rgba(59, 130, 246, 0.16);
-  --acento-texto: #ffffff;
-  --tu-fondo: #1c2436;
-  --tu-borde: rgba(96, 165, 250, 0.24);
-  --tu-texto: #f1f5ff;
-  --tu-autor: #93c5fd;
-
-  /* Identidad de las IAs */
-  --claude: #e0815e;
-  --claude-suave: rgba(224, 129, 94, 0.13);
-  --claude-borde: rgba(224, 129, 94, 0.32);
-  --gemini: #60a5fa;
-  --gemini-suave: rgba(96, 165, 250, 0.13);
-  --gemini-borde: rgba(96, 165, 250, 0.32);
-  --deepseek: #2dd4bf;
-  --deepseek-suave: rgba(45, 212, 191, 0.13);
-  --deepseek-borde: rgba(45, 212, 191, 0.32);
-
-  /* Estados semánticos */
-  --ok: #34d399;
-  --ok-suave: rgba(52, 211, 153, 0.11);
-  --ok-borde: rgba(52, 211, 153, 0.34);
-  --error: #f87171;
-  --error-suave: rgba(248, 113, 113, 0.11);
-  --error-borde: rgba(248, 113, 113, 0.38);
-  --error-texto: #fca5a5;
-  --pregunta: #fbbf24;
-  --pregunta-fondo: rgba(251, 191, 36, 0.09);
-  --pregunta-borde: rgba(251, 191, 36, 0.36);
-  --pregunta-texto: #fde68a;
-  --pregunta-elegida-texto: #1a1204;
-  --skill-color: #c084fc;
-  --skill-fondo: rgba(192, 132, 252, 0.14);
-  --skill-borde: rgba(192, 132, 252, 0.34);
-  --skill-texto: #e9d5ff;
-
-  /* Geometría, sombras y lectura */
-  --ancho-col: 880px;
-  --radio-xs: 6px;
-  --radio-sm: 8px;
-  --radio-md: 12px;
-  --radio-lg: 16px;
-  --sombra-msg: 0 1px 2px rgba(0, 0, 0, 0.24), 0 4px 12px rgba(0, 0, 0, 0.16);
-  --sombra-compositor: 0 2px 8px rgba(0, 0, 0, 0.28), 0 8px 24px rgba(0, 0, 0, 0.22);
-  --sombra-panel: 0 12px 36px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.32);
-  --sombra-popover: 0 14px 36px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.3);
-  --scroll-thumb: rgba(255, 255, 255, 0.14);
-  --scroll-thumb-hover: rgba(255, 255, 255, 0.26);
-  --seleccion-fondo: rgba(96, 165, 250, 0.28);
-  --seleccion-texto: #ffffff;
-}
-
-/* Tema claro: automático si el sistema prefiere claro y el usuario no forzó oscuro */
-@media (prefers-color-scheme: light) {
-  :root:not([data-tema="oscuro"]) {
-    color-scheme: light;
-
-    --fondo: #f7f7f5;
-    --cabecera-fondo: rgba(247, 247, 245, 0.88);
-    --superficie: #ffffff;
-    --superficie-2: #f1f2f5;
-    --superficie-hover: #e7e9ef;
-    --superficie-sutil: rgba(15, 23, 42, 0.03);
-    --superficie-codigo: #f3f4f7;
-    --popover-fondo: rgba(255, 255, 255, 0.98);
-
-    --borde: rgba(15, 23, 42, 0.09);
-    --borde-suave: rgba(15, 23, 42, 0.055);
-    --borde-foco: rgba(15, 23, 42, 0.22);
-    --img-contorno: oklch(0 0 0 / 0.1);
-
-    --texto: #181a20;
-    --texto-fuerte: #0b0d12;
-    --suave: #5a6170;
-    --muy-suave: #6b7385;
-    --enlace: #1d4ed8;
-    --enlace-hover: #1e40af;
-
-    --acento: #2563eb;
-    --acento-hover: #1d4ed8;
-    --acento-suave: rgba(37, 99, 235, 0.1);
-    --acento-texto: #ffffff;
-    --tu-fondo: #edf3ff;
-    --tu-borde: rgba(37, 99, 235, 0.2);
-    --tu-texto: #131826;
-    --tu-autor: #1d4ed8;
-
-    --claude: #b85635;
-    --claude-suave: rgba(184, 86, 53, 0.1);
-    --claude-borde: rgba(184, 86, 53, 0.28);
-    --gemini: #2563eb;
-    --gemini-suave: rgba(37, 99, 235, 0.09);
-    --gemini-borde: rgba(37, 99, 235, 0.26);
-    --deepseek: #0f766e;
-    --deepseek-suave: rgba(15, 118, 110, 0.09);
-    --deepseek-borde: rgba(15, 118, 110, 0.28);
-
-    --ok: #15803d;
-    --ok-suave: rgba(21, 128, 61, 0.09);
-    --ok-borde: rgba(21, 128, 61, 0.28);
-    --error: #dc2626;
-    --error-suave: rgba(220, 38, 38, 0.08);
-    --error-borde: rgba(220, 38, 38, 0.3);
-    --error-texto: #b91c1c;
-    --pregunta: #b45309;
-    --pregunta-fondo: rgba(217, 119, 6, 0.075);
-    --pregunta-borde: rgba(180, 83, 9, 0.32);
-    --pregunta-texto: #92400e;
-    --pregunta-elegida-texto: #ffffff;
-    --skill-color: #7e22ce;
-    --skill-fondo: rgba(126, 34, 206, 0.09);
-    --skill-borde: rgba(126, 34, 206, 0.25);
-    --skill-texto: #6b21a8;
-
-    --sombra-msg: 0 1px 2px rgba(15, 23, 42, 0.04), 0 3px 10px rgba(15, 23, 42, 0.04);
-    --sombra-compositor: 0 1px 3px rgba(15, 23, 42, 0.05), 0 8px 24px rgba(15, 23, 42, 0.06);
-    --sombra-panel: 0 16px 40px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.06);
-    --sombra-popover: 0 14px 34px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.06);
-    --scroll-thumb: rgba(15, 23, 42, 0.16);
-    --scroll-thumb-hover: rgba(15, 23, 42, 0.3);
-    --seleccion-fondo: rgba(37, 99, 235, 0.18);
-    --seleccion-texto: #0b0d12;
-  }
-}
-
-/* Tema claro forzado manualmente */
-:root[data-tema="claro"] {
-  color-scheme: light;
-
-  --fondo: #f7f7f5;
-  --cabecera-fondo: rgba(247, 247, 245, 0.88);
-  --superficie: #ffffff;
-  --superficie-2: #f1f2f5;
-  --superficie-hover: #e7e9ef;
-  --superficie-sutil: rgba(15, 23, 42, 0.03);
-  --superficie-codigo: #f3f4f7;
-  --popover-fondo: rgba(255, 255, 255, 0.98);
-
-  --borde: rgba(15, 23, 42, 0.09);
-  --borde-suave: rgba(15, 23, 42, 0.055);
-  --borde-foco: rgba(15, 23, 42, 0.22);
-  --img-contorno: oklch(0 0 0 / 0.1);
-
-  --texto: #181a20;
-  --texto-fuerte: #0b0d12;
-  --suave: #5a6170;
-  --muy-suave: #6b7385;
-  --enlace: #1d4ed8;
-  --enlace-hover: #1e40af;
-
-  --acento: #2563eb;
-  --acento-hover: #1d4ed8;
-  --acento-suave: rgba(37, 99, 235, 0.1);
-  --acento-texto: #ffffff;
-  --tu-fondo: #edf3ff;
-  --tu-borde: rgba(37, 99, 235, 0.2);
-  --tu-texto: #131826;
-  --tu-autor: #1d4ed8;
-
-  --claude: #b85635;
-  --claude-suave: rgba(184, 86, 53, 0.1);
-  --claude-borde: rgba(184, 86, 53, 0.28);
-  --gemini: #2563eb;
-  --gemini-suave: rgba(37, 99, 235, 0.09);
-  --gemini-borde: rgba(37, 99, 235, 0.26);
-  --deepseek: #0f766e;
-  --deepseek-suave: rgba(15, 118, 110, 0.09);
-  --deepseek-borde: rgba(15, 118, 110, 0.28);
-
-  --ok: #15803d;
-  --ok-suave: rgba(21, 128, 61, 0.09);
-  --ok-borde: rgba(21, 128, 61, 0.28);
-  --error: #dc2626;
-  --error-suave: rgba(220, 38, 38, 0.08);
-  --error-borde: rgba(220, 38, 38, 0.3);
-  --error-texto: #b91c1c;
-  --pregunta: #b45309;
-  --pregunta-fondo: rgba(217, 119, 6, 0.075);
-  --pregunta-borde: rgba(180, 83, 9, 0.32);
-  --pregunta-texto: #92400e;
-  --pregunta-elegida-texto: #ffffff;
-  --skill-color: #7e22ce;
-  --skill-fondo: rgba(126, 34, 206, 0.09);
-  --skill-borde: rgba(126, 34, 206, 0.25);
-  --skill-texto: #6b21a8;
-
-  --sombra-msg: 0 1px 2px rgba(15, 23, 42, 0.04), 0 3px 10px rgba(15, 23, 42, 0.04);
-  --sombra-compositor: 0 1px 3px rgba(15, 23, 42, 0.05), 0 8px 24px rgba(15, 23, 42, 0.06);
-  --sombra-panel: 0 16px 40px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.06);
-  --sombra-popover: 0 14px 34px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.06);
-  --scroll-thumb: rgba(15, 23, 42, 0.16);
-  --scroll-thumb-hover: rgba(15, 23, 42, 0.3);
-  --seleccion-fondo: rgba(37, 99, 235, 0.18);
-  --seleccion-texto: #0b0d12;
-}
+/* Los tokens (colores, radios, sombras) viven en tokens.css, que se carga antes que este archivo. */
 
 /* ==========================================================================
    Base y superficies del navegador
@@ -250,7 +26,7 @@ body {
 
 body {
   margin: 0;
-  font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family: var(--fuente);
   background: var(--fondo);
   color: var(--texto);
   caret-color: var(--acento);
@@ -653,18 +429,38 @@ body.zona-soltar #chat {
   flex-wrap: wrap;
 }
 
+/* Avatar: logo oficial sobre un tile claro fijo (los logos no se recolorean). El anillo indica el
+   rol y se distingue sin color: trazo continuo grueso (ejecuta), discontinuo (revisa), doble
+   (aconseja) y punteado (resume). El color del anillo es el de la IA. */
 .msg .avatar {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  font-weight: 600;
-  background: var(--superficie-2);
-  border: 1px solid var(--borde);
+  --anillo-color: var(--borde-foco);
+  width: var(--avatar-tam);
+  height: var(--avatar-tam);
+  border-radius: 9px;
+  display: inline-grid;
+  place-items: center;
+  background: var(--tile-fondo);
+  border: 1px solid var(--tile-borde);
   flex: none;
+  margin: 3px;   /* deja sitio al anillo, que se dibuja por fuera */
+}
+.msg .avatar img { width: 64%; height: 64%; display: block; }
+
+.msg .avatar[data-rol] { outline-offset: var(--anillo-sep); outline-color: var(--anillo-color); }
+.msg .avatar[data-rol="ejecutor"]  { outline-style: solid;  outline-width: 3px; }
+.msg .avatar[data-rol="revisor"]   { outline-style: dashed; outline-width: 2px; }
+.msg .avatar[data-rol="consejero"] { outline-style: double; outline-width: 3px; }
+.msg .avatar[data-rol="sintesis"]  { outline-style: dotted; outline-width: 3px; }
+
+.msg.escribiendo .avatar,
+.msg.con-error .avatar { transition: border-color 0.2s ease-out, transform 0.2s ease-out; }
+.msg.con-error .avatar { border-color: var(--error); --anillo-color: var(--error); }
+@media (prefers-reduced-motion: no-preference) {
+  .msg.escribiendo .avatar { animation: latido 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+}
+@keyframes latido {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.07); }
 }
 
 .msg .autor {
@@ -710,7 +506,7 @@ body.zona-soltar #chat {
   color: var(--tu-texto);
 }
 .msg.Tú .autor { color: var(--tu-autor); }
-.msg.Tú .avatar { background: var(--acento-suave); border-color: var(--tu-borde); }
+.msg.Tú .avatar { border-color: var(--tu-borde); --anillo-color: var(--tu); }
 
 /* Participantes IA: limpios, sin franjas laterales gruesas */
 .msg.Claude,
@@ -721,13 +517,13 @@ body.zona-soltar #chat {
 }
 
 .msg.Claude .autor { color: var(--claude); }
-.msg.Claude .avatar { background: var(--claude-suave); border-color: var(--claude-borde); color: var(--claude); }
+.msg.Claude .avatar { border-color: var(--claude-borde); --anillo-color: var(--claude); }
 
 .msg.Gemini .autor { color: var(--gemini); }
-.msg.Gemini .avatar { background: var(--gemini-suave); border-color: var(--gemini-borde); color: var(--gemini); }
+.msg.Gemini .avatar { border-color: var(--gemini-borde); --anillo-color: var(--gemini); }
 
 .msg.OpenRouter-free .autor { color: var(--deepseek); }
-.msg.OpenRouter-free .avatar { background: var(--deepseek-suave); border-color: var(--deepseek-borde); color: var(--deepseek); }
+.msg.OpenRouter-free .avatar { border-color: var(--deepseek-borde); --anillo-color: var(--deepseek); }
 
 .msg.Sistema {
   align-self: center;
@@ -1687,7 +1483,6 @@ footer textarea:focus { outline: none; }
   gap: 6px;
 }
 .aj-ia h3 small { color: var(--suave); font-weight: 400; font-size: 12px; }
-.aj-logo { color: var(--ia-acento); }
 
 .aj-paso {
   margin: 12px 0 8px;
@@ -1848,6 +1643,17 @@ footer textarea:focus { outline: none; }
   color: var(--texto-fuerte);
 }
 .aj-apariencia .aj-ayuda { margin: 0 0 10px; }
+.aj-asistente-fila { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--borde-suave); }
+.aj-asistente-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--enlace);
+  text-decoration: none;
+}
+.aj-asistente-link:hover { color: var(--enlace-hover); text-decoration: underline; }
 
 #panel-ajustes label.interruptor {
   display: flex;
@@ -2323,10 +2129,30 @@ body.con-panel #toasts {
 
 .rol-ia {
   font-size: 11px;
+  font-weight: 550;
   padding: 1px 7px;
   border-radius: 999px;
   background: var(--superficie-2);
   border: 1px solid var(--borde-suave);
-  color: var(--suave);
+  color: var(--texto);
   white-space: nowrap;
 }
+
+/* Logos en menús, pasos de la ronda y Ajustes */
+.logo-ia { display: block; width: 16px; height: 16px; }
+#paleta .icono .logo-ia { width: 14px; height: 14px; }
+.ronda-paso .rp-ico { display: inline-flex; align-items: center; }
+.aj-logo {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: var(--tile-fondo);
+  border: 1px solid var(--tile-borde);
+  vertical-align: middle;
+  margin-right: 4px;
+}
+.aj-logo img { width: 18px; height: 18px; display: block; }
+.inactivo .logo-ia,
+.ronda-paso.pendiente .logo-ia { filter: grayscale(1); opacity: 0.55; }

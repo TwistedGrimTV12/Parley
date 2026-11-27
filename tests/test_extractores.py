@@ -239,16 +239,41 @@ class TestCsvYContenido(unittest.TestCase):
         self.assertIsNone(extractores.texto_para_diff("app.bin", b"\x00\x01"))
 
     def test_proteccion_zip_bomb(self):
+        import struct
+
         grande = "A" * 2048
         crudo = _hacer_docx(f"<w:p><w:r><w:t>{grande}</w:t></w:r></w:p>")
         orig = extractores.MAX_XML_BYTES
+        orig_total = extractores.MAX_OFFICE_TOTAL_BYTES
         try:
             extractores.MAX_XML_BYTES = 512
             info = extractores.extraer_contenido("bomba.docx", crudo)
             self.assertEqual(info["vista_tipo"], "binario")
             self.assertFalse(info["previsualizable"])
+
+            # Cabecera file_size falsificada a 10 bytes: debe cortarse igual al leer el flujo real
+            cuerpo_grande = "".join(f"<w:p><w:r><w:t>linea-{i:05d}-{'A' * 30}</w:t></w:r></w:p>" for i in range(2500))
+            falso = bytearray(_hacer_docx(cuerpo_grande))
+            lfh = falso.index(b"PK\x03\x04")
+            cdh = falso.index(b"PK\x01\x02")
+            falso[lfh + 22:lfh + 26] = struct.pack("<I", 10)
+            falso[cdh + 24:cdh + 28] = struct.pack("<I", 10)
+            with zipfile.ZipFile(io.BytesIO(falso)) as zf:
+                self.assertEqual(zf.getinfo("word/document.xml").file_size, 10)
+                with self.assertRaises((ValueError, zipfile.BadZipFile)):
+                    extractores._leer_zip_xml(zf, "word/document.xml")
+            info_falso = extractores.extraer_contenido("bomba_falsa.docx", bytes(falso))
+            self.assertEqual(info_falso["vista_tipo"], "binario")
+
+            # Límite acumulado entre varias diapositivas que por separado caben en MAX_XML_BYTES
+            extractores.MAX_XML_BYTES = 1024
+            extractores.MAX_OFFICE_TOTAL_BYTES = 900
+            slides = {f"slide{i}.xml": ["X" * 300] for i in range(1, 5)}
+            info_acum = extractores.extraer_contenido("acum.pptx", _hacer_pptx(slides))
+            self.assertEqual(info_acum["vista_tipo"], "binario")
         finally:
             extractores.MAX_XML_BYTES = orig
+            extractores.MAX_OFFICE_TOTAL_BYTES = orig_total
 
 
 class TestDiff(unittest.TestCase):

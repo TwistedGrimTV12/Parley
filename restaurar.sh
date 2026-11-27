@@ -1,7 +1,10 @@
 #!/bin/sh
-# Instala Parley en otro equipo a partir del ZIP de migración.
+# Instala Parley en otro equipo a partir del ZIP de migración (sin credenciales).
 #   Uso: sh restaurar.sh            (desde dentro de la carpeta descomprimida, junto a «extras/»)
-# Variables: DESTINO (por defecto ~/proyectos/chat-ias-v2-mejorado), CHAT_IAS_TRABAJO (por defecto ~/proyectos/chat-ias-trabajo).
+# Variables opcionales:
+#   DESTINO          (por defecto ~/proyectos/chat-ias-v2-mejorado)
+#   CHAT_IAS_TRABAJO (por defecto ~/proyectos/chat-ias-trabajo)
+#   USUARIO_ANTIGUO  (ruta $HOME del equipo anterior si cambió, p. ej. /home/otro; vacío = no reescribir)
 set -eu
 
 AQUI=$(cd "$(dirname "$0")/.." && pwd)          # carpeta que contiene chat-ias-v2-mejorado/ y extras/
@@ -9,7 +12,7 @@ ORIGEN=$AQUI/chat-ias-v2-mejorado
 EXTRAS=$AQUI/extras
 DESTINO=${DESTINO:-$HOME/proyectos/chat-ias-v2-mejorado}
 TRABAJO=${CHAT_IAS_TRABAJO:-$HOME/proyectos/chat-ias-trabajo}
-USUARIO_ANTIGUO=/home/twistedgrimtv
+USUARIO_ANTIGUO=${USUARIO_ANTIGUO:-}
 
 [ -f "$ORIGEN/servidor.py" ] || { echo "No encuentro $ORIGEN/servidor.py: ejecuta este script desde la carpeta descomprimida." >&2; exit 1; }
 
@@ -27,23 +30,29 @@ mkdir -p "$TRABAJO/adjuntos"
 [ -d "$EXTRAS/chat-ias-trabajo-adjuntos" ] && cp -an "$EXTRAS/chat-ias-trabajo-adjuntos/." "$TRABAJO/adjuntos/"
 
 if [ -f "$EXTRAS/config-supremacychat/deepseek.key" ]; then
-  echo "== Clave de OpenRouter free → ~/.config/parley/deepseek.key"
-  mkdir -p "$HOME/.config/parley"
-  chmod 700 "$HOME/.config/parley"
-  if [ -e "$HOME/.config/parley/deepseek.key" ]; then
-    echo "   Ya había una clave: no la toco."
-  else
-    cp "$EXTRAS/config-supremacychat/deepseek.key" "$HOME/.config/parley/deepseek.key"
-    chmod 600 "$HOME/.config/parley/deepseek.key"
-  fi
+  echo "⚠️  Aviso de seguridad: el paquete trae un archivo deepseek.key sin cifrar; no se copiará automáticamente." >&2
+  echo "   Configura tu clave manualmente en ~/.config/parley/deepseek.key (chmod 600) y borra la copia del ZIP." >&2
 fi
 
-if [ "$HOME" != "$USUARIO_ANTIGUO" ]; then
+if [ -n "$USUARIO_ANTIGUO" ] && [ "$HOME" != "$USUARIO_ANTIGUO" ]; then
   echo "== Ajusto las rutas de las conversaciones ($USUARIO_ANTIGUO → $HOME)"
-  # Los chats guardan rutas absolutas de adjuntos; sin esto las miniaturas y enlaces apuntarían al usuario antiguo.
-  for f in "$DESTINO"/conversaciones/*.json; do
-    [ -f "$f" ] && sed -i "s#$USUARIO_ANTIGUO#$HOME#g" "$f"
-  done
+  # Los chats guardan rutas absolutas de adjuntos; reemplazo literal seguro sin sed.
+  python3 - "$DESTINO/conversaciones" "$USUARIO_ANTIGUO" "$HOME" <<'PY'
+import os, sys
+from pathlib import Path
+
+carpeta, viejo, nuevo = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+if carpeta.is_dir():
+    for f in sorted(carpeta.glob("*.json")):
+        if not f.is_file() or f.is_symlink():
+            continue
+        texto = f.read_text(encoding="utf-8")
+        reemplazado = texto.replace(viejo, nuevo)
+        if reemplazado != texto:
+            tmp = f.with_suffix(".json.tmp")
+            tmp.write_text(reemplazado, encoding="utf-8")
+            os.replace(tmp, f)
+PY
 fi
 
 echo "== Entradas del menú de aplicaciones"
@@ -52,5 +61,5 @@ CHAT_IAS_TRABAJO=$TRABAJO sh "$DESTINO/instalar.sh"
 echo
 echo "Listo. Faltan solo dos cosas que no se copian (son de tu cuenta):"
 echo "  1) Iniciar sesión: ejecuta «claude» y «agy» una vez en una terminal (deben estar en ~/.local/bin o en el PATH)."
-echo "  2) OpenRouter free (opcional): instala y abre OmniRoute en 127.0.0.1:20128."
+echo "  2) OpenRouter free (opcional): instala y abre OmniRoute en 127.0.0.1:20128, o guarda tu clave en ~/.config/parley/deepseek.key (chmod 600)."
 echo "Después abre «Parley» desde el menú, o ejecuta: $DESTINO/chat-ias.sh iniciar"

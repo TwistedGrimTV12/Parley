@@ -189,7 +189,19 @@ function skillsInvocadas(t) {
   return vistas;
 }
 
-const ETIQUETA_ROL = { ejecutor: "🛠 Ejecuta", revisor: "🔍 Revisa", consejero: "💬 Aconseja", sintesis: "🧭 Resume" };
+// Logos oficiales (iconos/ias/, con su origen en ORIGEN.md). Rutas fijas: nunca se arman con datos de fuera.
+const LOGO_IA = { claude: "/iconos/ias/claude.svg", gemini: "/iconos/ias/gemini.svg", deepseek: "/iconos/ias/openrouter.svg" };
+const logoIA = ia => LOGO_IA[ia] ? `<img class="logo-ia" src="${LOGO_IA[ia]}" alt="" width="16" height="16">` : "";
+const ETIQUETA_ROL = { ejecutor: "Ejecuta", revisor: "Revisa", consejero: "Aconseja", sintesis: "Resume" };
+const AVATAR_DE_AUTOR = { "Tú": "/iconos/ias/tu.svg", Claude: LOGO_IA.claude, Gemini: LOGO_IA.gemini, "OpenRouter free": LOGO_IA.deepseek };
+function crearAvatar(autor, rol) {
+  const av = document.createElement("span"); av.className = "avatar";
+  const img = document.createElement("img");
+  img.src = AVATAR_DE_AUTOR[autor] || "/iconos/ias/sistema.svg"; img.alt = ""; img.width = 20; img.height = 20;
+  av.append(img);
+  if (ETIQUETA_ROL[rol]) av.dataset.rol = rol;   // el CSS dibuja el anillo; el texto del rol va aparte
+  return av;
+}
 function burbuja(autor, contenido = "", { modelo = "", chips = [], imagenes = [], archivos = [], razonamiento = "", segundos = null, documentos = [], rol = "" } = {}) {
   const esIA = autor !== "Tú";
   const div = document.createElement("div");
@@ -197,8 +209,7 @@ function burbuja(autor, contenido = "", { modelo = "", chips = [], imagenes = []
   div.dataset.autor = autor;
   if (IA_REINTENTABLE[autor]) div.dataset.ia = IA_REINTENTABLE[autor];
   const cab = document.createElement("div"); cab.className = "cabecera-msg";
-  const avatar = document.createElement("span"); avatar.className = "avatar";
-  avatar.textContent = autor === "Tú" ? "🙂" : autor === "Claude" ? "✳️" : autor === "Gemini" ? "✦" : autor === "OpenRouter free" ? "🔀" : "⚠️";
+  const avatar = crearAvatar(autor, rol);
   const a = document.createElement("span"); a.className = "autor"; a.textContent = autor;
   const m = document.createElement("span"); m.className = "modelo";
   ponerEtiqueta(m, modelo, modelo.startsWith("✓"));
@@ -378,7 +389,13 @@ function ponerEncuesta(div, t) {
 function fueElegida(e, i, etq) {
   const r = e._texto;
   if (r == null) return e._resp[i] === etq;
-  return e._qs.length === 1 ? r.trim() === etq : r.split("\n").some(l => l.trim() === `- ${e._qs[i].texto}: ${etq}`);
+  const t = r.trim();
+  const autor = e.closest(".msg")?.dataset.autor || "";
+  if (autor && t.startsWith("Sobre la pregunta de ") && !t.startsWith(`Sobre la pregunta de ${autor}: `)) return false;
+  if (autor && t.startsWith("Sobre las preguntas de ") && !t.startsWith(`Sobre las preguntas de ${autor}:\n`)) return false;
+  if (e._qs.length > 1) return r.split("\n").some(l => l.trim() === `- ${e._qs[i].texto}: ${etq}`);
+  return t === etq || (autor && t === `Sobre la pregunta de ${autor}: ${etq}`)
+    || (!autor && t.startsWith("Sobre la pregunta de ") && t.endsWith(": " + etq));
 }
 function botonOpcion(o, n) {
   const b = document.createElement("button"); b.type = "button"; b.className = "opcion";
@@ -443,30 +460,41 @@ function pintarPaso(e) {
   e.append(fila, extra);
 }
 async function responderPaso(e, valor) {
-  if ($("enviar").disabled || e._cerrada) return;
+  if (e._cerrada) return;
+  if ($("enviar").disabled) { mostrarToast("⏳ Espera a que terminen de responder las IAs y vuelve a elegir.", "aviso"); return; }
+  if (subidasEnCurso) { mostrarToast("⏳ Espera a que termine de subirse el archivo y vuelve a enviar.", "aviso"); return; }
   e._resp[e._paso] = valor;
   if (e._paso < e._qs.length - 1) { e._paso++; return pintarPaso(e); }
-  const qs = e._qs;
-  const envio = qs.length === 1 ? (e._resp[0] || "")
+  const qs = e._qs, de = autorSiHablaronDespues(e);
+  let envio = qs.length === 1 ? (e._resp[0] || "")
     : qs.map((q, i) => e._resp[i] ? `- ${q.texto}: ${e._resp[i]}` : "").filter(Boolean).join("\n")
       || "Prefiero no contestar estas preguntas: decide tú lo que veas mejor.";
   if (!envio) return;
+  if (de) envio = qs.length === 1 ? `Sobre la pregunta de ${de}: ${envio}` : `Sobre las preguntas de ${de}:\n${envio}`;
   e._cerrada = true; e._texto = envio; pintarPaso(e);
   texto.value = envio; await enviar();
 }
-// Solo se puede contestar la última pregunta; en las viejas se marca lo que respondiste.
+// Una pregunta sigue abierta hasta que TÚ escribes después de ella. Que otra IA hable luego (en una
+// ronda con varias) no la cierra; en las ya contestadas se marca lo que respondiste.
 function actualizarEncuestas() {
   const msgs = [...chat.querySelectorAll(".msg")];
   msgs.forEach((m, i) => {
     const e = m.querySelector(".encuesta");
     if (!e) return;
     const siguiente = msgs.slice(i + 1).find(x => x.classList.contains("Tú"));
-    const ultima = !msgs.slice(i + 1).some(x => !x.classList.contains("Sistema"));
     const resp = siguiente ? siguiente.querySelector(".contenido").textContent : null;
-    if (!ultima !== e._cerrada || resp !== e._texto) {
-      e._cerrada = !ultima; e._texto = resp; pintarPaso(e);
+    const cerrada = !!siguiente;
+    if (cerrada !== e._cerrada || resp !== e._texto) {
+      e._cerrada = cerrada; e._texto = resp; pintarPaso(e);
     }
   });
+}
+// Si otra IA habló después de la que preguntó, la respuesta debe decir a quién contesta.
+function autorSiHablaronDespues(e) {
+  const m = e.closest(".msg"); if (!m) return "";
+  const msgs = [...chat.querySelectorAll(".msg")];
+  const hayDespues = msgs.slice(msgs.indexOf(m) + 1).some(x => !x.classList.contains("Sistema"));
+  return hayDespues ? (m.dataset.autor || "") : "";
 }
 // Teclas 1-9: contestan la pregunta abierta (solo si no estás escribiendo en un campo ni hay un diálogo).
 document.addEventListener("keydown", e => {
@@ -511,7 +539,6 @@ async function post(ruta, datos = {}) {
 const NOMBRES_IA = { claude: "Claude", gemini: "Gemini", deepseek: "OpenRouter free" };
 const IA_DE_AUTOR = { Claude: "claude", Gemini: "gemini", "OpenRouter free": "deepseek", DeepSeek: "deepseek" };
 const IA_REINTENTABLE = { Claude: "claude", Gemini: "gemini", "OpenRouter free": "deepseek" };
-const ICONOS_IA = { claude: "✳️", gemini: "✦", deepseek: "🔀" };
 const PAUSAS_RECONEXION = [800, 1500, 2500, 4000, 6000];
 let rondaCtrl = null;
 let relojRonda = null;
@@ -604,7 +631,7 @@ function pintarBarraRonda({ ias = [], actual = -1, hechos = new Set(), inicioTur
     const p = document.createElement("span");
     p.className = `ronda-paso ${ia}` + (esActual ? " activo" : estaHecho ? " hecho" : " pendiente");
     const marca = esActual ? "●" : estaHecho ? "✓" : "⏳";
-    p.innerHTML = `<span class="rp-ico">${ICONOS_IA[ia] || "•"}</span><span class="rp-nom"></span><span class="rp-est">${marca}</span>` +
+    p.innerHTML = `<span class="rp-ico">${logoIA(ia) || "•"}</span><span class="rp-nom"></span><span class="rp-est">${marca}</span>` +
       (esActual ? '<span class="rp-crono"></span>' : "");
     p.querySelector(".rp-nom").textContent = NOMBRES_IA[ia] || ia;
     if (esActual && inicioTurno) {
@@ -952,6 +979,7 @@ async function enviar() {
   pendientes = []; $("previas").innerHTML = "";
   texto.value = ""; guardarBorrador(); ajustarAltura(); cerrarPaleta(); bloquear(true);
   const nodo = burbuja("Tú", msg, { imagenes, archivos });
+  actualizarEncuestas();
   let guardado = false;
   try {
     fijarConv((await post("/mensaje", { texto: msg, imagenes, archivos, conv: CONV })).conv);
@@ -1052,9 +1080,9 @@ const elegirQuien = v => () => { $("quien").value = v; };
 const ACCIONES = [
   { icono: "📎", nombre: "Adjuntar archivo", desc: "Imágenes, PDF, ZIP, código… (hasta 200 MB cada uno)", hacer: () => $("archivo").click() },
   { icono: "🔁", nombre: "Que conversen entre ellos", desc: "Cada IA opina sobre lo que dijo la otra", hacer: () => $("debatir").click() },
-  { icono: "✳️", nombre: "Responde solo Claude", desc: "", hacer: elegirQuien("claude") },
-  { icono: "✦", nombre: "Responde solo Gemini", desc: "", hacer: elegirQuien("gemini") },
-  { icono: "🔀", nombre: "Responde solo OpenRouter free", desc: "Solo texto, no edita archivos", soloDeepSeek: true, hacer: elegirQuien("deepseek") },
+  { icono: logoIA("claude"), nombre: "Responde solo Claude", desc: "", hacer: elegirQuien("claude") },
+  { icono: logoIA("gemini"), nombre: "Responde solo Gemini", desc: "", hacer: elegirQuien("gemini") },
+  { icono: logoIA("deepseek"), nombre: "Responde solo OpenRouter free", desc: "Solo texto, no edita archivos", soloDeepSeek: true, hacer: elegirQuien("deepseek") },
   { icono: "👥", nombre: "Responden los dos", desc: "Claude y Gemini", hacer: elegirQuien("ambos") },
   { icono: "👥", nombre: "Responden los tres", desc: "Claude, Gemini y OpenRouter free", soloDeepSeek: true, hacer: elegirQuien("todos") },
   { icono: "⚙️", nombre: "Ajustes", desc: "Modelos, tema y permisos", hacer: () => $("ajustes").click() },
@@ -1121,7 +1149,7 @@ function mostrarInfo() {
   info.append(p);
   if (o.tipo === "skill") {
     const pie = document.createElement("div"); pie.className = "pie-info";
-    pie.textContent = `✳️ Claude · ✦ Gemini  —  skill ${o.origen === "plugin" ? "de plugin" : "personal"}`;
+    pie.textContent = `Claude · Gemini  —  skill ${o.origen === "plugin" ? "de plugin" : "personal"}`;
     info.append(pie);
   }
   info.hidden = false;
@@ -1598,7 +1626,8 @@ function pintarModelos() {
 }
 
 function textoResumen(e) {
-  return `Se usará: ✳️ ${resumen("claude", e)}  ·  ✦ ${resumen("gemini", e)}  ·  🔀 ${resumen("deepseek", e)}`;
+  const con = (marca, txt) => txt.startsWith(marca) ? txt : `${marca} ${txt}`;
+  return `Se usará: ${con("Claude", resumen("claude", e))}  ·  ${con("Gemini", resumen("gemini", e))}  ·  ${resumen("deepseek", e)}`;
 }
 
 // Lo que se guardará (el campo "Otro" manda si tiene algo escrito).
@@ -1749,6 +1778,25 @@ function refrescarEstado() {
 fetch("/skills", { headers: CLAVE }).then(r => r.json()).then(d => { SKILLS = d.skills || []; }).catch(() => {})
   .then(() => fetch("/estado", { headers: CLAVE })).then(r => r.json()).then(d => {
     pintarEstado(d);
+    let omitirInstalador = false;
+    try {
+      if (new URLSearchParams(location.search).get("chat") === "1") {
+        sessionStorage.setItem("parley_omitir_instalador", "1");
+      }
+      omitirInstalador = sessionStorage.getItem("parley_omitir_instalador") === "1";
+    } catch {}
+    if (!omitirInstalador) {
+      if (!d.claude || !d.gemini) {
+        location.replace("/app/");
+        return;
+      }
+      fetch("/diagnostico", { headers: CLAVE })
+        .then(r => r.ok ? r.json() : null)
+        .then(diag => {
+          if (diag && diag.todo_esencial_ok === false) location.replace("/app/");
+        })
+        .catch(() => {});
+    }
     aplicarGuardado(d.config);
     if (d.uso) { pintarUso("claude", d.uso.claude); pintarUso("gemini", d.uso.gemini); pintarUso("deepseek", d.uso.deepseek); }
     pintarTiempos();

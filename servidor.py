@@ -41,6 +41,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 import importar_web  # noqa: E402  (junto a este archivo)
 import documentos  # noqa: E402
 import actualizador  # noqa: E402
+import instalador_ias  # noqa: E402
 
 PUERTO = int(os.environ.get("CHAT_IAS_PUERTO", "8765"))
 CARPETA = Path(__file__).resolve().parent                  # el programa (aquí no escriben las IAs)
@@ -450,6 +451,12 @@ CLAUDE = buscar("claude")
 AGY = buscar("agy")
 
 
+def refrescar_binarios():
+    global CLAUDE, AGY
+    CLAUDE = buscar("claude")
+    AGY = buscar("agy")
+
+
 def leer_config():
     config = dict(CONFIG_INICIAL)
     try:
@@ -624,6 +631,14 @@ def armar_prompt(quien, config, mensajes, proyecto=None, rol=None):
         )
     else:
         skills = ""
+    if quien == "Gemini":
+        skills += (
+            f"Límite de tiempo: cada turno se corta a los {int(TIEMPO_MAXIMO // 60)} minutos y lo que no hayas "
+            f"escrito se pierde. Haz lo que quepa en un turno: si la tarea es larga (auditorías, revisar todo el "
+            f"proyecto), reparte el trabajo en pasos, entrega el resultado de uno y di qué falta para el siguiente. "
+            f"No lances subagentes (manage_subagents, invoke_subagent) ni sigas el flujo completo de una skill de "
+            f"varias fases salvo que el usuario lo pida expresamente: aplica solo la parte que esta tarea necesita.\n"
+        )
     with candado:
         mensajes = list(mensajes)
     # Si el último mensaje del usuario menciona /skills (en cualquier parte), se lo decimos a la IA.
@@ -745,7 +760,10 @@ def correr(comando, entrada, enviar, interpretar_linea, avisos=None, marcha=None
             marcha["proc"] = proc
             if marcha.get("detenido"):   # ⏹ llegó justo antes de que existiera el proceso
                 matar(proc)
-        vigilante = threading.Timer(TIEMPO_MAXIMO, matar, args=(proc,))
+        def cortar_por_tiempo():
+            marcha["tiempo_agotado"] = True      # para explicar el corte en vez de dejar solo «interrupted»
+            matar(proc)
+        vigilante = threading.Timer(TIEMPO_MAXIMO, cortar_por_tiempo)
         vigilante.start()
         try:
             if entrada is not None:
@@ -1102,11 +1120,14 @@ def responder_deepseek(config, enviar, mensajes, marcha=None, proyecto=None, rol
 ESFUERZOS_DS = {"low": "bajo", "high": "alto", "max": "máximo"}
 ESFUERZOS = {"low": "bajo", "medium": "medio", "high": "alto", "xhigh": "muy alto", "max": "máximo"}
 
-TIPOS = {".css": "text/css", ".js": "text/javascript", ".png": "image/png", ".jpg": "image/jpeg",
-         ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".html": "text/html",
-         ".svg": "image/svg+xml"}
+TIPOS = {".css": "text/css", ".js": "text/javascript", ".mjs": "text/javascript", ".png": "image/png",
+         ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
+         ".html": "text/html", ".svg": "image/svg+xml", ".ico": "image/x-icon",
+         ".woff2": "font/woff2", ".json": "application/json", ".txt": "text/plain"}
 
 
+CARPETA_TEMPORAL = Path(tempfile.gettempdir())
+MAX_VISTA_CRUDA = 25 * 1024 * 1024    # más que esto, el panel ofrece descargar en vez de cargarlo entero en memoria
 EXT_IMAGEN = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 # Rutas absolutas de Linux (/home/...), con o sin "file://", que no estén dentro de una URL.
 RE_RUTA_IMAGEN = re.compile(r"(?:file://|(?<![\w/:.]))(/(?!/)[^\s()<>\"'`\]\[]+?\.(?:png|jpe?g|gif|webp))", re.I)
@@ -1125,6 +1146,53 @@ def tipo_imagen(datos):
     return None
 
 
+def ruta_adjunto(nombre):
+    """El archivo `nombre` de la carpeta de adjuntos, o None. Un enlace simbólico que apunte fuera de ella
+    (p. ej. a ~/.ssh/id_rsa) no cuenta: se comprueba la ruta ya resuelta."""
+    if not nombre or nombre.startswith(".") or "\x00" in nombre:
+        return None
+    try:
+        base = ADJUNTOS.resolve()
+        real = (ADJUNTOS / nombre).resolve()
+        real.relative_to(base)
+    except (OSError, ValueError):
+        return None
+    return real if real.is_file() else None
+
+
+def carpetas_de_imagenes():
+    """Dónde puede una IA dejar una imagen para que el chat la copie: la carpeta de trabajo, la de salida de
+    Antigravity y la temporal. Con «acceso al PC» activado, también tu carpeta de usuario (salvo las ocultas)."""
+    raices = [TRABAJO, Path.home() / ".gemini", CARPETA_TEMPORAL]
+    if leer_config().get("acceso_pc"):
+        raices.append(Path.home())
+    return [r.resolve() for r in raices]
+
+
+def imagen_permitida(origen):
+    """True si `origen` es una imagen de verdad (según sus primeros bytes) y está en un sitio permitido.
+    Se resuelve antes: un enlace simbólico no puede sacar un archivo de esas carpetas."""
+    try:
+        real = origen.resolve()
+        if not real.is_file() or real.suffix.lower() not in EXT_IMAGEN:
+            return False
+        with open(real, "rb") as f:
+            if tipo_imagen(f.read(16)) is None:
+                return False
+    except OSError:
+        return False
+    for raiz in carpetas_de_imagenes():
+        try:
+            partes = real.relative_to(raiz).parts
+        except ValueError:
+            continue
+        # En tu carpeta de usuario no se entra en las ocultas (~/.ssh, ~/.config...); ~/.gemini ya es raíz propia.
+        if raiz == Path.home().resolve() and any(x.startswith(".") for x in partes):
+            continue
+        return True
+    return False
+
+
 def imagenes_de(texto):
     """Busca rutas a imágenes locales en la respuesta de una IA (p. ej. las que genera Gemini),
     las copia a 'adjuntos' y devuelve sus nombres para mostrarlas en el chat."""
@@ -1132,13 +1200,13 @@ def imagenes_de(texto):
     for m in RE_RUTA_IMAGEN.finditer(texto or ""):
         origen = Path(unquote(m.group(1)))
         try:
-            if not origen.is_file() or origen.suffix.lower() not in EXT_IMAGEN:
+            if not imagen_permitida(origen):
                 continue
             ADJUNTOS.mkdir(parents=True, exist_ok=True)
             nombre = re.sub(r"[^\w.\-]", "_", origen.name)
             destino = ADJUNTOS / nombre
             if destino.resolve() != origen.resolve():
-                if destino.exists():   # mismo nombre, otra imagen: no pisar la de un mensaje antiguo
+                if destino.exists() or destino.is_symlink():   # mismo nombre, otra imagen: no pisar la de un mensaje antiguo
                     nombre = f"{int(time.time() * 1000)}_{nombre}"
                     destino = ADJUNTOS / nombre
                 shutil.copyfile(origen, destino)
@@ -1402,6 +1470,9 @@ def correr_turno(conv, ia, salida, al_guardar=None, rol=None):
         detenido = marcha["detenido"]
         if detenido:
             texto, error = (texto + "\n\n" if texto else "") + "⏹ *Detenido por el usuario.*", None
+        if marcha.get("tiempo_agotado") and not detenido:
+            texto = (texto + "\n\n" if texto else "") + aviso_tiempo_agotado(quien)
+            error = None        # ya explicado: no mostrar además el «interrupted» crudo del programa
         if error and not texto:
             texto = f"⚠️ {quien} devolvió un error:\n{error}"
         # "✓" = el modelo lo confirmó la propia IA; sin ✓ es solo el que pediste.
@@ -1428,6 +1499,12 @@ def correr_turno(conv, ia, salida, al_guardar=None, rol=None):
             "documentos": docs,
             "segundos": segundos, "tiempos": tiempos})
     return {"texto": texto, "detenido": detenido, "error": bool(error), "documentos": len(docs)}
+
+
+def aviso_tiempo_agotado(quien):
+    return (f"⏱️ {quien} llegó al límite de {int(TIEMPO_MAXIMO // 60)} minutos y se cortó su turno. "
+            f"Lo que hizo en archivos queda guardado, pero la tarea era demasiado grande para un turno: "
+            f"pídele un paso más pequeño (por ejemplo, una sola parte) o que continúe desde donde quedó.")
 
 
 def tiempos_de(conv):
@@ -1535,6 +1612,9 @@ class ErrorPeticion(Exception):
 # Cabeceras de seguridad para todo lo que sirve el chat.
 # CSP: solo scripts y estilos propios (nada en línea ni de fuera) y la página no se puede meter en un marco
 # de otra web (así nadie te engaña para pulsar «Sin restricciones» sin verlo).
+# Logos de las IAs y avatares propios: ruta pública -> archivo en iconos/ias/ (lista cerrada).
+LOGOS_IA = {f"/iconos/ias/{n}.svg": f"{n}.svg" for n in ("claude", "gemini", "openrouter", "tu", "sistema")}
+
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
        "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
@@ -1644,19 +1724,33 @@ class Manejador(BaseHTTPRequestHandler):
             self._archivo(CARPETA / "panel-documentos.js")
         elif ruta == "/icono.svg":
             self._archivo(CARPETA / "iconos" / "chat-ias.svg")
+        elif ruta == "/tokens.css":
+            self._archivo(CARPETA / "tokens.css")
+        elif ruta in LOGOS_IA:      # lista blanca fija: nunca se arma una ruta con lo que pide el navegador
+            self._archivo(CARPETA / "iconos" / "ias" / LOGOS_IA[ruta])
         elif ruta == "/estilos.css":
             propio = CARPETA / "estilos.css"
             self._archivo(propio if propio.exists() else CARPETA / "estilos-basico.css")
+        elif ruta == "/app":
+            self.send_response(302)
+            self.send_header("Location", "/app/")
+            self._cabeceras_seguridad()
+            self.end_headers()
+        elif ruta.startswith("/app/"):
+            self._servir_angular(ruta)
         elif ruta.startswith("/adjuntos/"):
             nombre = Path(ruta).name            # evita salir de la carpeta adjuntos
             # Un <img> no puede llevar la clave, pero el navegador dice desde dónde se pide. Si es otra
             # web (incluido 127.0.0.1 en otro puerto), no la servimos: así no puede ni saber si existe.
             if self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
                 return self._error(403, "Solo desde la página del chat.")
-            if Path(nombre).suffix.lower() in EXT_IMAGEN:
-                self._archivo(ADJUNTOS / nombre)
+            archivo = ruta_adjunto(nombre)       # None si no existe o es un enlace que sale de la carpeta
+            if not archivo:
+                return self._error(404, "No existe.")
+            if archivo.suffix.lower() in EXT_IMAGEN:
+                self._archivo(archivo)
             else:   # cualquier otro archivo: solo como descarga, nunca se abre como página
-                self._descarga(ADJUNTOS / nombre)
+                self._descarga(archivo)
         elif ruta == "/documento/crudo":
             # Para <iframe>, <img> y PDF: no pueden llevar la clave, así que solo desde nuestra propia página.
             if self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
@@ -1671,8 +1765,8 @@ class Manejador(BaseHTTPRequestHandler):
                 return self._error(403, "Solo desde la página del chat.")
             p = documentos.ruta_segura(TRABAJO, parse_qs(urlsplit(self.path).query).get("ruta", [""])[0])
             self._descarga(p) if p else self._error(404, "No existe.")
-        elif ruta not in ("/estado", "/skills", "/modelos", "/conversaciones", "/ronda/eventos", "/cuotas",
-                          "/documento"):
+        elif ruta not in ("/estado", "/diagnostico", "/skills", "/modelos", "/conversaciones", "/ronda/eventos",
+                          "/cuotas", "/documento", "/actualizacion"):
             self._error(404, "No existe.")
         elif not self._autorizado():
             self._error(403, "Falta la clave de esta sesión. Recarga la página del chat.")
@@ -1681,6 +1775,18 @@ class Manejador(BaseHTTPRequestHandler):
             self._json({"claude": bool(CLAUDE), "gemini": bool(AGY), "deepseek": omniroute_vivo(),
                         "config": leer_config(), "respondiendo": respondiendo(),
                         "uso": {ia: dict(USO[ia]) for ia in ("claude", "gemini", "deepseek")}})
+        elif ruta == "/diagnostico":
+            refrescar = "refrescar=1" in self.path
+            if refrescar:
+                refrescar_binarios()
+            self._json(instalador_ias.diagnosticar(
+                refrescar=refrescar,
+                claude_bin=CLAUDE or "",
+                agy_bin=AGY or "",
+                trabajo=TRABAJO,
+                omniroute_url=DEEPSEEK_URL,
+                raiz=CARPETA,
+            ))
         elif ruta == "/conversaciones":
             self._json({"conversaciones": listar_conversaciones()})
         elif ruta == "/ronda/eventos":
@@ -1701,6 +1807,44 @@ class Manejador(BaseHTTPRequestHandler):
         else:   # /modelos
             self._json(todos_los_modelos(refrescar="refrescar=1" in self.path))
 
+    def _servir_angular(self, ruta):
+        """Sirve el build compilado de Angular (web/dist/) bajo /app/ con la misma CSP estricta."""
+        dist = CARPETA / "web" / "dist"
+        if not (dist / "index.html").is_file() and (dist / "browser" / "index.html").is_file():
+            dist = dist / "browser"
+        indice = dist / "index.html"
+        if not indice.is_file():
+            return self._error(404, "La interfaz Angular todavía no está compilada.")
+        rel = ruta[len("/app/"):]
+        if "\x00" in rel or rel.startswith("/"):
+            return self._error(404, "No existe.")
+        if rel in ("", "index.html"):
+            pagina = indice.read_text(encoding="utf-8").replace("__CHAT_TOKEN__", CLAVE)
+            return self._archivo(indice, pagina.encode("utf-8"))
+        partes = [p for p in rel.split("/") if p]
+        if any(p in (".", "..") or p.startswith(".") for p in partes):
+            return self._error(404, "No existe.")
+        try:
+            raiz_real = dist.resolve()
+            archivo = (dist.joinpath(*partes)).resolve()
+            archivo.relative_to(raiz_real)
+        except (OSError, ValueError):
+            return self._error(404, "No existe.")
+        if archivo.is_file():
+            ext = archivo.suffix.lower()
+            if ext not in (".js", ".mjs", ".css", ".svg", ".png", ".jpg", ".jpeg", ".webp",
+                           ".ico", ".woff2", ".json", ".txt", ".html"):
+                return self._error(404, "No existe.")
+            if ext == ".html":
+                pagina = archivo.read_text(encoding="utf-8").replace("__CHAT_TOKEN__", CLAVE)
+                return self._archivo(archivo, pagina.encode("utf-8"))
+            return self._archivo(archivo)
+        # Rutas SPA sin extensión: devuelven index.html con el token inyectado
+        if "." not in partes[-1]:
+            pagina = indice.read_text(encoding="utf-8").replace("__CHAT_TOKEN__", CLAVE)
+            return self._archivo(indice, pagina.encode("utf-8"))
+        return self._error(404, "No existe.")
+
     def _documento_crudo(self, p):
         """Sirve un documento de trabajo para verlo en el panel. HTML y SVG van en «sandbox» (sin scripts ni
         acceso al chat); el resto de tipos se sirven con su tipo real o como descarga."""
@@ -1709,9 +1853,15 @@ class Manejador(BaseHTTPRequestHandler):
             tipo = "application/pdf"
         elif ext in (".html", ".htm"):
             tipo = "text/html; charset=utf-8"
+        elif ext in (".js", ".mjs", ".css"):
+            tipo = None      # código de la carpeta de trabajo: nunca como script ni hoja de estilos de nuestra página
         else:
             tipo = TIPOS.get(ext)
-        if not tipo:
+        try:
+            pesa = p.stat().st_size
+        except OSError:
+            return self._error(404, "No existe.")
+        if not tipo or pesa > MAX_VISTA_CRUDA:      # sin tipo seguro o enorme: descarga por trozos, no en memoria
             return self._descarga(p)
         cuerpo = p.read_bytes()
         self.send_response(200)

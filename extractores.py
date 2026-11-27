@@ -19,6 +19,7 @@ import posixpath
 import re
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from pathlib import Path
 
 EXT_IMAGEN = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif"}
@@ -30,7 +31,9 @@ EXT_TEXTO = {
     ".go", ".rs", ".rb", ".php", ".r", ".tex", ".gitignore", ".dockerfile",
 }
 
-MAX_XML_BYTES = 25 * 1024 * 1024   # protección frente a zip-bombs al leer XML dentro de Office
+MAX_XML_BYTES = 25 * 1024 * 1024           # límite por entrada XML dentro de Office
+MAX_OFFICE_TOTAL_BYTES = 50 * 1024 * 1024  # límite acumulado de XML descomprimidos por archivo Office
+_BLOQUE_ZIP = 64 * 1024
 MAX_TEXTO_PREVIEW = 300_000
 MAX_DIFF_LINEAS = 2000
 MAX_XLSX_HOJAS = 10
@@ -46,13 +49,34 @@ _W_NS = {"w": _W_URI}
 _VALORES_APAGADO = {"0", "false", "off", "none"}
 
 
-def _leer_zip_xml(zf: zipfile.ZipFile, ruta: str, max_bytes: int | None = None) -> ET.Element:
-    """Lee y parsea un XML dentro de un ZIP verificando su tamaño descomprimido."""
+def _leer_zip_xml(
+    zf: zipfile.ZipFile,
+    ruta: str,
+    max_bytes: int | None = None,
+    presupuesto: list[int] | None = None,
+) -> ET.Element:
+    """Lee y parsea un XML dentro de un ZIP acotando bytes reales descomprimidos (contra zip-bombs)."""
     limite = MAX_XML_BYTES if max_bytes is None else max_bytes
+    if presupuesto is not None:
+        limite = min(limite, presupuesto[0])
+    if limite < 0:
+        raise ValueError(f"Límite acumulado de XML agotado al leer: {ruta}")
     info = zf.getinfo(ruta)
     if info.file_size > limite:
         raise ValueError(f"Entrada XML demasiado grande: {ruta} ({info.file_size} bytes)")
-    return ET.fromstring(zf.read(ruta))
+    buf = bytearray()
+    with zf.open(info) as f:
+        while True:
+            falta = limite - len(buf) + 1
+            trozo = f.read(min(_BLOQUE_ZIP, falta))
+            if not trozo:
+                break
+            buf.extend(trozo)
+            if len(buf) > limite:
+                raise ValueError(f"Entrada XML supera el límite real al descomprimir: {ruta}")
+    if presupuesto is not None:
+        presupuesto[0] -= len(buf)
+    return ET.fromstring(bytes(buf))
 
 
 def _normalizar_target_zip(base_dir: str, target: str) -> str:
@@ -96,17 +120,18 @@ def _flag_docx(rpr: ET.Element | None, nombre: str) -> bool:
 
 def extraer_docx(crudo: bytes) -> tuple[str, str]:
     """Extrae (texto_normalizado, html_render) de un .docx usando solo stdlib."""
+    presupuesto = [MAX_OFFICE_TOTAL_BYTES]
     with zipfile.ZipFile(io.BytesIO(crudo)) as zf:
         estilos = {}
         if "word/styles.xml" in zf.namelist():
-            sroot = _leer_zip_xml(zf, "word/styles.xml")
+            sroot = _leer_zip_xml(zf, "word/styles.xml", presupuesto=presupuesto)
             for st in sroot.findall(".//w:style", _W_NS):
                 sid = st.attrib.get(f"{_W}styleId", "")
                 sname_el = st.find("w:name", _W_NS)
                 sname = sname_el.attrib.get(f"{_W}val", "") if sname_el is not None else ""
                 if sid:
                     estilos[sid] = sname or sid
-        root = _leer_zip_xml(zf, "word/document.xml")
+        root = _leer_zip_xml(zf, "word/document.xml", presupuesto=presupuesto)
 
     body = root.find("w:body", _W_NS)
     if body is None:
@@ -263,21 +288,22 @@ def _col_a_indice(ref: str) -> int | None:
 
 def extraer_xlsx(crudo: bytes) -> tuple[str, str]:
     """Extrae (texto_normalizado, html_render) de un .xlsx usando solo stdlib."""
+    presupuesto = [MAX_OFFICE_TOTAL_BYTES]
     with zipfile.ZipFile(io.BytesIO(crudo)) as zf:
         nombres = set(zf.namelist())
         compartidas: list[str] = []
         if "xl/sharedStrings.xml" in nombres:
-            sroot = _leer_zip_xml(zf, "xl/sharedStrings.xml")
+            sroot = _leer_zip_xml(zf, "xl/sharedStrings.xml", presupuesto=presupuesto)
             for si in sroot:
                 if _tag_local(si.tag) == "si":
                     compartidas.append(_texto_sin_rph(si))
 
         hojas_info: list[tuple[str, str]] = []
         if "xl/workbook.xml" in nombres:
-            wroot = _leer_zip_xml(zf, "xl/workbook.xml")
+            wroot = _leer_zip_xml(zf, "xl/workbook.xml", presupuesto=presupuesto)
             rels: dict[str, str] = {}
             if "xl/_rels/workbook.xml.rels" in nombres:
-                rroot = _leer_zip_xml(zf, "xl/_rels/workbook.xml.rels")
+                rroot = _leer_zip_xml(zf, "xl/_rels/workbook.xml.rels", presupuesto=presupuesto)
                 for rel in rroot:
                     rid = rel.attrib.get("Id", "")
                     tgt = _normalizar_target_zip("xl", rel.attrib.get("Target", ""))
@@ -299,7 +325,7 @@ def extraer_xlsx(crudo: bytes) -> tuple[str, str]:
         txt_hojas: list[str] = []
         html_hojas: list[str] = []
         for titulo_sh, ruta_sh in hojas_info[:MAX_XLSX_HOJAS]:
-            sxml = _leer_zip_xml(zf, ruta_sh)
+            sxml = _leer_zip_xml(zf, ruta_sh, presupuesto=presupuesto)
             filas: list[list[str]] = []
             for row in sxml.iter():
                 if _tag_local(row.tag) != "row":
@@ -361,14 +387,15 @@ def extraer_xlsx(crudo: bytes) -> tuple[str, str]:
 
 def extraer_pptx(crudo: bytes) -> tuple[str, str]:
     """Extrae (texto_normalizado, html_render) de un .pptx usando solo stdlib."""
+    presupuesto = [MAX_OFFICE_TOTAL_BYTES]
     with zipfile.ZipFile(io.BytesIO(crudo)) as zf:
         nombres = set(zf.namelist())
         slides: list[str] = []
 
         # Respeta el orden real de diapositivas en presentation.xml si está disponible
         if "ppt/presentation.xml" in nombres and "ppt/_rels/presentation.xml.rels" in nombres:
-            proot = _leer_zip_xml(zf, "ppt/presentation.xml")
-            rroot = _leer_zip_xml(zf, "ppt/_rels/presentation.xml.rels")
+            proot = _leer_zip_xml(zf, "ppt/presentation.xml", presupuesto=presupuesto)
+            rroot = _leer_zip_xml(zf, "ppt/_rels/presentation.xml.rels", presupuesto=presupuesto)
             rels = {
                 rel.attrib.get("Id", ""): _normalizar_target_zip("ppt", rel.attrib.get("Target", ""))
                 for rel in rroot
@@ -390,7 +417,7 @@ def extraer_pptx(crudo: bytes) -> tuple[str, str]:
         txt_slides: list[str] = []
         html_slides: list[str] = []
         for idx, sname in enumerate(slides[:MAX_PPTX_SLIDES], 1):
-            sroot = _leer_zip_xml(zf, sname)
+            sroot = _leer_zip_xml(zf, sname, presupuesto=presupuesto)
             parrafos: list[str] = []
             for p in sroot.iter():
                 if _tag_local(p.tag) == "p":
@@ -444,7 +471,7 @@ def extraer_contenido(nombre: str, crudo: bytes) -> dict:
         try:
             txt, html_doc = office[ext](crudo)
             return {"vista_tipo": "html_doc", "texto": txt, "html_render": html_doc, "previsualizable": True}
-        except (zipfile.BadZipFile, ET.ParseError, OSError, KeyError, ValueError):
+        except (zipfile.BadZipFile, zlib.error, ET.ParseError, OSError, KeyError, ValueError):
             return {"vista_tipo": "binario", "texto": None, "html_render": "", "previsualizable": False}
 
     texto = decodificar_texto(crudo)
