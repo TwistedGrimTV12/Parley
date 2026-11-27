@@ -20,6 +20,13 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Configurar Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
       - name: Comprobar VERSION contra el tag
         run: |
           tag_ver="${GITHUB_REF_NAME#v}"
@@ -31,6 +38,35 @@ jobs:
 
       - name: Ejecutar pruebas
         run: python3 -m unittest discover -s tests -v
+
+      - name: Comprobar sintaxis de app.js
+        run: node --check app.js
+
+      - name: Instalar dependencias de web/ (según package-lock)
+        working-directory: web
+        run: npm ci
+
+      - name: Pruebas de web/
+        working-directory: web
+        run: npm test -- --watch=false
+
+      - name: Auditoría de dependencias de web/
+        working-directory: web
+        run: npm audit --audit-level=high
+
+      - name: Compilar web/
+        working-directory: web
+        run: npm run build
+
+      # El zip se crea con git archive HEAD, así que lo que se publica es
+      # web/dist tal como está commiteado. Debe coincidir con el build.
+      - name: Verificar que web/dist está al día
+        run: |
+          if [ -n "$(git status --porcelain -- web/dist)" ]; then
+            echo "web/dist no coincide con el código fuente. Ejecuta 'npm run build' en web/ y commitea el resultado antes de crear el tag."
+            git status --porcelain -- web/dist
+            exit 1
+          fi
 
       - name: Empaquetar zip plano
         run: |
@@ -48,6 +84,11 @@ jobs:
               names = z.namelist()
           assert "servidor.py" in names, "Falta servidor.py en la raíz del zip"
           assert "VERSION" in names, "Falta VERSION en la raíz del zip"
+          assert "app.js" in names, "Falta app.js en la raíz del zip"
+          assert "web/dist/index.html" in names, "Falta web/dist/index.html en el zip"
+          assert any(n.startswith("web/dist/main-") and n.endswith(".js") for n in names), "Falta el bundle JS de web/dist"
+          nm = [n for n in names if n.startswith("web/node_modules/")]
+          assert not nm, f"web/node_modules no debe ir en el zip: {nm[:3]}"
           prohibidos = [n for n in names if n.startswith((".git/", ".github/", "./"))]
           assert not prohibidos, f"Entradas no permitidas en el zip: {prohibidos[:5]}"
           print(f"Zip verificado: {len(names)} archivos.")
