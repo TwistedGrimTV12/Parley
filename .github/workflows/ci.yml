@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Pruebas de Python
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Ejecutar pruebas
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Comprobar sintaxis de app.js
+        run: node --check app.js
+
+  web:
+    name: Frontend Angular (web/)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Instalar dependencias (según package-lock)
+        run: npm ci
+
+      - name: Pruebas
+        run: npm test -- --watch=false
+
+      - name: Auditoría de dependencias
+        run: npm audit --audit-level=high
+
+      - name: Compilar
+        run: npm run build
+
+      # web/dist se versiona compilado para que el usuario final no necesite Node.
+      # Si el build difiere de lo commiteado, alguien olvidó recompilar.
+      - name: Verificar que web/dist está al día
+        run: |
+          if [ -n "$(git status --porcelain -- dist)" ]; then
+            echo "web/dist no coincide con el código fuente. Ejecuta 'npm run build' en web/ y commitea el resultado."
+            git status --porcelain -- dist
+            exit 1
+          fi
+
+  secretos:
+    name: Búsqueda de secretos (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Ejecutar gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

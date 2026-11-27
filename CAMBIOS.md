@@ -180,4 +180,10 @@ El id interno `deepseek` se mantiene (conversaciones guardadas y API); en pantal
 - Diálogos de Ajustes e Historial atrapan el foco (`inert` en el resto), devuelven el foco al cerrar y bloquean el atajo `/`. El streaming se pinta con `requestAnimationFrame`. Si falla `/mensaje` se restauran texto y adjuntos.
 - `restaurar.sh`: instala el ZIP de migración en otro equipo (programa, adjuntos, clave, rutas de conversaciones, menú).
 - Pruebas: `tests/test_cuotas.py`; 128 en total.
-\n
+
+## Rediseño: tokens compartidos, avatares con logos y anillo de rol
+- `tokens.css` (nuevo, servido en `/tokens.css`) es la fuente única de colores, radios y sombras en sus tres bloques (oscuro, claro automático, claro forzado). `estilos.css` ya no define tokens; Angular importará este mismo archivo.
+- Superficies cálidas (crema en claro, marrón-grafito en oscuro). Acento de la app (botones, foco, enlaces) en verde musgo. «Tú» pasa de azul a arena/tinta para no chocar con Gemini.
+- Avatares: logo oficial de cada IA sobre un tile claro fijo (`iconos/ias/`, ruta con lista blanca `LOGOS_IA` en `servidor.py`; origen en `ORIGEN.md`). Los emojis de IA desaparecen de burbujas, menú «/», pasos de la ronda y Ajustes.
+- Anillo de rol que se distingue sin color: continuo grueso (Ejecuta), discontinuo (Revisa), doble (Aconseja), punteado (Resume), más la etiqueta de texto. Estados: respondiendo (latido, solo sin `prefers-reduced-motion`), error y IA inactiva (logo en gris).
+
