@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SupremacyChat</title>
+<title>Parley</title>
 <meta name="chat-token" content="__CHAT_TOKEN__">
 <link rel="icon" href="/icono.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/estilos.css">
@@ -12,7 +12,7 @@
 <body>
 <header>
   <div class="marca">
-    <h1><span class="marca-icono" aria-hidden="true">⚡</span>SupremacyChat</h1>
+    <h1><span class="marca-icono" aria-hidden="true">⚡</span>Parley</h1>
     <small id="subtitulo">Tú + Claude + Gemini</small>
   </div>
   <span class="estado" id="estado">Comprobando…</span>
@@ -69,7 +69,7 @@
         <p class="aj-paso">2. Elige el esfuerzo <span class="aj-ayuda">más esfuerzo = piensa más y responde mejor en tareas difíciles, pero tarda más y gasta más</span></p>
         <div class="segmentos" id="claude-esfuerzo"></div>
         <p class="aj-aviso" id="aj-reiniciar" hidden>⚠️ El servidor abierto es la versión anterior y no guardará el esfuerzo.
-          Usa «Detener SupremacyChat» en el menú de aplicaciones y vuelve a abrir «SupremacyChat».</p>
+          Usa «Detener Parley» en el menú de aplicaciones y vuelve a abrir «Parley».</p>
       </div>
       <input id="claude_modelo_otro" class="aj-otro" placeholder="¿Otro modelo? Escribe su ID (ej. claude-opus-5-5)">
     </section>
@@ -165,6 +165,11 @@
             <option value="gemini">Solo Gemini</option>
             <option value="deepseek" hidden>Solo OpenRouter free</option>
           </select>
+          <select id="modo" title="Modo de trabajo: cómo se reparten el trabajo las IAs">
+            <option value="libre">Modo libre</option>
+            <option value="revisar">Ejecutar y revisar</option>
+            <option value="consejo">Consejo (nadie edita)</option>
+          </select>
           <button id="debatir" type="button" title="Que cada uno opine sobre lo que dijo el otro">Que conversen entre ellos</button>
         </div>
         <div class="compositor-der">
@@ -182,6 +187,21 @@
   </div>
 </footer>
 
+<aside id="panel-doc" hidden aria-label="Documento">
+  <div id="doc-asa" title="Arrastra para cambiar el ancho"></div>
+  <div class="doc-cab">
+    <div class="doc-titulos"><strong id="doc-titulo"></strong><span id="doc-estado"></span></div>
+    <a id="doc-descargar" class="doc-btn" title="Descargar">⬇</a>
+    <button id="doc-cerrar" class="doc-btn" type="button" title="Cerrar (Esc)">✕</button>
+  </div>
+  <div class="doc-pestanas">
+    <button type="button" data-doc-vista="previa" class="activa">Vista previa</button>
+    <button type="button" data-doc-vista="texto">Texto</button>
+    <button type="button" data-doc-vista="cambios">Cambios</button>
+  </div>
+  <div id="doc-cuerpo"></div>
+</aside>
+<script src="/panel-documentos.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

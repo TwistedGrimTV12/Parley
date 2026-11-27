@@ -1,0 +1,411 @@
+"""Pruebas de integración de Documentos (Artifacts):
+- Instantánea antes/después de un turno (creados, modificados, diff +N -M, limpieza temporal)
+- Protección de adjuntos del usuario editados por una IA (original restaurado + copia en `archivos modificados/`)
+- Persistencia en el mensaje, eventos de ronda y /reanudar
+- Endpoints /documento, /documento/crudo, /documento/descargar y /panel-documentos.js
+- Seguridad: auth, Sec-Fetch-Site, CSP sandbox, rechazo de `..`, rutas absolutas, symlinks y carpetas ocultas
+"""
+
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+from urllib.parse import quote, urlencode
+
+RAIZ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RAIZ))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import documentos  # noqa: E402
+import servidor  # noqa: E402
+from test_servidor import Base, PNG, TMP, programa_falso  # noqa: E402
+
+
+def _hacer_docx(parrafos):
+    cuerpo = "".join(
+        f"<w:p><w:r><w:t>{p}</w:t></w:r></w:p>" for p in parrafos
+    )
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        f"<w:body>{cuerpo}</w:body></w:document>"
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("word/document.xml", xml.encode("utf-8"))
+    return buf.getvalue()
+
+
+def _tocar_distinto(path, contenido):
+    """Escribe contenido garantizando mtime_ns distinto (evita ticks iguales en ext4/tmpfs)."""
+    antes = path.stat().st_mtime_ns if path.exists() else 0
+    if isinstance(contenido, bytes):
+        path.write_bytes(contenido)
+    else:
+        path.write_text(contenido, encoding="utf-8")
+    nuevo = max(antes + 10_000_000, path.stat().st_mtime_ns)
+    os.utime(path, ns=(nuevo, nuevo))
+
+
+class TestInstantaneaUnidad(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="docs-unit-"))
+        self.trabajo = self.tmp / "trabajo"
+        self.trabajo.mkdir()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_detecta_creados_y_modificados_y_limpia_temporal(self):
+        existente = self.trabajo / "notas.txt"
+        existente.write_text("linea 1\nlinea 2\n", encoding="utf-8")
+        sin_cambios = self.trabajo / "igual.txt"
+        sin_cambios.write_text("intacto\n", encoding="utf-8")
+
+        foto = documentos.Instantanea(self.trabajo)
+        self.assertTrue(foto.tmp.is_dir())
+
+        (self.trabajo / "sub").mkdir()
+        (self.trabajo / "sub" / "nuevo.py").write_text("a = 1\nb = 2\nc = 3\n", encoding="utf-8")
+        _tocar_distinto(existente, "linea 1\nlinea 2 editada\nlinea 3\n")
+
+        docs = foto.cerrar()
+        self.assertFalse(foto.tmp.exists(), "la carpeta _tmp-* debe borrarse al cerrar")
+
+        por_ruta = {d["ruta"]: d for d in docs}
+        self.assertEqual(set(por_ruta), {"notas.txt", "sub/nuevo.py"})
+
+        nuevo = por_ruta["sub/nuevo.py"]
+        self.assertEqual(nuevo["estado"], "creado")
+        self.assertEqual((nuevo["mas"], nuevo["menos"]), (3, 0))
+        self.assertIsNone(nuevo["version"])
+        self.assertIsNone(nuevo["antes"])
+
+        mod = por_ruta["notas.txt"]
+        self.assertEqual(mod["estado"], "modificado")
+        self.assertEqual((mod["mas"], mod["menos"]), (2, 1))
+        self.assertEqual(mod["version"], foto.token)
+        self.assertEqual(mod["antes"], "notas.txt")
+
+        v = documentos.vista(self.trabajo, mod["ruta"], mod["version"], mod["antes"])
+        self.assertIsNotNone(v)
+        self.assertTrue(v["diff"]["tiene_diff"])
+        self.assertEqual((v["diff"]["mas"], v["diff"]["menos"]), (2, 1))
+
+    def test_ignora_ocultos_carpetas_excluidas_symlinks_y_subidas_en_adjuntos(self):
+        fuera = self.tmp / "fuera.txt"
+        fuera.write_text("secreto", encoding="utf-8")
+        foto = documentos.Instantanea(self.trabajo)
+
+        (self.trabajo / ".oculto").write_text("no", encoding="utf-8")
+        (self.trabajo / ".git").mkdir()
+        (self.trabajo / ".git" / "config").write_text("no", encoding="utf-8")
+        for carpeta in ("node_modules", "__pycache__", "venv", "archivos modificados"):
+            (self.trabajo / carpeta).mkdir()
+            (self.trabajo / carpeta / "x.txt").write_text("no", encoding="utf-8")
+        (self.trabajo / "adjuntos").mkdir()
+        (self.trabajo / "adjuntos" / "1700000000_subido.txt").write_text("del usuario", encoding="utf-8")
+        (self.trabajo / "enlace.txt").symlink_to(fuera)
+
+        docs = foto.cerrar()
+        self.assertEqual(docs, [])
+
+    def test_protege_adjunto_editado_y_no_pisa_ediciones_repetidas(self):
+        adj = self.trabajo / "adjuntos"
+        adj.mkdir()
+        orig = adj / "1700000000_informe.md"
+        orig.write_text("# Informe\nVersión original\n", encoding="utf-8")
+
+        # Primera edición por la IA
+        foto1 = documentos.Instantanea(self.trabajo)
+        _tocar_distinto(orig, "# Informe\nVersión editada 1\n")
+        [doc1] = foto1.cerrar()
+
+        self.assertEqual(orig.read_text(encoding="utf-8"), "# Informe\nVersión original\n")
+        self.assertEqual(doc1["ruta"], "archivos modificados/informe.md")
+        self.assertEqual(doc1["nombre"], "informe.md")
+        self.assertEqual(doc1["estado"], "modificado")
+        self.assertEqual(doc1["adjunto_original"], "adjuntos/1700000000_informe.md")
+        self.assertEqual((doc1["mas"], doc1["menos"]), (1, 1))
+        self.assertEqual((self.trabajo / doc1["ruta"]).read_text(encoding="utf-8"), "# Informe\nVersión editada 1\n")
+
+        # Diff desde vista() compara versión guardada en .versiones con el nuevo archivo en archivos modificados/
+        v1 = documentos.vista(self.trabajo, doc1["ruta"], doc1["version"], doc1["antes"])
+        self.assertTrue(v1["diff"]["tiene_diff"])
+        self.assertIn("-Versión original", v1["diff"]["lineas"])
+        self.assertIn("+Versión editada 1", v1["diff"]["lineas"])
+
+        # Segunda edición rápida del mismo adjunto: no debe sobrescribir la primera copia
+        foto2 = documentos.Instantanea(self.trabajo)
+        _tocar_distinto(orig, "# Informe\nVersión editada 2\n")
+        [doc2] = foto2.cerrar()
+
+        self.assertEqual(orig.read_text(encoding="utf-8"), "# Informe\nVersión original\n")
+        self.assertNotEqual(doc2["ruta"], doc1["ruta"])
+        self.assertTrue((self.trabajo / doc1["ruta"]).is_file())
+        self.assertTrue((self.trabajo / doc2["ruta"]).is_file())
+        self.assertIn("Versión editada 1", (self.trabajo / doc1["ruta"]).read_text(encoding="utf-8"))
+        self.assertIn("Versión editada 2", (self.trabajo / doc2["ruta"]).read_text(encoding="utf-8"))
+
+    def test_diff_semantico_en_docx_modificado(self):
+        doc_path = self.trabajo / "acta.docx"
+        doc_path.write_bytes(_hacer_docx(["Acuerdo inicial", "Pendiente firma"]))
+
+        foto = documentos.Instantanea(self.trabajo)
+        _tocar_distinto(doc_path, _hacer_docx(["Acuerdo inicial", "Firmado y cerrado", "Anexo A"]))
+        [doc] = foto.cerrar()
+
+        self.assertEqual(doc["estado"], "modificado")
+        self.assertGreater(doc["mas"], 0)
+        self.assertGreater(doc["menos"], 0)
+        v = documentos.vista(self.trabajo, doc["ruta"], doc["version"], doc["antes"])
+        self.assertEqual(v["vista_tipo"], "html_doc")
+        self.assertIn("Firmado y cerrado", v["html_render"])
+        self.assertTrue(v["diff"]["tiene_diff"])
+
+    def test_archivo_mayor_a_max_copia_queda_sin_version_de_diff(self):
+        grande = self.trabajo / "grande.txt"
+        grande.write_text("a" * 200, encoding="utf-8")
+        with mock.patch.object(documentos, "MAX_COPIA", 64):
+            foto = documentos.Instantanea(self.trabajo)
+            _tocar_distinto(grande, "b" * 250)
+            [doc] = foto.cerrar()
+        self.assertEqual(doc["estado"], "modificado")
+        self.assertIsNone(doc["version"])
+        self.assertIsNone(doc["antes"])
+        self.assertIsNone(doc["mas"])
+
+    def test_ruta_segura_y_ruta_version_rechazan_escapes_y_ocultos(self):
+        (self.trabajo / "ok.txt").write_text("ok", encoding="utf-8")
+        (self.trabajo / ".secreto").write_text("no", encoding="utf-8")
+        (self.trabajo / ".versiones" / "abcdef012345").mkdir(parents=True)
+        (self.trabajo / ".versiones" / "abcdef012345" / "ok.txt").write_text("prev", encoding="utf-8")
+        fuera = self.tmp / "fuera.txt"
+        fuera.write_text("fuera", encoding="utf-8")
+        (self.trabajo / "sym.txt").symlink_to(fuera)
+
+        self.assertIsNotNone(documentos.ruta_segura(self.trabajo, "ok.txt"))
+        for mala in ("", "../fuera.txt", "../../etc/passwd", "/etc/passwd", ".secreto",
+                     ".versiones/abcdef012345/ok.txt", "sym.txt", "ok.txt\x00.png", "no-existe.txt"):
+            self.assertIsNone(documentos.ruta_segura(self.trabajo, mala), mala)
+
+        self.assertIsNotNone(documentos.ruta_version(self.trabajo, "abcdef012345", "ok.txt"))
+        for tok, rel in (("../x", "ok.txt"), ("ZZZZ", "ok.txt"), ("", "ok.txt"),
+                         ("abcdef012345", "../ok.txt"), ("abcdef012345", "../../fuera.txt"),
+                         ("abcdef012345", "ok.txt\x00")):
+            self.assertIsNone(documentos.ruta_version(self.trabajo, tok, rel), (tok, rel))
+
+
+class TestDocumentosIntegracionServidor(Base):
+    def setUp(self):
+        super().setUp()
+        self._claude_orig = servidor.CLAUDE
+        self._agy_orig = servidor.AGY
+        shutil.rmtree(servidor.TRABAJO, ignore_errors=True)
+        servidor.TRABAJO.mkdir(parents=True, exist_ok=True)
+        servidor.ADJUNTOS = servidor.TRABAJO / "adjuntos"
+
+    def tearDown(self):
+        servidor.CLAUDE = self._claude_orig
+        servidor.AGY = self._agy_orig
+
+    def _ndjson(self, cuerpo):
+        return [json.loads(l) for l in cuerpo.decode("utf-8").splitlines() if l.strip()]
+
+    def test_panel_documentos_js_se_sirve(self):
+        estado, datos, r = self.pedir("GET", "/panel-documentos.js")
+        self.assertEqual(estado, 200)
+        self.assertTrue(r.getheader("Content-Type").startswith("text/javascript"))
+        self.assertIn(b"ponerDocumentosEn", datos)
+
+    def test_snapshot_de_turno_persiste_en_mensaje_y_reanudar(self):
+        (servidor.TRABAJO / "existente.py").write_text("x = 1\n", encoding="utf-8")
+        servidor.CLAUDE = programa_falso(
+            "claude-docs",
+            "cat > /dev/null\n"
+            "sleep 0.05\n"
+            "printf 'x = 1\\ny = 2\\n' > existente.py\n"
+            "printf '# Plan\\nHola\\n' > plan.md\n"
+            "echo '{\"type\":\"result\",\"result\":\"Listo, creé plan.md y edité existente.py.\"}'\n",
+        )
+        h = self.propias()
+        conv = self.nueva(h, "crea plan.md y edita existente.py")
+        estado, cuerpo, _ = self.responder(h, conv, "claude")
+        self.assertEqual(estado, 200)
+
+        eventos = self._ndjson(cuerpo)
+        fin = eventos[-1]
+        self.assertEqual(fin["t"], "fin")
+        por_ruta = {d["ruta"]: d for d in fin["documentos"]}
+        self.assertEqual(set(por_ruta), {"existente.py", "plan.md"})
+        self.assertEqual(por_ruta["plan.md"]["estado"], "creado")
+        self.assertEqual(por_ruta["existente.py"]["estado"], "modificado")
+        self.assertEqual((por_ruta["existente.py"]["mas"], por_ruta["existente.py"]["menos"]), (1, 0))
+
+        # Limpiar caché en memoria y comprobar que sobrevive en disco y /reanudar
+        servidor.conversaciones.clear()
+        estado, c_rean, _ = self.pedir("POST", "/reanudar", {"id": conv}, h)
+        self.assertEqual(estado, 200)
+        msg_ia = json.loads(c_rean)["historial"][-1]
+        self.assertEqual({d["ruta"] for d in msg_ia["documentos"]}, {"existente.py", "plan.md"})
+
+        # Consultar /documento con version y antes devueltos en el mensaje
+        doc_mod = por_ruta["existente.py"]
+        qs = urlencode({"ruta": doc_mod["ruta"], "version": doc_mod["version"], "antes": doc_mod["antes"]})
+        estado, c_doc, _ = self.pedir("GET", "/documento?" + qs, cabeceras=h)
+        self.assertEqual(estado, 200, c_doc)
+        v = json.loads(c_doc)
+        self.assertEqual(v["vista_tipo"], "codigo")
+        self.assertIn("y = 2", v["texto"])
+        self.assertTrue(v["diff"]["tiene_diff"])
+        self.assertIn("+y = 2", v["diff"]["lineas"])
+
+    def test_turno_que_edita_adjunto_restaura_original_y_guarda_en_archivos_modificados(self):
+        h = self.propias()
+        h_up = self.propias(**{"Content-Type": "application/octet-stream"})
+        st, c_up, _ = self.pedir("POST", "/subir?nombre=contrato.txt", crudo=b"Clausula 1\nClausula 2\n", cabeceras=h_up)
+        self.assertEqual(st, 200, c_up)
+        nombre_adj = json.loads(c_up)["nombre"]
+
+        servidor.CLAUDE = programa_falso(
+            "claude-edit-adj",
+            "cat > /dev/null\n"
+            "sleep 0.05\n"
+            f"printf 'Clausula 1\\nClausula 2 revisada\\n' > 'adjuntos/{nombre_adj}'\n"
+            "echo '{\"type\":\"result\",\"result\":\"Adjunto revisado.\"}'\n",
+        )
+        conv = self.nueva(h, "revisa el contrato")
+        self.assertEqual(self.pedir("POST", "/ronda", {"ias": ["claude"], "conv": conv}, h)[0], 200)
+        st_ev, c_ev, _ = self.pedir("GET", f"/ronda/eventos?conv={conv}&desde=0", cabeceras=h)
+        self.assertEqual(st_ev, 200)
+        fines = [e for e in self._ndjson(c_ev) if e["t"] == "fin"]
+        self.assertEqual(len(fines), 1)
+        [doc] = fines[0]["documentos"]
+
+        self.assertEqual(doc["ruta"], "archivos modificados/contrato.txt")
+        self.assertEqual(doc["adjunto_original"], f"adjuntos/{nombre_adj}")
+        self.assertEqual((servidor.ADJUNTOS / nombre_adj).read_text(encoding="utf-8"), "Clausula 1\nClausula 2\n")
+        self.assertEqual(
+            (servidor.TRABAJO / "archivos modificados" / "contrato.txt").read_text(encoding="utf-8"),
+            "Clausula 1\nClausula 2 revisada\n",
+        )
+
+        # Vista previa y diff vía HTTP
+        qs = urlencode({"ruta": doc["ruta"], "version": doc["version"], "antes": doc["antes"]})
+        st_d, c_d, _ = self.pedir("GET", "/documento?" + qs, cabeceras=h)
+        self.assertEqual(st_d, 200, c_d)
+        v = json.loads(c_d)
+        self.assertTrue(v["diff"]["tiene_diff"])
+        self.assertIn("-Clausula 2", v["diff"]["lineas"])
+        self.assertIn("+Clausula 2 revisada", v["diff"]["lineas"])
+
+    def test_openrouter_free_no_genera_documentos(self):
+        h = self.propias()
+        conv = self.nueva(h, "hola")
+
+        def falso_ds(config, enviar, mensajes, marcha=None, proyecto=None):
+            (servidor.TRABAJO / "aparecido.txt").write_text("no deberia contarse\n", encoding="utf-8")
+            return "respuesta solo texto", None, "modelo-free"
+
+        with mock.patch.object(servidor, "responder_deepseek", side_effect=falso_ds):
+            st, cuerpo, _ = self.responder(h, conv, "deepseek")
+        self.assertEqual(st, 200)
+        fin = self._ndjson(cuerpo)[-1]
+        self.assertEqual(fin["documentos"], [])
+        self.assertNotIn("documentos", servidor.leer_conversacion(conv)["mensajes"][-1])
+
+    def test_endpoints_documento_seguridad_y_cabeceras(self):
+        h = self.propias()
+        (servidor.TRABAJO / "pagina.html").write_text("<h1>Hola</h1><script>alert(1)</script>", encoding="utf-8")
+        (servidor.TRABAJO / "vector.svg").write_text("<svg><script>alert(1)</script></svg>", encoding="utf-8")
+        (servidor.TRABAJO / "informe.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+        (servidor.TRABAJO / "img.png").write_bytes(PNG)
+        (servidor.TRABAJO / "datos.bin").write_bytes(b"\x00\x01\x02\x03")
+        (servidor.TRABAJO / "adjuntos").mkdir(exist_ok=True)
+        (servidor.TRABAJO / "adjuntos" / "1700000000_reporte.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+
+        # /documento exige clave, origen y host válidos
+        self.assertEqual(self.pedir("GET", "/documento?ruta=pagina.html")[0], 403)
+        self.assertEqual(self.pedir("GET", "/documento?ruta=pagina.html", cabeceras=self.propias(Origin="http://127.0.0.1:9999"))[0], 403)
+        self.assertEqual(self.pedir("GET", "/documento?ruta=pagina.html", cabeceras={"Host": f"malo.example:{self.puerto}"})[0], 403)
+
+        # /documento JSON para CSV en adjuntos (vista previa de adjuntos del usuario)
+        st, c, _ = self.pedir("GET", "/documento?ruta=" + quote("adjuntos/1700000000_reporte.csv"), cabeceras=h)
+        self.assertEqual(st, 200)
+        d = json.loads(c)
+        self.assertEqual(d["vista_tipo"], "html_doc")
+        self.assertIn("<table>", d["html_render"])
+
+        # /documento/crudo y /documento/descargar rechazan cross-site y same-site
+        for ruta in ("/documento/crudo?ruta=pagina.html", "/documento/descargar?ruta=pagina.html"):
+            for sitio in ("cross-site", "same-site"):
+                self.assertEqual(self.pedir("GET", ruta, cabeceras={"Sec-Fetch-Site": sitio})[0], 403, (ruta, sitio))
+
+        # HTML y SVG se sirven con CSP sandbox estricta
+        for nombre, ctype in (("pagina.html", "text/html"), ("vector.svg", "image/svg+xml")):
+            st, _, r = self.pedir("GET", f"/documento/crudo?ruta={nombre}", cabeceras={"Sec-Fetch-Site": "same-origin"})
+            self.assertEqual(st, 200, nombre)
+            self.assertTrue(r.getheader("Content-Type").startswith(ctype), nombre)
+            csp = r.getheader("Content-Security-Policy") or ""
+            self.assertIn("sandbox", csp, nombre)
+            self.assertIn("default-src 'none'", csp, nombre)
+            self.assertIn("frame-ancestors 'self'", csp, nombre)
+            self.assertEqual(r.getheader("X-Content-Type-Options"), "nosniff")
+
+        # PDF se sirve como application/pdf con frame-ancestors 'self' (sin sandbox que rompa el visor)
+        st, body, r = self.pedir("GET", "/documento/crudo?ruta=informe.pdf", cabeceras={"Sec-Fetch-Site": "same-origin"})
+        self.assertEqual((st, body), (200, b"%PDF-1.4\n%%EOF\n"))
+        self.assertEqual(r.getheader("Content-Type"), "application/pdf")
+        self.assertEqual(r.getheader("Content-Security-Policy"), "frame-ancestors 'self'")
+
+        # PNG se sirve como image/png
+        st, body, r = self.pedir("GET", "/documento/crudo?ruta=img.png", cabeceras={"Sec-Fetch-Site": "same-origin"})
+        self.assertEqual((st, body), (200, PNG))
+        self.assertEqual(r.getheader("Content-Type"), "image/png")
+
+        # Binario desconocido en /documento/crudo cae a descarga attachment
+        st, body, r = self.pedir("GET", "/documento/crudo?ruta=datos.bin", cabeceras={"Sec-Fetch-Site": "same-origin"})
+        self.assertEqual((st, body), (200, b"\x00\x01\x02\x03"))
+        self.assertEqual(r.getheader("Content-Type"), "application/octet-stream")
+        self.assertTrue((r.getheader("Content-Disposition") or "").startswith("attachment"))
+
+        # /documento/descargar quita el prefijo numérico en Content-Disposition
+        st, body, r = self.pedir("GET", "/documento/descargar?ruta=" + quote("adjuntos/1700000000_reporte.csv"),
+                                 cabeceras={"Sec-Fetch-Site": "same-origin"})
+        self.assertEqual((st, body), (200, b"a,b\n1,2\n"))
+        self.assertIn("filename*=UTF-8''reporte.csv", r.getheader("Content-Disposition") or "")
+
+    def test_endpoints_rechazan_traversal_ocultos_y_symlinks(self):
+        h = self.propias()
+        (servidor.TRABAJO / ".env").write_text("SECRET=1", encoding="utf-8")
+        (servidor.TRABAJO / ".versiones" / "aabbcc").mkdir(parents=True)
+        (servidor.TRABAJO / ".versiones" / "aabbcc" / "old.txt").write_text("viejo", encoding="utf-8")
+        fuera = TMP / "secreto-fuera.txt"
+        fuera.write_text("no leer", encoding="utf-8")
+        (servidor.TRABAJO / "link-malo.txt").symlink_to(fuera)
+
+        malas = [
+            "../config.json",
+            "../../etc/passwd",
+            "/etc/passwd",
+            "sub/../../servidor.py",
+            ".env",
+            ".versiones/aabbcc/old.txt",
+            "link-malo.txt",
+            "",
+        ]
+        for mala in malas:
+            q = urlencode({"ruta": mala})
+            self.assertEqual(self.pedir("GET", "/documento?" + q, cabeceras=h)[0], 404, ("/documento", mala))
+            self.assertEqual(self.pedir("GET", "/documento/crudo?" + q, cabeceras={"Sec-Fetch-Site": "same-origin"})[0], 404, ("/documento/crudo", mala))
+            self.assertEqual(self.pedir("GET", "/documento/descargar?" + q, cabeceras={"Sec-Fetch-Site": "same-origin"})[0], 404, ("/documento/descargar", mala))
+
+
+if __name__ == "__main__":
+    unittest.main()

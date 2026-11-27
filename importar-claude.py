@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Importa conversaciones de Claude Code (terminal) al historial de SupremacyChat.
+"""Importa conversaciones de Claude Code (terminal) al historial de Parley.
 
 Lee ~/.claude/projects/<carpeta>/*.jsonl y escribe conversaciones/<id>.json, el mismo formato que usa
 servidor.py. Solo copia el texto de lo que tú escribiste y lo que Claude respondió (sin herramientas,

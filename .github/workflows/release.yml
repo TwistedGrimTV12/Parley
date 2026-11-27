@@ -1,0 +1,61 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Comprobar VERSION contra el tag
+        run: |
+          tag_ver="${GITHUB_REF_NAME#v}"
+          file_ver="$(tr -d '[:space:]' < VERSION)"
+          if [ "$tag_ver" != "$file_ver" ]; then
+            echo "Error: VERSION ($file_ver) no coincide con el tag $GITHUB_REF_NAME ($tag_ver)"
+            exit 1
+          fi
+
+      - name: Ejecutar pruebas
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Empaquetar zip plano
+        run: |
+          asset="$RUNNER_TEMP/Parley-${GITHUB_REF_NAME}.zip"
+          staging="$RUNNER_TEMP/staging"
+          rm -rf "$staging" "$asset"
+          mkdir -p "$staging"
+          git archive --format=tar HEAD | tar -x -C "$staging"
+          rm -rf "$staging/.github" "$staging/.git" "$staging/.gitignore"
+          (cd "$staging" && zip -r -q "$asset" .)
+          python3 - "$asset" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              names = z.namelist()
+          assert "servidor.py" in names, "Falta servidor.py en la raíz del zip"
+          assert "VERSION" in names, "Falta VERSION en la raíz del zip"
+          prohibidos = [n for n in names if n.startswith((".git/", ".github/", "./"))]
+          assert not prohibidos, f"Entradas no permitidas en el zip: {prohibidos[:5]}"
+          print(f"Zip verificado: {len(names)} archivos.")
+          PY
+
+      - name: Publicar release en GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/Parley-${GITHUB_REF_NAME}.zip" \
+            --title "Parley ${GITHUB_REF_NAME}" \
+            --generate-notes

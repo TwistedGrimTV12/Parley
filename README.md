@@ -1,4 +1,4 @@
-# SupremacyChat (Linux)
+# Parley (Linux)
 
 Chat grupal en el navegador entre tú, Claude Code, Antigravity (Gemini) y OpenRouter free (vía OmniRoute, opcional).
 Las IAs leen la conversación, se responden entre ellas y pueden crear y editar archivos en su carpeta de trabajo.
@@ -12,16 +12,16 @@ Las IAs leen la conversación, se responden entre ellas y pueden crear y editar 
 ## Uso
 
 ```sh
-./instalar.sh          # una vez: añade «SupremacyChat» y «Detener SupremacyChat» (con sus iconos) al menú
+./instalar.sh          # una vez: añade «Parley» y «Detener Parley» (con sus iconos) al menú
 ```
 
-Después, abre **SupremacyChat** desde el menú (también sale buscando «chat»): arranca el servidor y abre el chat
+Después, abre **Parley** desde el menú (también sale buscando «chat»): arranca el servidor y abre el chat
 en su propia ventana, como una app (con Brave o Chromium; con otro navegador, en una pestaña).
-**Detener SupremacyChat** lo apaga. Tras reiniciar el equipo hay que volver a abrirlo.
+**Detener Parley** lo apaga. Tras reiniciar el equipo hay que volver a abrirlo.
 
 Desde una terminal: `./chat-ias.sh iniciar | detener | estado`, o en primer plano `python3 servidor.py`.
 
-Puedes tener **varias ventanas** abiertas (vuelve a abrir «SupremacyChat»): cada una lleva su propia conversación
+Puedes tener **varias ventanas** abiertas (vuelve a abrir «Parley»): cada una lleva su propia conversación
 y sus IAs responden a la vez sin mezclarse. Las anteriores están en 🕘 Historial.
 
 **Tus chats de claude.ai:** pide la exportación en claude.ai → Ajustes → Privacidad → Exportar datos y, cuando

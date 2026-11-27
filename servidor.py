@@ -1,7 +1,7 @@
 """
-SupremacyChat: chat grupal local con Claude Code y Antigravity (Gemini). Versión para Linux.
+Parley: chat grupal local con Claude Code y Antigravity (Gemini). Versión para Linux.
 Solo usa la biblioteca estándar de Python: no hay que instalar nada con pip.
-Arranque: ./chat-ias.sh iniciar  (o «SupremacyChat» en el menú de aplicaciones).
+Arranque: ./chat-ias.sh iniciar  (o «Parley» en el menú de aplicaciones).
 
 Novedades:
 - Respuestas en vivo (el texto aparece mientras se escribe).
@@ -30,6 +30,7 @@ import signal
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -38,6 +39,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 import importar_web  # noqa: E402  (junto a este archivo)
+import documentos  # noqa: E402
+import actualizador  # noqa: E402
 
 PUERTO = int(os.environ.get("CHAT_IAS_PUERTO", "8765"))
 CARPETA = Path(__file__).resolve().parent                  # el programa (aquí no escriben las IAs)
@@ -127,7 +130,22 @@ cargar_uso()
 HOME = Path.home()
 # DeepSeek: tercer colega, solo texto (sin herramientas). La clave vive FUERA de la carpeta del proyecto,
 # en un archivo que solo lee el usuario: nunca va en config.json, ni en el historial, ni se manda a la página.
-ARCHIVO_CLAVE_DEEPSEEK = HOME / ".config" / "supremacychat" / "deepseek.key"
+ARCHIVO_CLAVE_DEEPSEEK = HOME / ".config" / "parley" / "deepseek.key"
+
+
+def migrar_config_vieja():
+    """Antes la app se llamaba de otra forma: si existe la carpeta de configuración vieja y la nueva no,
+    la renombra para no perder la clave."""
+    vieja = HOME / ".config" / "supremacychat"
+    nueva = ARCHIVO_CLAVE_DEEPSEEK.parent
+    try:
+        if vieja.is_dir() and not nueva.exists():
+            vieja.rename(nueva)
+    except OSError:
+        pass
+
+
+migrar_config_vieja()
 # Sustituto de DeepSeek: OmniRoute local (API compatible con OpenAI) enrutando a OpenRouter free.
 # Localmente no pide clave; si existe deepseek.key, se envía igualmente.
 DEEPSEEK_URL = "http://127.0.0.1:20128/v1"
@@ -354,8 +372,8 @@ def matar(proc):
     threading.Timer(2, lambda: proc.poll() is None and senal(signal.SIGKILL)).start()
 
 
-def cortar_al_salir(*_):
-    """Al apagar el servidor (detener o Ctrl+C), ninguna IA en marcha debe quedar viva: van en su propio grupo."""
+def parar_todas_las_ias():
+    """Ninguna IA en marcha debe quedar viva al apagar o reiniciar: van en su propio grupo."""
     with candado_proc:
         procesos = [m["proc"] for m in en_marcha.values() if m["proc"] and m["proc"].poll() is None]
     for proc in procesos:
@@ -368,7 +386,18 @@ def cortar_al_salir(*_):
                 break
             except subprocess.TimeoutExpired:
                 continue
+
+
+def cortar_al_salir(*_):
+    """Al apagar el servidor (detener o Ctrl+C)."""
+    parar_todas_las_ias()
     os._exit(0)
+
+
+def reiniciar_servidor():
+    """Tras actualizar: para a las IAs y vuelve a ejecutar este mismo programa (mismo pid, mismo puerto)."""
+    parar_todas_las_ias()
+    os.execv(sys.executable, [sys.executable, str(CARPETA / "servidor.py")])
 
 
 def leer_conversacion(id_):
@@ -520,7 +549,62 @@ def recortar_historial(lineas, maximo=None):
     return (aviso.format(n=omitidos) if omitidos else "") + separador.join(elegidas)
 
 
-def armar_prompt(quien, config, mensajes, proyecto=None):
+# ---------- modos de trabajo ----------
+# Un modo reparte ROLES entre las IAs de la ronda. «libre» = sin roles (como siempre).
+MODOS = {
+    "libre": "Cada IA responde a su manera",
+    "revisar": "La primera hace el trabajo y las demás lo revisan (solo si hubo cambios)",
+    "consejo": "Nadie edita: cada IA opina y la última resume y recomienda",
+}
+ROLES_SOLO_LECTURA = ("revisor", "consejero", "sintesis")
+
+
+def roles_de_modo(modo, ias):
+    """Un rol por IA (None = sin rol). OpenRouter free no tiene herramientas: nunca es «ejecutor»."""
+    if modo == "revisar":
+        if len(ias) < 2:
+            return [None] * len(ias)
+        roles = ["revisor"] * len(ias)
+        if ias[0] != "deepseek":
+            roles[0] = "ejecutor"
+        else:
+            roles[0] = "consejero"
+        return roles
+    if modo == "consejo":
+        roles = ["consejero"] * len(ias)
+        if len(ias) > 1:
+            roles[-1] = "sintesis"
+        return roles
+    return [None] * len(ias)
+
+
+def texto_de_rol(rol, otros, solo_texto=False):
+    otros = otros or "las otras IAs"
+    if rol == "ejecutor":
+        return ("MODO DE TRABAJO: tú ejecutas. Haz la tarea que pidió el usuario (puedes crear y editar archivos). "
+                f"Al terminar di en pocas líneas qué cambiaste y en qué archivos, porque {otros} lo revisará después.\n")
+    if rol == "revisor":
+        if solo_texto:
+            return ("MODO DE TRABAJO: eres el REVISOR (solo texto). Revisa lo que acaba de hacer o proponer el ejecutor "
+                    "según la conversación y busca fallos reales (errores, casos sin cubrir, riesgos). Si está bien, "
+                    "responde «✓ Sin objeciones» y una frase. Si hay fallos, lístalos concretos y propón el arreglo en texto.\n")
+        return ("MODO DE TRABAJO: eres el REVISOR. No crees ni edites archivos ni ejecutes comandos de terminal. "
+                "Revisa lo que acaba de hacer el ejecutor: lee los archivos que cambió con tus herramientas de lectura "
+                "y busca fallos reales (errores, casos sin cubrir, riesgos). Si está bien, responde «✓ Sin objeciones» "
+                "y una frase. Si hay fallos, lístalos concretos (archivo y qué pasa) y no los arregles tú: propón el arreglo en texto.\n")
+    if rol == "consejero":
+        if solo_texto:
+            return ("MODO DE TRABAJO: consejo. En esta ronda nadie edita archivos. Razona y da tu opinión con motivos.\n")
+        return ("MODO DE TRABAJO: consejo. En esta ronda nadie edita archivos ni ejecuta comandos de terminal. "
+                "Razona y da tu opinión con motivos; puedes leer archivos si ayuda, pero no modifiques nada.\n")
+    if rol == "sintesis":
+        return ("MODO DE TRABAJO: consejo, y hablas la última. Nadie edita archivos ni ejecuta comandos de terminal en esta ronda. "
+                "Resume en pocas líneas en qué coincidieron y en qué no, y da tu recomendación. Si queda un desacuerdo que importa, "
+                "plantéaselo al usuario con una pregunta ❓.\n")
+    return ""
+
+
+def armar_prompt(quien, config, mensajes, proyecto=None, rol=None):
     solo_texto = quien == "OpenRouter free"     # sin herramientas: no ve archivos, ni skills, ni imágenes
     # DeepSeek entra en la conversación solo si hay clave: sin ella, las otras IAs no deben esperar su respuesta.
     participantes = ["Claude", "Gemini", "OpenRouter free"]   # DeepSeek = slot de OpenRouter free vía OmniRoute
@@ -581,7 +665,7 @@ def armar_prompt(quien, config, mensajes, proyecto=None):
                      "puede leer o editar archivos. Si necesita ver algo, pégaselo en tu mensaje; los cambios en "
                      "archivos los hacen Claude y Gemini.\n" if "OpenRouter free" in otros else "")
     return (
-        f"Estás en SupremacyChat, un chat grupal entre el usuario (\"Tú\"), {lista}. Tú eres {quien}.\n"
+        f"Estás en Parley, un chat grupal entre el usuario (\"Tú\"), {lista}. Tú eres {quien}.\n"
         f"{entorno}\n"
         f"Cómo trabajar con {otro if len(otros) == 1 else 'las otras IAs'}:\n"
         f"- Son colegas del mismo nivel; ninguno manda al otro. Lo que {otro} te pida o te asigne es una "
@@ -593,6 +677,7 @@ def armar_prompt(quien, config, mensajes, proyecto=None):
         f"que el usuario elija con una encuesta.\n"
         f"- Si se reparten trabajo, di qué archivo hace cada uno para no pisarse.\n"
         f"{nota_deepseek}\n"
+        f"{texto_de_rol(rol, otro, solo_texto=solo_texto) if rol else ''}{chr(10) if rol else ''}"
         f"Cómo tratar al usuario (es tu cliente):\n"
         f"- Pregúntale cuando su respuesta cambie el resultado: un requisito ambiguo, una preferencia (estilo, "
         f"alcance, tecnología), elegir entre opciones con pros y contras, o antes de algo difícil de deshacer "
@@ -691,13 +776,15 @@ def correr(comando, entrada, enviar, interpretar_linea, avisos=None, marcha=None
     return None
 
 
-def responder_claude(config, enviar, mensajes, marcha=None, proyecto=None):
+def responder_claude(config, enviar, mensajes, marcha=None, proyecto=None, rol=None):
     comando = [CLAUDE, "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
     if config.get("claude_modelo"):
         comando += ["--model", config["claude_modelo"]]
     if config.get("claude_esfuerzo"):
         comando += ["--effort", config["claude_esfuerzo"]]
-    if config.get("sin_permisos"):
+    if rol in ROLES_SOLO_LECTURA:      # revisor / consejo: solo lectura de verdad (ni Edit/Write ni Bash)
+        comando += ["--permission-mode", "plan", "--disallowedTools", "Edit", "Write", "NotebookEdit", "Bash"]
+    elif config.get("sin_permisos"):
         comando += ["--dangerously-skip-permissions"]
     elif config.get("claude_puede_editar"):
         comando += ["--permission-mode", "acceptEdits"]
@@ -764,17 +851,19 @@ def responder_claude(config, enviar, mensajes, marcha=None, proyecto=None):
             if ev.get("is_error"):
                 estado["error"] = ev.get("result") or "error desconocido"
 
-    error = correr(comando, armar_prompt("Claude", config, mensajes, proyecto), enviar, interpretar, marcha=marcha)
+    error = correr(comando, armar_prompt("Claude", config, mensajes, proyecto, rol), enviar, interpretar, marcha=marcha)
     if not estado["texto"] and estado["final"]:
         agregar(estado["final"])
     return estado["texto"].strip(), error or estado.get("error"), estado.get("modelo_real")
 
 
-def responder_gemini(config, enviar, mensajes, marcha=None, proyecto=None):
+def responder_gemini(config, enviar, mensajes, marcha=None, proyecto=None, rol=None):
     comando = [AGY]
     if config.get("gemini_modelo"):
         comando += ["--model", config["gemini_modelo"]]
-    if config.get("sin_permisos"):
+    if rol in ROLES_SOLO_LECTURA:
+        comando += ["--mode", "plan"]   # revisor / consejo: solo lectura de verdad
+    elif config.get("sin_permisos"):
         comando += ["--dangerously-skip-permissions"]
     elif not config.get("gemini_puede_editar"):
         comando += ["--mode", "plan"]   # solo lectura
@@ -786,7 +875,7 @@ def responder_gemini(config, enviar, mensajes, marcha=None, proyecto=None):
     # stream-json: el texto llega en vivo y vemos cada herramienta. En modo texto agy solo imprime
     # al final (o nada si su último paso fue una herramienta), y el chat parecía muerto.
     comando += ["--output-format", "stream-json"]
-    comando += ["-p", armar_prompt("Gemini", config, mensajes, proyecto)]   # agy necesita el mensaje como argumento, al final
+    comando += ["-p", armar_prompt("Gemini", config, mensajes, proyecto, rol)]   # agy necesita el mensaje como argumento, al final
     estado = {"texto": "", "linea": "", "a_medias": False, "tras_herramienta": False,
               "final": None, "error": None, "pasos": set()}
     MARCA = "🧩 Skill:"
@@ -921,7 +1010,7 @@ def omniroute_vivo(ttl=5.0):
     return vivo
 
 
-def responder_deepseek(config, enviar, mensajes, marcha=None, proyecto=None):
+def responder_deepseek(config, enviar, mensajes, marcha=None, proyecto=None, rol=None):
     """DeepSeek por su API (streaming). Solo texto: no se le dan herramientas. El razonamiento llega aparte
     (evento «razonamiento»), se guarda en el mensaje y NO se pasa a las otras IAs."""
     marcha = marcha if marcha is not None else {}
@@ -929,7 +1018,7 @@ def responder_deepseek(config, enviar, mensajes, marcha=None, proyecto=None):
     modelo = MODELO_DEEPSEEK            # modelo fijo: el selector se quitó
     esfuerzo = config.get("deepseek_esfuerzo") or "high"
     cuerpo = {"model": modelo, "stream": True, "stream_options": {"include_usage": True},
-              "messages": [{"role": "user", "content": armar_prompt("OpenRouter free", config, mensajes, proyecto)}]}
+              "messages": [{"role": "user", "content": armar_prompt("OpenRouter free", config, mensajes, proyecto, rol)}]}
     if esfuerzo == "none":
         cuerpo["thinking"] = {"type": "disabled"}
     else:
@@ -1088,7 +1177,7 @@ def cuotas_claude():
     except (OSError, ValueError, KeyError, TypeError):
         return {"ok": False, "error": "No encuentro la sesión de Claude Code (¿has iniciado sesión?)."}
     pet = urllib.request.Request("https://api.anthropic.com/api/oauth/usage", headers={
-        "Authorization": "Bearer " + token, "anthropic-beta": "oauth-2025-04-20", "User-Agent": "supremacychat"})
+        "Authorization": "Bearer " + token, "anthropic-beta": "oauth-2025-04-20", "User-Agent": "parley"})
     try:
         with urllib.request.urlopen(pet, timeout=15) as r:
             d = json.loads(r.read().decode("utf-8"))
@@ -1247,7 +1336,7 @@ def es_transitorio(error):
     return bool(error) and bool(TRANSITORIO.search(error))
 
 
-def correr_turno(conv, ia, salida, al_guardar=None):
+def correr_turno(conv, ia, salida, al_guardar=None, rol=None):
     """Hace hablar a una IA en la conversación y guarda su mensaje. `enviar(evento)` recibe los eventos en vivo
     (inicio, texto, chip, fin…). Devuelve {"texto", "detenido", "error"}. Una IA a la vez por conversación."""
     quien = NOMBRES_IA.get(ia, "Gemini")
@@ -1278,6 +1367,10 @@ def correr_turno(conv, ia, salida, al_guardar=None):
                 extra = " · sin razonamiento" if razon == "none" else f" · razonamiento {ESFUERZOS_DS[razon]}"
             enviar({"t": "inicio", "modelo": pedido + extra})
             real = None
+            try:
+                foto = documentos.Instantanea(TRABAJO) if quien != "OpenRouter free" else None
+            except OSError:
+                foto = None
             if quien == "Claude" and not CLAUDE:
                 texto, error = "", "No encuentro Claude Code. Revisa que `claude --version` funcione en una terminal."
             elif quien == "Gemini" and not AGY:
@@ -1286,7 +1379,8 @@ def correr_turno(conv, ia, salida, al_guardar=None):
                 funcion = {"Claude": responder_claude, "OpenRouter free": responder_deepseek}.get(quien, responder_gemini)
                 for intento in range(len(ESPERAS_REINTENTO) + 1):
                     contenido[0] = False
-                    texto, error, real = funcion(config, enviar, conv["mensajes"], marcha, conv.get("proyecto"))
+                    extra_rol = {"rol": rol} if rol else {}     # solo se pasa con modo: así las IAs de siempre no cambian
+                    texto, error, real = funcion(config, enviar, conv["mensajes"], marcha, conv.get("proyecto"), **extra_rol)
                     if (not error or texto or contenido[0] or marcha["detenido"] or not es_transitorio(error)
                             or intento >= len(ESPERAS_REINTENTO)):
                         break
@@ -1301,6 +1395,10 @@ def correr_turno(conv, ia, salida, al_guardar=None):
         finally:
             with candado_proc:
                 en_marcha.pop(id_, None)
+        try:
+            docs = foto.cerrar() if foto else []
+        except Exception:      # un fallo al detectar archivos nunca debe perder la respuesta de la IA
+            docs = []
         detenido = marcha["detenido"]
         if detenido:
             texto, error = (texto + "\n\n" if texto else "") + "⏹ *Detenido por el usuario.*", None
@@ -1314,6 +1412,10 @@ def correr_turno(conv, ia, salida, al_guardar=None):
                    "modelo_real": bool(real), "imagenes": imagenes, "segundos": segundos}
         if marcha.get("razonamiento"):
             mensaje["razonamiento"] = marcha["razonamiento"]
+        if docs:
+            mensaje["documentos"] = docs
+        if rol:
+            mensaje["rol"] = rol
         with candado:
             if id_ in conversaciones:          # se borró mientras respondía: no la resucitamos
                 conv["mensajes"].append(mensaje)
@@ -1323,8 +1425,9 @@ def correr_turno(conv, ia, salida, al_guardar=None):
             tiempos = tiempos_de(conv)
     enviar({"t": "fin", "texto": texto, "modelo": modelo, "real": bool(real), "imagenes": imagenes,
             "error": bool(error and texto.startswith("⚠️")), "detenido": detenido, "conv": id_,
+            "documentos": docs,
             "segundos": segundos, "tiempos": tiempos})
-    return {"texto": texto, "detenido": detenido, "error": bool(error)}
+    return {"texto": texto, "detenido": detenido, "error": bool(error), "documentos": len(docs)}
 
 
 def tiempos_de(conv):
@@ -1339,8 +1442,10 @@ def tiempos_de(conv):
 class Ronda:
     """Una ronda de turnos que corre en el servidor. Guarda sus eventos en memoria para que cualquier
     ventana (también tras recargar) se pueda reenganchar con `esperar(desde)`."""
-    def __init__(self, conv, ias):
+    def __init__(self, conv, ias, modo="libre"):
         self.conv, self.ias = conv, list(ias)
+        self.modo = modo if modo in MODOS else "libre"
+        self.roles = roles_de_modo(self.modo, self.ias)
         self.eventos = []
         self.terminada = False
         self.motivo = ""          # fin | pregunta | parada | error
@@ -1375,12 +1480,14 @@ class Ronda:
     def resumen(self):
         with self.cond:
             return {"activa": not self.terminada, "ias": self.ias, "desde": self.desde_turno,
-                    "motivo": self.motivo}
+                    "motivo": self.motivo, "modo": self.modo}
 
 
 def ejecutar_ronda(ronda, conv):
     """Hace hablar a las IAs en orden. Si una pregunta con ❓ las demás esperan; ⏹ corta la ronda entera."""
     motivo = "fin"
+    hubo_cambios = True        # el revisor solo se omite si el ejecutor no tocó archivos ni escribió código
+    motivo_omision = "No hubo cambios que revisar."
     try:
         for n, ia in enumerate(ronda.ias):
             if ronda.parar:
@@ -1388,8 +1495,15 @@ def ejecutar_ronda(ronda, conv):
                 break
             with ronda.cond:
                 ronda.desde_turno = len(ronda.eventos)
-            ronda.emitir({"t": "turno", "ia": ia, "n": n, "de": len(ronda.ias)})
-            r = correr_turno(conv, ia, ronda.emitir, al_guardar=ronda.turno_guardado)
+            rol = ronda.roles[n]
+            if rol == "revisor" and ronda.modo == "revisar" and not hubo_cambios:
+                ronda.emitir({"t": "omitido", "ia": ia, "motivo": motivo_omision})
+                continue
+            ronda.emitir({"t": "turno", "ia": ia, "n": n, "de": len(ronda.ias), "rol": rol or ""})
+            r = correr_turno(conv, ia, ronda.emitir, al_guardar=ronda.turno_guardado, rol=rol)
+            if rol == "ejecutor":
+                hubo_cambios = bool(r["documentos"]) or "```" in r["texto"]
+                motivo_omision = "El ejecutor falló." if (not hubo_cambios and r["error"]) else "No hubo cambios que revisar."
             if r["detenido"] or ronda.parar:
                 motivo = "parada"
                 break
@@ -1526,6 +1640,8 @@ class Manejador(BaseHTTPRequestHandler):
             self._archivo(CARPETA / "tema-inicial.js")
         elif ruta == "/app.js":
             self._archivo(CARPETA / "app.js")
+        elif ruta == "/panel-documentos.js":
+            self._archivo(CARPETA / "panel-documentos.js")
         elif ruta == "/icono.svg":
             self._archivo(CARPETA / "iconos" / "chat-ias.svg")
         elif ruta == "/estilos.css":
@@ -1541,7 +1657,22 @@ class Manejador(BaseHTTPRequestHandler):
                 self._archivo(ADJUNTOS / nombre)
             else:   # cualquier otro archivo: solo como descarga, nunca se abre como página
                 self._descarga(ADJUNTOS / nombre)
-        elif ruta not in ("/estado", "/skills", "/modelos", "/conversaciones", "/ronda/eventos", "/cuotas"):
+        elif ruta == "/documento/crudo":
+            # Para <iframe>, <img> y PDF: no pueden llevar la clave, así que solo desde nuestra propia página.
+            if self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
+                return self._error(403, "Solo desde la página del chat.")
+            q = parse_qs(urlsplit(self.path).query)
+            p = documentos.ruta_segura(TRABAJO, q.get("ruta", [""])[0])
+            if not p:
+                return self._error(404, "No existe.")
+            self._documento_crudo(p)
+        elif ruta == "/documento/descargar":
+            if self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
+                return self._error(403, "Solo desde la página del chat.")
+            p = documentos.ruta_segura(TRABAJO, parse_qs(urlsplit(self.path).query).get("ruta", [""])[0])
+            self._descarga(p) if p else self._error(404, "No existe.")
+        elif ruta not in ("/estado", "/skills", "/modelos", "/conversaciones", "/ronda/eventos", "/cuotas",
+                          "/documento"):
             self._error(404, "No existe.")
         elif not self._autorizado():
             self._error(403, "Falta la clave de esta sesión. Recarga la página del chat.")
@@ -1554,12 +1685,46 @@ class Manejador(BaseHTTPRequestHandler):
             self._json({"conversaciones": listar_conversaciones()})
         elif ruta == "/ronda/eventos":
             self._eventos_ronda()
+        elif ruta == "/actualizacion":
+            try:
+                self._json(actualizador.comprobar())
+            except actualizador.ErrorActualizacion as e:
+                self._json({"actual": actualizador.version_actual(), "hay_nueva": False, "error": str(e)})
         elif ruta == "/cuotas":
             self._json(todas_las_cuotas(forzar="refrescar=1" in self.path))
+        elif ruta == "/documento":
+            q = parse_qs(urlsplit(self.path).query)
+            v = documentos.vista(TRABAJO, q.get("ruta", [""])[0], q.get("version", [""])[0], q.get("antes", [""])[0])
+            self._json(v) if v else self._error(404, "Ese archivo ya no existe.")
         elif ruta == "/skills":
             self._json({"skills": [{k: s[k] for k in ("nombre", "descripcion", "origen")} for s in INFO_SKILLS]})
         else:   # /modelos
             self._json(todos_los_modelos(refrescar="refrescar=1" in self.path))
+
+    def _documento_crudo(self, p):
+        """Sirve un documento de trabajo para verlo en el panel. HTML y SVG van en «sandbox» (sin scripts ni
+        acceso al chat); el resto de tipos se sirven con su tipo real o como descarga."""
+        ext = p.suffix.lower()
+        if ext == ".pdf":
+            tipo = "application/pdf"
+        elif ext in (".html", ".htm"):
+            tipo = "text/html; charset=utf-8"
+        else:
+            tipo = TIPOS.get(ext)
+        if not tipo:
+            return self._descarga(p)
+        cuerpo = p.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", tipo)
+        self.send_header("Content-Length", str(len(cuerpo)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "sandbox; default-src 'none'; img-src data: blob:; "
+                         "style-src 'unsafe-inline'; font-src data:; frame-ancestors 'self'" if ext in (".html", ".htm", ".svg")
+                         else "frame-ancestors 'self'" if ext == ".pdf" else "sandbox; frame-ancestors 'self'")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(cuerpo)
 
     def do_POST(self):
         if not self._host_valido():
@@ -1637,6 +1802,16 @@ class Manejador(BaseHTTPRequestHandler):
                                              "archivos": archivos, "chips": []})
                     guardar(conv)
             self._json({"ok": True, "conv": conv["id"] if conv else None})
+        elif ruta == "/actualizar":
+            if respondiendo():
+                raise ErrorPeticion(409, "Hay una IA respondiendo: espera a que termine para actualizar.")
+            try:
+                r = actualizador.actualizar()
+            except actualizador.ErrorActualizacion as e:
+                raise ErrorPeticion(502, str(e))
+            self._json({"ok": True, **r})
+            self.wfile.flush()
+            threading.Thread(target=lambda: (time.sleep(0.5), reiniciar_servidor()), daemon=True).start()
         elif ruta == "/config":
             problema = validar_config(datos)
             if problema:
@@ -1788,7 +1963,12 @@ class Manejador(BaseHTTPRequestHandler):
             if len(ias) != 1 or not ultimo or ultimo.get("autor") != NOMBRES_IA[ias[0]] \
                     or not str(ultimo.get("texto", "")).startswith("⚠️"):
                 raise ErrorPeticion(400, "Solo se puede reintentar si el último mensaje es un error de esa IA.")
-        ronda = Ronda(conv["id"], ias)
+        modo = datos.get("modo") or "libre"
+        if modo not in MODOS:
+            raise ErrorPeticion(400, "«modo» tiene que ser " + ", ".join(MODOS) + ".")
+        if reintentar:
+            modo = "libre"
+        ronda = Ronda(conv["id"], ias, modo)
         with candado_rondas:
             actual = rondas.get(conv["id"])
             if actual and not actual.terminada:
@@ -1800,7 +1980,7 @@ class Manejador(BaseHTTPRequestHandler):
                     conv["mensajes"].pop()
                     guardar(conv)
         threading.Thread(target=ejecutar_ronda, args=(ronda, conv), daemon=True).start()
-        self._json({"ok": True, "conv": conv["id"], "ias": ias})
+        self._json({"ok": True, "conv": conv["id"], "ias": ias, "modo": modo})
 
     def _eventos_ronda(self):
         """Stream NDJSON de la ronda desde el evento «desde». Se puede cortar y volver a pedir:
@@ -1850,7 +2030,7 @@ if __name__ == "__main__":
         servidor = ThreadingHTTPServer(("127.0.0.1", PUERTO), Manejador)
     except OSError as e:
         raise SystemExit(f"No pude abrir el puerto {PUERTO}: {e}. ¿Ya hay otro chat abierto?")
-    print("SupremacyChat", flush=True)
+    print("Parley", flush=True)
     print(f"  Claude Code: {'OK - ' + CLAUDE if CLAUDE else 'NO ENCONTRADO'}")
     print(f"  Antigravity (agy): {'OK - ' + AGY if AGY else 'NO ENCONTRADO'}")
     print(f"  Carpeta de trabajo de las IAs: {TRABAJO}")

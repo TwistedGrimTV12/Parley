@@ -1,5 +1,5 @@
 #!/bin/sh
-# Instala SupremacyChat en otro equipo a partir del ZIP de migración.
+# Instala Parley en otro equipo a partir del ZIP de migración.
 #   Uso: sh restaurar.sh            (desde dentro de la carpeta descomprimida, junto a «extras/»)
 # Variables: DESTINO (por defecto ~/proyectos/chat-ias-v2-mejorado), CHAT_IAS_TRABAJO (por defecto ~/proyectos/chat-ias-trabajo).
 set -eu
@@ -27,14 +27,14 @@ mkdir -p "$TRABAJO/adjuntos"
 [ -d "$EXTRAS/chat-ias-trabajo-adjuntos" ] && cp -an "$EXTRAS/chat-ias-trabajo-adjuntos/." "$TRABAJO/adjuntos/"
 
 if [ -f "$EXTRAS/config-supremacychat/deepseek.key" ]; then
-  echo "== Clave de OpenRouter free → ~/.config/supremacychat/deepseek.key"
-  mkdir -p "$HOME/.config/supremacychat"
-  chmod 700 "$HOME/.config/supremacychat"
-  if [ -e "$HOME/.config/supremacychat/deepseek.key" ]; then
+  echo "== Clave de OpenRouter free → ~/.config/parley/deepseek.key"
+  mkdir -p "$HOME/.config/parley"
+  chmod 700 "$HOME/.config/parley"
+  if [ -e "$HOME/.config/parley/deepseek.key" ]; then
     echo "   Ya había una clave: no la toco."
   else
-    cp "$EXTRAS/config-supremacychat/deepseek.key" "$HOME/.config/supremacychat/deepseek.key"
-    chmod 600 "$HOME/.config/supremacychat/deepseek.key"
+    cp "$EXTRAS/config-supremacychat/deepseek.key" "$HOME/.config/parley/deepseek.key"
+    chmod 600 "$HOME/.config/parley/deepseek.key"
   fi
 fi
 
@@ -53,4 +53,4 @@ echo
 echo "Listo. Faltan solo dos cosas que no se copian (son de tu cuenta):"
 echo "  1) Iniciar sesión: ejecuta «claude» y «agy» una vez en una terminal (deben estar en ~/.local/bin o en el PATH)."
 echo "  2) OpenRouter free (opcional): instala y abre OmniRoute en 127.0.0.1:20128."
-echo "Después abre «SupremacyChat» desde el menú, o ejecuta: $DESTINO/chat-ias.sh iniciar"
+echo "Después abre «Parley» desde el menú, o ejecuta: $DESTINO/chat-ias.sh iniciar"

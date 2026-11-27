@@ -69,7 +69,7 @@ El markdown ya escapaba el HTML antes de darle formato; en la prueba, una respue
 |---|---|
 | Las IAs trabajan en `~/proyectos/chat-ias-trabajo` (o `CHAT_IAS_TRABAJO`), no en la carpeta del programa; los adjuntos van en `<trabajo>/adjuntos` | En el original trabajaban junto a `config.json` y `servidor.py`: una IA (o un texto que la engañe) podía editar `config.json` y darse «Sin restricciones», o romper el programa. |
 | `chat-ias.sh iniciar / detener / estado` | Arranca el servidor en segundo plano y abre el navegador (Brave Origin, Brave, Firefox o el predeterminado) cuando ya responde; si ya estaba en marcha, solo abre la página. «Detener» apaga también a la IA que estuviera respondiendo (grupo de procesos propio). Comprueba que el pid guardado sea de verdad el chat, por si el equipo se reinició. Registro en `~/.local/state/chat-ias/servidor.log`. |
-| `instalar.sh` (y `--desinstalar`) | Crea «SupremacyChat» y «Detener SupremacyChat» en el menú de aplicaciones, con iconos propios (`iconos/`). |
+| `instalar.sh` (y `--desinstalar`) | Crea «Parley» y «Detener Parley» en el menú de aplicaciones, con iconos propios (`iconos/`). |
 | Con Brave o Chromium se abre como app (`--app`): ventana propia sin pestañas; la entrada lleva `StartupWMClass` para que la barra muestre su icono. La página tiene favicon (`/icono.svg`). | Que parezca una aplicación y no una pestaña más. |
 | `claude` y `agy` se buscan en el PATH y en `~/.local/bin` | Al abrir desde el menú, el PATH a veces no incluye `~/.local/bin`. |
 | Rutas de imagen solo de Linux (`/home/...`, `file:///...`), sin trozos de URLs | La expresión original solo entendía `C:\...`. |
@@ -139,7 +139,7 @@ cookie de sesión: da acceso total a la cuenta y depende de una API interna que 
 | Se conserva el título de claude.ai al seguir el chat aquí | |
 | Arreglado: al seguir una conversación importada se perdía la marca `importada_de` y volver a importar la duplicaba | `guardar()` ahora conserva `proyecto`, `importada_de` y `titulo_fijo`. |
 
-Los chats que sigas aquí quedan solo en SupremacyChat (no vuelven a claude.ai).
+Los chats que sigas aquí quedan solo en Parley (no vuelven a claude.ai).
 
 ### Exportación real de claude.ai (noviembre 2026)
 

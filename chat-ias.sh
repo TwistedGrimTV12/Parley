@@ -1,5 +1,5 @@
 #!/bin/sh
-# Abre y cierra SupremacyChat en Linux.
+# Abre y cierra Parley en Linux.
 #   chat-ias.sh iniciar   arranca el servidor en segundo plano (si no lo estaba) y abre el navegador
 #   chat-ias.sh detener   lo apaga, junto con cualquier IA que estuviera respondiendo
 #   chat-ias.sh estado    dice si está en marcha
@@ -20,7 +20,7 @@ export PATH CHAT_IAS_PUERTO="$PUERTO"
 avisar() {
   echo "$1"
   if [ -z "${CHAT_IAS_SIN_AVISOS:-}" ] && command -v notify-send >/dev/null 2>&1; then
-    notify-send -a "SupremacyChat" -i "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps/chat-ias.svg" "SupremacyChat" "$1" 2>/dev/null || true
+    notify-send -a "Parley" -i "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps/chat-ias.svg" "Parley" "$1" 2>/dev/null || true
   fi
 }
 

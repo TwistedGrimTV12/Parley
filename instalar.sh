@@ -1,5 +1,5 @@
 #!/bin/sh
-# Crea (o con --desinstalar, borra) las entradas «SupremacyChat» y «Detener SupremacyChat»
+# Crea (o con --desinstalar, borra) las entradas «Parley» y «Detener Parley»
 # del menú de aplicaciones, con sus iconos.
 set -eu
 RAIZ=$(cd "$(dirname "$0")" && pwd)
@@ -39,10 +39,10 @@ entrada() { # archivo, nombre, comentario, orden, icono, línea extra
 }
 
 # StartupWMClass: nombre que Brave da a la ventana en modo app; así la barra muestra este icono.
-entrada chat-ias-iniciar.desktop "SupremacyChat" "Chat grupal con Claude Code y Antigravity" iniciar chat-ias \
+entrada chat-ias-iniciar.desktop "Parley" "Chat grupal con Claude Code y Antigravity" iniciar chat-ias \
   "StartupWMClass=brave-127.0.0.1__-Default"
-entrada chat-ias-detener.desktop "Detener SupremacyChat" "Apaga el chat y cualquier IA que esté respondiendo" detener \
+entrada chat-ias-detener.desktop "Detener Parley" "Apaga el chat y cualquier IA que esté respondiendo" detener \
   chat-ias-detener ""
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$DESTINO" 2>/dev/null || true
 mkdir -p "${CHAT_IAS_TRABAJO:-$HOME/proyectos/chat-ias-trabajo}"
-echo "Listo. Busca «SupremacyChat» (o «chat») en el menú de aplicaciones."
+echo "Listo. Busca «Parley» (o «chat») en el menú de aplicaciones."

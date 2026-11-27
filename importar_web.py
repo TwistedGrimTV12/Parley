@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Importa tus chats y proyectos de claude.ai (la web) al historial de SupremacyChat.
+"""Importa tus chats y proyectos de claude.ai (la web) al historial de Parley.
 
 Parte de la exportación oficial: claude.ai → Ajustes → Privacidad → Exportar datos. Llega por correo un ZIP con
 conversations.json y projects.json. Se lee el ZIP directamente (no se descomprime a disco).
 
-- Cada chat pasa a ser una conversación de SupremacyChat (solo el texto tuyo y de Claude; de los adjuntos queda
+- Cada chat pasa a ser una conversación de Parley (solo el texto tuyo y de Claude; de los adjuntos queda
   el nombre). Si la exportación dice a qué proyecto pertenece, queda etiquetada con ese proyecto.
 - De cada proyecto se guardan sus instrucciones y documentos en <carpeta de trabajo>/proyectos-claude/<nombre>/,
   para que las IAs puedan leerlos si sigues uno de esos chats aquí.
@@ -155,7 +155,7 @@ def rama_actual(mensajes):
 
 
 def convertir(conv, proyectos):
-    """Chat de claude.ai -> conversación de SupremacyChat (o None si no tiene ida y vuelta)."""
+    """Chat de claude.ai -> conversación de Parley (o None si no tiene ida y vuelta)."""
     mensajes = []
     for m in rama_actual(conv.get("chat_messages") or []):
         texto = texto_mensaje(m)
@@ -324,7 +324,7 @@ def main():
         print("Ojo: no venían conversaciones; falta conversations-000.zip.")
     if r["proyectos_guardados"]:
         print(f"Instrucciones y documentos de los proyectos en {r['carpeta_proyectos']}")
-    print("Si SupremacyChat está abierto, abre 🕘 Historial para verlos.")
+    print("Si Parley está abierto, abre 🕘 Historial para verlos.")
 
 
 if __name__ == "__main__":

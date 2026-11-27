@@ -57,14 +57,59 @@ function iconoArchivo(n) {
   if (["ppt", "pptx", "odp"].includes(e)) return "📽️";
   return "📄";
 }
-// Enlace a un adjunto que no es imagen: se descarga (el servidor nunca lo abre como página).
+// Enlace a un adjunto que no es imagen: al hacer clic abre la vista previa en el panel; con Ctrl/clic medio descarga.
 function enlaceArchivo(n) {
   const a = document.createElement("a"); a.className = "archivo";
-  a.href = "/adjuntos/" + encodeURIComponent(n); a.download = nombreVisible(n); a.title = "Descargar";
+  a.href = "/adjuntos/" + encodeURIComponent(n); a.download = nombreVisible(n);
+  a.title = window.abrirDocumento ? "Abrir vista previa (clic derecho para descargar)" : "Descargar";
   const i = document.createElement("span"); i.className = "archivo-icono"; i.textContent = iconoArchivo(n);
   const t = document.createElement("span"); t.className = "archivo-nombre"; t.textContent = nombreVisible(n);
   a.append(i, t);
+  a.onclick = e => {
+    if (!window.abrirDocumento || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    window.abrirDocumento({ ruta: "adjuntos/" + n, nombre: nombreVisible(n), estado: "adjunto" });
+  };
   return a;
+}
+
+// ---------- toasts (avisos temporales que no ensucian el chat) ----------
+function mostrarToast(mensaje, tipo = "aviso", duracion = 4500) {
+  let cont = $("toasts");
+  if (!cont) {
+    cont = document.createElement("div");
+    cont.id = "toasts";
+    cont.setAttribute("aria-live", "polite");
+    cont.setAttribute("aria-atomic", "false");
+    document.body.append(cont);
+  }
+  while (cont.children.length >= 4) cont.firstElementChild.remove();
+  const el = document.createElement("div");
+  el.className = `toast toast-${tipo}`;
+  el.setAttribute("role", tipo === "error" ? "alert" : "status");
+  const txt = document.createElement("span");
+  txt.className = "toast-texto";
+  txt.textContent = mensaje;
+  const cerrarBtn = document.createElement("button");
+  cerrarBtn.type = "button";
+  cerrarBtn.className = "toast-cerrar";
+  cerrarBtn.title = "Cerrar aviso";
+  cerrarBtn.setAttribute("aria-label", "Cerrar aviso");
+  cerrarBtn.textContent = "✕";
+  el.append(txt, cerrarBtn);
+  cont.append(el);
+  let cerrado = false;
+  let timer = null;
+  const cerrar = () => {
+    if (cerrado) return;
+    cerrado = true;
+    clearTimeout(timer);
+    el.classList.add("saliendo");
+    setTimeout(() => el.remove(), 180);
+  };
+  cerrarBtn.onclick = cerrar;
+  if (duracion > 0) timer = setTimeout(cerrar, duracion);
+  return cerrar;
 }
 let SKILLS = [];       // [{nombre, descripcion}] que manda el servidor
 
@@ -144,7 +189,8 @@ function skillsInvocadas(t) {
   return vistas;
 }
 
-function burbuja(autor, contenido = "", { modelo = "", chips = [], imagenes = [], archivos = [], razonamiento = "", segundos = null } = {}) {
+const ETIQUETA_ROL = { ejecutor: "🛠 Ejecuta", revisor: "🔍 Revisa", consejero: "💬 Aconseja", sintesis: "🧭 Resume" };
+function burbuja(autor, contenido = "", { modelo = "", chips = [], imagenes = [], archivos = [], razonamiento = "", segundos = null, documentos = [], rol = "" } = {}) {
   const esIA = autor !== "Tú";
   const div = document.createElement("div");
   div.className = `msg ${autor.replace(/\s+/g, "-")}`;
@@ -156,7 +202,12 @@ function burbuja(autor, contenido = "", { modelo = "", chips = [], imagenes = []
   const a = document.createElement("span"); a.className = "autor"; a.textContent = autor;
   const m = document.createElement("span"); m.className = "modelo";
   ponerEtiqueta(m, modelo, modelo.startsWith("✓"));
-  cab.append(avatar, a, m);
+  cab.append(avatar, a);
+  if (ETIQUETA_ROL[rol]) {
+    const r = document.createElement("span"); r.className = "rol-ia"; r.textContent = ETIQUETA_ROL[rol];
+    r.title = "Rol de esta IA en el modo de trabajo"; cab.append(r);
+  }
+  cab.append(m);
   let dur = null;
   if (esIA) {
     dur = document.createElement("span"); dur.className = "duracion"; dur.hidden = true;
@@ -192,7 +243,8 @@ function burbuja(autor, contenido = "", { modelo = "", chips = [], imagenes = []
   }
   const c = document.createElement("div"); c.className = "contenido" + (esIA ? " md" : "");
   const im = document.createElement("div"); im.className = "imagenes";
-  div.append(cab, ch, ...(rz ? [rz] : []), c, im);
+  const docs = document.createElement("div"); docs.className = "documentos"; docs.hidden = true;
+  div.append(cab, ch, ...(rz ? [rz] : []), c, im, docs);
   let rafId = null, sucioTexto = false, sucioRazon = false;
   const pintarRazon = () => {
     if (!rz) return;
@@ -250,9 +302,11 @@ function burbuja(autor, contenido = "", { modelo = "", chips = [], imagenes = []
   });
   ponerImagenes(imagenes);
   (archivos || []).forEach(n => im.append(enlaceArchivo(n)));
+  const ponerDocumentos = lista => window.ponerDocumentosEn(docs, lista);
+  ponerDocumentos(documentos);
   chat.append(div); actualizarReintentos(); bajar(true);
   return {
-    div, chips: ch, modelo: m, poner, ponerImagenes, ponerDuracion, volcar,
+    div, chips: ch, modelo: m, poner, ponerImagenes, ponerDocumentos, ponerDuracion, volcar,
     agregar: t => { raw += t; sucioTexto = true; programarPintado(); },
     texto: () => raw,
     agregarRazonamiento: t => { if (!rz) return; rawRazon += t; razonPensando = true; sucioRazon = true; programarPintado(); },
@@ -436,8 +490,19 @@ chat.addEventListener("click", e => {
 });
 
 // ---------- red ----------
+// Si el servidor se reinició con la ventana abierta, la clave de sesión cambió: se pide la nueva y se reintenta una vez.
+async function renovarClave() {
+  try {
+    const html = await (await fetch("/", { cache: "no-store" })).text();
+    const m = html.match(/name="chat-token"\s+content="([^"]+)"/);
+    if (m && m[1] !== CLAVE["X-Chat-Token"]) { CLAVE["X-Chat-Token"] = m[1]; return true; }
+  } catch (e) { /* sin conexión: se deja el error original */ }
+  return false;
+}
 async function post(ruta, datos = {}) {
-  const r = await fetch(ruta, { method: "POST", headers: { "Content-Type": "application/json", ...CLAVE }, body: JSON.stringify(datos) });
+  const pedir = () => fetch(ruta, { method: "POST", headers: { "Content-Type": "application/json", ...CLAVE }, body: JSON.stringify(datos) });
+  let r = await pedir();
+  if (r.status === 403 && await renovarClave()) r = await pedir();
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(d.error || `El servidor respondió ${r.status}`), { status: r.status });
   return d;
@@ -658,7 +723,7 @@ async function leerRonda(convId, desde = 0, ias = []) {
     if (ev.t === "turno") {
       cerrarBurbujaActual();
       iaActual = ev.ia || "";
-      b = burbuja(NOMBRES_IA[iaActual] || iaActual || "IA");
+      b = burbuja(NOMBRES_IA[iaActual] || iaActual || "IA", "", { rol: ev.rol || "" });
       b.div.classList.add("escribiendo");
       if (!estadoBarra.ias.length && ev.de) {
         estadoBarra.ias = Array.from({ length: ev.de }, (_, k) => (k === ev.n ? iaActual : ""));
@@ -672,6 +737,8 @@ async function leerRonda(convId, desde = 0, ias = []) {
       turnoActivo = iaActual in tiemposSesion ? { ia: iaActual, inicio: estadoBarra.inicioTurno } : null;
       pintarTiempos();
       refrescarBarra();
+    } else if (ev.t === "omitido") {
+      mostrarToast(`${NOMBRES_IA[ev.ia] || ev.ia} no revisa: ${ev.motivo || "nada que revisar"}`, "aviso");
     } else if (ev.t === "inicio") {
       if (b) ponerEtiqueta(b.modelo, ev.modelo, false);
     } else if (ev.t === "modelo") {
@@ -701,6 +768,7 @@ async function leerRonda(convId, desde = 0, ias = []) {
         b.cerrarRazonamiento();
         b.poner(ev.texto);
         b.ponerImagenes(ev.imagenes);
+        b.ponerDocumentos(ev.documentos);
         if (ev.modelo) ponerEtiqueta(b.modelo, ev.modelo, ev.real);
         if (ev.segundos != null) b.ponerDuracion(ev.segundos);
         if (ev.detenido) b.div.classList.add("detenido");
@@ -778,7 +846,7 @@ async function leerRonda(convId, desde = 0, ias = []) {
       }
       if (reintentos >= PAUSAS_RECONEXION.length) {
         if (convId === CONV) {
-          burbuja("Sistema", "⚠️ Se cortó la conexión con el servidor. ¿Sigue en marcha? Ábrelo otra vez con «SupremacyChat» en el menú de aplicaciones.");
+          burbuja("Sistema", "⚠️ Se cortó la conexión con el servidor. ¿Sigue en marcha? Ábrelo otra vez con «Parley» en el menú de aplicaciones.");
         }
         break;
       }
@@ -806,13 +874,13 @@ async function leerRonda(convId, desde = 0, ias = []) {
 }
 
 // Lanza una ronda en el servidor y sigue sus eventos en vivo.
-async function turnos(lista) {
+async function turnos(lista, modo = $("modo").value) {
   if (!CONV) {
     burbuja("Sistema", "⚠️ Escribe un mensaje primero para iniciar la conversación.");
     return;
   }
   try {
-    await post("/ronda", { ias: lista, conv: CONV });
+    await post("/ronda", { ias: lista, conv: CONV, modo });
   } catch (e) {
     if (e.status === 409) {
       burbuja("Sistema", "⚠️ Ya hay una ronda en marcha en esta conversación. Espera a que termine o pulsa ⏹ Parar.");
@@ -834,6 +902,8 @@ async function parar() {
 
 let deepseekActivo = false, quienTocado = false;
 $("quien").addEventListener("change", () => { quienTocado = true; });
+try { const m = localStorage.getItem("modo"); if (m && [...$("modo").options].some(o => o.value === m)) $("modo").value = m; } catch {}
+$("modo").addEventListener("change", () => { try { localStorage.setItem("modo", $("modo").value); } catch {} });
 function pintarBotonDeepSeek() {
   const mr = document.querySelector('.modelo-rapido[data-ia="deepseek"]');
   if (!mr) return;
@@ -870,7 +940,9 @@ function quienes() { const v = $("quien").value; return v === "todos" ? ["claude
 
 function ajustarAltura() { texto.style.height = "auto"; texto.style.height = Math.min(texto.scrollHeight, 220) + "px"; }
 
+let subidasEnCurso = 0;   // subidas aún en vuelo: «Enviar» espera a que terminen
 async function enviar() {
+  if (subidasEnCurso) { mostrarToast("⏳ Espera a que termine de subirse el archivo y vuelve a enviar.", "aviso"); return; }
   const msg = texto.value.trim();
   if (!msg && !pendientes.length) return;
   if ($("enviar").disabled) return;
@@ -901,9 +973,11 @@ async function enviar() {
 }
 
 // Sube un archivo tal cual al servidor. Devuelve {nombre, imagen, tamano}.
-async function subirUno(f) {
-  const r = await fetch("/subir?nombre=" + encodeURIComponent(f.name || "captura.png"),
-    { method: "POST", headers: { "Content-Type": "application/octet-stream", ...CLAVE }, body: f });
+async function subirUno(f, signal = null) {
+  const pedir = () => fetch("/subir?nombre=" + encodeURIComponent(f.name || "captura.png"),
+    { method: "POST", headers: { "Content-Type": "application/octet-stream", ...CLAVE }, body: f, signal });
+  let r = await pedir();
+  if (r.status === 403 && !signal?.aborted && await renovarClave()) r = await pedir();
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d.error || `El servidor respondió ${r.status}`);
   return d;
@@ -937,15 +1011,35 @@ function pintarPrevia(adjunto, caja = null) {
 async function subir(archivos) {
   // Copia: el FileList del <input> es «vivo» y se vacía al limpiar el input mientras aún se sube el primero.
   for (const f of [...archivos]) {
-    if (f.size > MAX_ADJUNTO) { alert(`«${f.name}» pesa más de ${fmtBytes(MAX_ADJUNTO)}.`); continue; }
-    const caja = document.createElement("div"); caja.className = "previa subiendo"; caja.title = "Subiendo…";
+    const nombre = f.name || "archivo";
+    if (f.size > MAX_ADJUNTO) {
+      mostrarToast(`⚠️ «${nombre}» pesa más de ${fmtBytes(MAX_ADJUNTO)}.`, "error", 6000);
+      continue;
+    }
+    const ctrl = new AbortController();
+    const caja = document.createElement("div"); caja.className = "previa subiendo"; caja.title = "Subiendo… pulsa ✕ para cancelar";
     const etiqueta = document.createElement("span"); etiqueta.className = "archivo";
-    etiqueta.innerHTML = '<span class="archivo-icono">⏳</span><span class="archivo-nombre"></span>';
-    etiqueta.querySelector(".archivo-nombre").textContent = f.name || "archivo";
+    const ico = document.createElement("span"); ico.className = "archivo-icono"; ico.textContent = "⏳";
+    const nom = document.createElement("span"); nom.className = "archivo-nombre"; nom.textContent = nombre;
+    const cancelar = document.createElement("button");
+    cancelar.type = "button"; cancelar.className = "archivo-quitar archivo-cancelar";
+    cancelar.title = "Cancelar subida"; cancelar.setAttribute("aria-label", `Cancelar subida de ${nombre}`);
+    cancelar.textContent = "✕";
+    cancelar.onclick = e => { e.stopPropagation(); ctrl.abort(); };
+    etiqueta.append(ico, nom, cancelar);
     caja.append(etiqueta); $("previas").append(caja);
     let d;
-    try { d = await subirUno(f); }
-    catch (e) { caja.remove(); alert(`No se pudo adjuntar «${f.name}»: ${e.message}`); continue; }
+    subidasEnCurso++;
+    try { d = await subirUno(f, ctrl.signal); }
+    catch (e) {
+      caja.remove();
+      if (ctrl.signal.aborted || e.name === "AbortError") {
+        mostrarToast(`Subida cancelada: «${nombre}».`, "info", 3000);
+      } else {
+        mostrarToast(`⚠️ No se pudo adjuntar «${nombre}»: ${e.message}`, "error", 6000);
+      }
+      continue;
+    } finally { subidasEnCurso--; }
     const adjunto = { nombre: d.nombre, imagen: d.imagen, tamano: d.tamano };
     pendientes.push(adjunto);
     pintarPrevia(adjunto, caja);
@@ -1101,22 +1195,23 @@ document.addEventListener("keydown", e => {
   } else if ((e.ctrlKey || e.metaKey) && !e.altKey && tecla === "k") {
     e.preventDefault();
     if (!panelHist.hidden) cerrarHistorial(); else if (panel.hidden && !$("historial-btn").disabled) abrirHistorial();
-  } else if (e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.metaKey && !hayDialogo() && !$("parar").hidden) {
-    e.preventDefault(); parar();    // Esc corta a la IA solo si no hay ningún diálogo ni la paleta / abiertos
+  } else if (e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.metaKey && !hayDialogo() && ($("panel-doc")?.hidden ?? true) && !$("parar").hidden) {
+    e.preventDefault(); parar();    // Esc corta a la IA solo si no hay ningún diálogo, panel ni la paleta / abiertos
   }
 });
 $("debatir").onclick = async () => {
   if ($("enviar").disabled) return;
   bloquear(true);
   try {
-    await turnos(deepseekActivo && $("quien").value !== "ambos" ? ["claude", "gemini", "deepseek"] : ["claude", "gemini"]);
+    const modoDebate = $("modo").value === "consejo" ? "consejo" : "libre";
+    await turnos(deepseekActivo && $("quien").value !== "ambos" ? ["claude", "gemini", "deepseek"] : ["claude", "gemini"], modoDebate);
   } finally {
     bloquear(false); texto.focus();
   }
 };
 // Nueva conversación: solo en esta ventana. La anterior queda guardada (🕘 Historial) y se crea la nueva
 // con el primer mensaje. Las otras ventanas siguen con la suya.
-$("reiniciar").onclick = () => { if (rondaCtrl) rondaCtrl.abort(); fijarConv(null); chat.innerHTML = ""; reiniciarTiempos(); texto.focus(); };
+$("reiniciar").onclick = () => { if (rondaCtrl) rondaCtrl.abort(); fijarConv(null); window.cerrarPanelDocumentos?.(); chat.innerHTML = ""; reiniciarTiempos(); texto.focus(); };
 
 // ---------- historial de conversaciones (/resume) ----------
 const panelHist = $("panel-historial");
@@ -1270,7 +1365,7 @@ async function abrirConversacion(id) {
   const d = await post("/reanudar", { id });
   if (rondaCtrl) rondaCtrl.abort();
   fijarConv(d.conv);
-  chat.innerHTML = ""; d.historial.forEach(m => burbuja(m.autor, m.texto, m)); actualizarEncuestas();
+  window.cerrarPanelDocumentos?.(); chat.innerHTML = ""; d.historial.forEach(m => burbuja(m.autor, m.texto, m)); actualizarEncuestas();
   reiniciarTiempos(d.tiempos, d.historial);
   chat.scrollTop = chat.scrollHeight;
   if (d.ronda && d.ronda.activa) {
@@ -1333,7 +1428,15 @@ $("archivo").onchange = e => { subir(e.target.files); e.target.value = ""; };
 // arrastrar y soltar imágenes
 document.addEventListener("dragover", e => { e.preventDefault(); document.body.classList.add("zona-soltar"); });
 document.addEventListener("dragleave", e => { if (!e.relatedTarget) document.body.classList.remove("zona-soltar"); });
-document.addEventListener("drop", e => { e.preventDefault(); document.body.classList.remove("zona-soltar"); subir(e.dataTransfer.files); });
+document.addEventListener("drop", e => {
+  e.preventDefault(); document.body.classList.remove("zona-soltar");
+  const dt = e.dataTransfer;
+  let archivos = [...(dt.files || [])];
+  // Algunos gestores de archivos (Linux/Wayland) dejan `files` vacío: probar con `items`.
+  if (!archivos.length && dt.items) archivos = [...dt.items].filter(i => i.kind === "file").map(i => i.getAsFile()).filter(Boolean);
+  if (archivos.length) { subir(archivos); return; }
+  mostrarToast("⚠️ El navegador no entregó el archivo al soltarlo (pasa con algunos gestores de archivos en Linux). Usa el botón 📎 o pega con Ctrl+V.", "aviso", 6500);
+});
 
 // ajustes
 const CASILLAS = ["claude_puede_editar", "gemini_puede_editar", "acceso_pc", "sin_permisos"];

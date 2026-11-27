@@ -43,7 +43,7 @@ class Base(unittest.TestCase):
     def setUpClass(cls):
         cls.carpeta = TMP / "app"
         cls.carpeta.mkdir(exist_ok=True)
-        for nombre in ("index.html", "app.js", "estilos-basico.css"):
+        for nombre in ("index.html", "app.js", "panel-documentos.js", "estilos-basico.css"):
             shutil.copy(RAIZ / nombre, cls.carpeta / nombre)
         (cls.carpeta / "iconos").mkdir(exist_ok=True)
         shutil.copy(RAIZ / "iconos" / "chat-ias.svg", cls.carpeta / "iconos" / "chat-ias.svg")
