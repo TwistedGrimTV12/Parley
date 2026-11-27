@@ -3,3 +3,5 @@ adjuntos/
 __pycache__/
 conversaciones/
 uso.json
+web/node_modules/
+web/.angular/
