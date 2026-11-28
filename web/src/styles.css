@@ -527,8 +527,9 @@ a:hover {
 }
 
 .conv-linea {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
   gap: 4px;
   padding: 10px 12px;
@@ -577,9 +578,17 @@ a:hover {
   color: var(--suave);
 }
 
+/* En escritorio los botones flotan sobre la fila al pasar el cursor o enfocar: en reposo no quitan ancho al texto. */
 .conv-acciones {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
   display: flex;
   gap: 2px;
+  padding-left: 8px;
+  background: var(--superficie-hover);
+  border-radius: var(--radio-xs);
   opacity: 0;
 }
 
@@ -589,7 +598,15 @@ a:hover {
 }
 
 @media (hover: none), (max-width: 899px) {
+  .conv-linea {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
   .conv-acciones {
+    position: static;
+    transform: none;
+    padding-left: 0;
+    background: none;
     opacity: 1;
   }
 }
