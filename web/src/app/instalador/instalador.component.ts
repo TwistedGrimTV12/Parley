@@ -1,4 +1,5 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { BotonAgentDeckComponent } from '../compartido/boton-agent-deck.component';
 import { TEXTOS_ES } from '../i18n/es';
 import {
   Comprobacion,
@@ -16,6 +17,7 @@ const LOGOS_POR_ID: Record<string, string> = {
 
 @Component({
   selector: 'app-instalador',
+  imports: [BotonAgentDeckComponent],
   templateUrl: './instalador.component.html',
 })
 export class InstaladorComponent implements OnInit {

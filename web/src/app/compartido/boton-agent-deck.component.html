@@ -1,0 +1,39 @@
+@if (servicio.disponible()) {
+  <div class="agent-deck-caja">
+    <button
+      type="button"
+      class="btn-secundario btn-agent-deck"
+      [disabled]="servicio.abriendo()"
+      [title]="tituloBoton()"
+      (click)="abrir()"
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="14" rx="2" />
+        <path d="M8 20h8M12 18v2M7 9l3 3-3 3M13 15h4" />
+      </svg>
+      <span>{{ servicio.abriendo() ? t.abriendo : t.boton }}</span>
+    </button>
+
+    @if (servicio.aviso(); as aviso) {
+      <div
+        class="agent-deck-aviso"
+        [attr.data-tipo]="aviso.tipo"
+        [attr.role]="aviso.tipo === 'error' ? 'alert' : 'status'"
+        [attr.aria-live]="aviso.tipo === 'error' ? 'assertive' : 'polite'"
+      >
+        <span>{{ aviso.texto }}</span>
+        @if (aviso.url) {
+          <a [href]="aviso.url" target="_blank" rel="noopener">{{ t.abrirEnlace }}</a>
+        }
+        <button
+          type="button"
+          class="agent-deck-cerrar"
+          [attr.aria-label]="t.cerrarAviso"
+          (click)="servicio.limpiarAviso()"
+        >
+          ×
+        </button>
+      </div>
+    }
+  </div>
+}

@@ -429,3 +429,89 @@ test.describe('Regresión de /app/ y /', () => {
     await expect(page.locator('#historial-btn')).toBeVisible();
   });
 });
+
+test.describe('Agent Deck web en Angular (/app/chat y /app/)', () => {
+  test('muestra el botón Agent Deck si /estado lo reporta y abre una pestaña con su URL', async ({
+    page,
+    context,
+    servidor,
+  }) => {
+    const destino = `${servidor.url}/app/`;
+    await page.route('**/estado', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          claude: true,
+          gemini: true,
+          deepseek: false,
+          agent_deck: true,
+          agent_deck_url: destino,
+        }),
+      }),
+    );
+    await page.route('**/agent-deck/abrir', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, url: destino, iniciado: true }),
+      }),
+    );
+
+    await page.goto(`${servidor.url}/app/chat`);
+
+    const btn = page.getByRole('button', { name: 'Agent Deck' });
+    await expect(btn).toBeVisible();
+
+    const [nuevaPestana] = await Promise.all([context.waitForEvent('page'), btn.click()]);
+    await nuevaPestana.waitForURL(destino);
+    await expect(page.locator('.agent-deck-aviso[role="status"]')).toContainText(
+      'Agent Deck web iniciado.',
+    );
+    await nuevaPestana.close();
+
+    // También disponible en /app/
+    await page.goto(`${servidor.url}/app/`);
+    await expect(page.getByRole('button', { name: 'Agent Deck' })).toBeVisible();
+  });
+});
+
+test.describe('Agent Deck web: manejo de errores en Angular', () => {
+  test.use({ permitirErroresConsola: true });
+
+  test('muestra error accesible en /app/chat si /agent-deck/abrir falla', async ({
+    page,
+    servidor,
+  }) => {
+    await page.route('**/estado', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          claude: true,
+          gemini: true,
+          deepseek: false,
+          agent_deck: true,
+          agent_deck_url: 'http://127.0.0.1:8420/',
+        }),
+      }),
+    );
+    await page.route('**/agent-deck/abrir', (route) =>
+      route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'No encuentro agent-deck instalado en este equipo.' }),
+      }),
+    );
+
+    await page.goto(`${servidor.url}/app/chat`);
+    await page.getByRole('button', { name: 'Agent Deck' }).click();
+
+    const alerta = page.locator('.agent-deck-aviso[role="alert"]');
+    await expect(alerta).toContainText(
+      'No pude abrir Agent Deck web: No encuentro agent-deck instalado en este equipo.',
+    );
+    await page.getByRole('button', { name: 'Cerrar aviso' }).click();
+    await expect(alerta).toHaveCount(0);
+  });
+});

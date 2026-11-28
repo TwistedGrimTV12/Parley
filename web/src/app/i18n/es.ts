@@ -98,4 +98,18 @@ export const TEXTOS_ES = {
     /** 403: casi siempre el servidor se reinició y la clave de esta página ya no vale. */
     sesionCaducada: 'La sesión con el servidor ya no es válida (¿se reinició?). Recarga la página.',
   },
+  agentDeck: {
+    boton: 'Agent Deck',
+    titulo: 'Abrir Agent Deck web',
+    tituloConUrl: (url: string) => `Abrir Agent Deck web (${url})`,
+    abriendo: 'Abriendo…',
+    pestanaTitulo: 'Iniciando Agent Deck…',
+    pestanaMensaje: 'Iniciando Agent Deck web…',
+    iniciado: 'Agent Deck web iniciado.',
+    popupBloqueado: (url: string) =>
+      `Agent Deck web listo en ${url} (permite las ventanas emergentes para abrirlo automáticamente).`,
+    abrirEnlace: 'Abrir aquí',
+    errorAbrir: (detalle: string) => `No pude abrir Agent Deck web: ${detalle}`,
+    cerrarAviso: 'Cerrar aviso',
+  },
 } as const;
