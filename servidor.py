@@ -135,8 +135,8 @@ ARCHIVO_CLAVE_DEEPSEEK = HOME / ".config" / "parley" / "deepseek.key"
 
 
 def migrar_config_vieja():
-    """Antes la app se llamaba de otra forma: si existe la carpeta de configuración vieja y la nueva no,
-    la renombra para no perder la clave."""
+    """Antes la app se llamaba «SupremacyChat»: si existe su carpeta de configuración y la nueva no,
+    la renombra para no perder la clave. Es compatibilidad a propósito: no borrar el nombre viejo."""
     vieja = HOME / ".config" / "supremacychat"
     nueva = ARCHIVO_CLAVE_DEEPSEEK.parent
     try:

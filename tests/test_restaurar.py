@@ -21,18 +21,24 @@ class TestRestaurar(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_no_copia_clave_en_claro_y_reescribe_rutas_con_caracteres_especiales(self):
+        # «config-supremacychat» es el nombre antiguo: los paquetes viejos deben seguir avisando.
+        for carpeta_config in ("config-parley", "config-supremacychat"):
+            with self.subTest(carpeta_config=carpeta_config):
+                self._comprobar_restauracion(carpeta_config)
+
+    def _comprobar_restauracion(self, carpeta_config):
         with tempfile.TemporaryDirectory(prefix="parley-restaurar-") as tmp:
             tmp_path = Path(tmp)
             paquete = tmp_path / "paquete"
             origen = paquete / "chat-ias-v2-mejorado"
             extras = paquete / "extras"
             (origen / "conversaciones").mkdir(parents=True)
-            (extras / "config-supremacychat").mkdir(parents=True)
+            (extras / carpeta_config).mkdir(parents=True)
 
             shutil.copy2(RESTAURAR, origen / "restaurar.sh")
             (origen / "servidor.py").write_text("# stub\n", encoding="utf-8")
             (origen / "instalar.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-            (extras / "config-supremacychat" / "deepseek.key").write_text("sk-fake-secret\n", encoding="utf-8")
+            (extras / carpeta_config / "deepseek.key").write_text("sk-fake-secret\n", encoding="utf-8")
 
             viejo_home = "/home/viejo#user&1"
             conv = {"titulo": "Prueba", "ruta": f"{viejo_home}/proyectos/chat-ias-trabajo/adjuntos/a.png"}
