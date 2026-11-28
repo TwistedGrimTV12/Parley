@@ -1,4 +1,5 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
+import { TEXTOS_ES } from '../i18n/es';
 import { ApiService } from './api.service';
 import { NAVEGADOR } from './navegador';
 
@@ -45,6 +46,8 @@ export class ConversacionesService {
   readonly proyectoFiltro = signal(leerSesion(CLAVE_PROYECTO));
   readonly cargando = signal(false);
   readonly error = signal<string | null>(null);
+  /** Último resultado de una acción, para anunciarlo a lectores de pantalla (no se pinta). */
+  readonly aviso = signal('');
 
   readonly proyectos = computed(() =>
     [...new Set(this.lista().map((c) => c.proyecto).filter((p) => p !== ''))].sort((a, b) =>
@@ -89,12 +92,16 @@ export class ConversacionesService {
   async renombrar(id: string, titulo: string): Promise<void> {
     const r = await this.api.post<{ titulo: string }>('/renombrar-conversacion', { id, titulo });
     this.actualizar(id, { titulo: r.titulo });
+    this.aviso.set(TEXTOS_ES.conversaciones.avisoRenombrada(r.titulo));
   }
 
   async mover(id: string, proyecto: string): Promise<void> {
     const r = await this.api.post<{ proyecto: string }>('/mover-conversacion', { id, proyecto });
+    const titulo = this.tituloDe(id);
     this.actualizar(id, { proyecto: r.proyecto });
     this.reconciliarFiltro();
+    const t = TEXTOS_ES.conversaciones;
+    this.aviso.set(t.avisoMovida(titulo, r.proyecto === '' ? t.sinProyecto : r.proyecto));
   }
 
   async exportar(id: string, formato: FormatoExport): Promise<void> {
@@ -107,12 +114,15 @@ export class ConversacionesService {
       r.contenido,
       formato === 'json' ? 'application/json' : 'text/markdown',
     );
+    this.aviso.set(TEXTOS_ES.conversaciones.avisoExportada(r.nombre));
   }
 
   async borrar(id: string): Promise<void> {
     await this.api.post('/borrar-conversacion', { id });
+    const titulo = this.tituloDe(id);
     this.lista.update((l) => l.filter((c) => c.id !== id));
     this.reconciliarFiltro();
+    this.aviso.set(TEXTOS_ES.conversaciones.avisoBorrada(titulo));
   }
 
   abrir(id: string): void {
@@ -127,6 +137,10 @@ export class ConversacionesService {
     if (filtro === '') return;
     const existe = filtro === SIN_PROYECTO ? this.haySueltas() : this.proyectos().includes(filtro);
     if (!existe) this.elegirFiltro('');
+  }
+
+  private tituloDe(id: string): string {
+    return this.lista().find((c) => c.id === id)?.titulo ?? '';
   }
 
   private actualizar(id: string, cambios: Partial<Conversacion>): void {

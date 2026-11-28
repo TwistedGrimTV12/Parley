@@ -65,6 +65,20 @@ describe('ApiService', () => {
     );
   });
 
+  it('un 403 sugiere recargar la página aunque el servidor diga otra cosa', async () => {
+    fetchFalso.mockResolvedValue(respuesta(403, { error: 'Solo desde la página del chat.' }));
+
+    await expect(api.post('/borrar-conversacion', { id: 'a' })).rejects.toThrow(
+      /Recarga la página/,
+    );
+  });
+
+  it('un 403 sin cuerpo JSON también sugiere recargar', async () => {
+    fetchFalso.mockResolvedValue(respuesta(403, null, false));
+
+    await expect(api.get('/conversaciones')).rejects.toThrow(/Recarga la página/);
+  });
+
   it('un 500 con cuerpo no JSON rechaza con «Error 500»', async () => {
     fetchFalso.mockResolvedValue(respuesta(500, null, false));
 

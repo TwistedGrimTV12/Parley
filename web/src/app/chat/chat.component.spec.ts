@@ -19,6 +19,7 @@ describe('ChatComponent', () => {
             proyectoFiltro: signal(''),
             cargando: signal(false),
             error: signal(null),
+            aviso: signal(''),
             visibles: computed(() => []),
             proyectos: computed(() => []),
             haySueltas: computed(() => false),

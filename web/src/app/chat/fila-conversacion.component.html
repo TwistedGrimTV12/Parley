@@ -39,8 +39,8 @@
         [attr.aria-label]="t.nuevoNombre(c.titulo)"
         [value]="c.titulo"
         [disabled]="ocupado()"
-        (keydown.enter)="guardarNombre(campo.value)"
-        (keydown.escape)="cancelar()"
+        (keydown.enter)="componiendo($event) || guardarNombre(campo.value)"
+        (keydown.escape)="componiendo($event) || cancelar()"
       />
       <button type="button" class="conv-boton" (click)="cancelar()">{{ t.cancelar }}</button>
     </div>
@@ -73,8 +73,8 @@
           [attr.aria-label]="t.nombreProyectoNuevo"
           [disabled]="ocupado()"
           (input)="nombreNuevo.set(nuevo.value)"
-          (keydown.enter)="confirmarMover()"
-          (keydown.escape)="cancelar()"
+          (keydown.enter)="componiendo($event) || confirmarMover()"
+          (keydown.escape)="componiendo($event) || cancelar()"
         />
       }
       <button

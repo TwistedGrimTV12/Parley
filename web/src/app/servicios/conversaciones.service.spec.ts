@@ -331,4 +331,60 @@ describe('ConversacionesService', () => {
       expect(s.proyectoFiltro()).toBe('Cocina');
     });
   });
+  describe('aviso para lectores de pantalla', () => {
+    async function cargada(): Promise<ConversacionesService> {
+      get.mockResolvedValue({
+        conversaciones: [conv('a', 'Plan de viaje'), conv('b', 'Receta', 'Cocina')],
+      });
+      const s = crear();
+      await s.cargar();
+      return s;
+    }
+
+    it('empieza vacío', async () => {
+      expect((await cargada()).aviso()).toBe('');
+    });
+
+    it('renombrar anuncia el nuevo título', async () => {
+      const s = await cargada();
+      post.mockResolvedValue({ titulo: 'Viaje a Lima' });
+      await s.renombrar('a', 'Viaje a Lima');
+      expect(s.aviso()).toBe('Conversación renombrada a «Viaje a Lima».');
+    });
+
+    it('mover anuncia el proyecto de destino', async () => {
+      const s = await cargada();
+      post.mockResolvedValue({ proyecto: 'Cocina' });
+      await s.mover('a', 'Cocina');
+      expect(s.aviso()).toBe('«Plan de viaje» movida a «Cocina».');
+    });
+
+    it('mover a «Sin proyecto» lo dice con ese nombre', async () => {
+      const s = await cargada();
+      post.mockResolvedValue({ proyecto: '' });
+      await s.mover('b', '');
+      expect(s.aviso()).toBe('«Receta» movida a «Sin proyecto».');
+    });
+
+    it('exportar anuncia el nombre del archivo descargado', async () => {
+      const s = await cargada();
+      post.mockResolvedValue({ nombre: 'plan.md', contenido: '# x' });
+      await s.exportar('a', 'md');
+      expect(s.aviso()).toBe('Exportada como «plan.md».');
+    });
+
+    it('borrar anuncia el título aunque la fila ya no esté', async () => {
+      const s = await cargada();
+      post.mockResolvedValue({});
+      await s.borrar('a');
+      expect(s.aviso()).toBe('«Plan de viaje» borrada.');
+    });
+
+    it('una acción fallida no anuncia nada', async () => {
+      const s = await cargada();
+      post.mockRejectedValue(new Error('Hay una IA respondiendo…'));
+      await expect(s.borrar('a')).rejects.toThrow();
+      expect(s.aviso()).toBe('');
+    });
+  });
 });
