@@ -1,0 +1,218 @@
+import { test as base, expect } from '@playwright/test';
+import { ChildProcess, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+
+export interface MensajeSeed {
+  autor: string;
+  texto: string;
+  imagenes?: string[];
+  archivos?: string[];
+  chips?: unknown[];
+}
+
+export interface ConversacionSeed {
+  id: string;
+  titulo: string;
+  proyecto?: string;
+  actualizada: number;
+  creada?: number;
+  mensajes: MensajeSeed[];
+}
+
+export interface ServidorAislado {
+  url: string;
+  puerto: number;
+  carpetaTrabajo: string;
+  carpetaConversaciones: string;
+}
+
+const RAIZ_REPO = path.resolve(__dirname, '..');
+
+export const CONVERSACIONES_BASE: ConversacionSeed[] = [
+  {
+    id: '1700000000003',
+    titulo: 'Plan de migración',
+    proyecto: 'Parley',
+    actualizada: Math.floor(Date.now() / 1000) - 120,
+    mensajes: [
+      { autor: 'Tú', texto: 'Plan de migración' },
+      { autor: 'Claude', texto: 'Empezamos por la barra lateral de conversaciones.' },
+    ],
+  },
+  {
+    id: '1700000000002',
+    titulo: '<img src=x onerror=alert(1)>',
+    proyecto: 'Trabajo',
+    actualizada: Math.floor(Date.now() / 1000) - 3600,
+    mensajes: [
+      { autor: 'Tú', texto: 'Prueba de XSS en título' },
+      { autor: 'Gemini', texto: 'El título debe pintarse como texto literal.' },
+    ],
+  },
+  {
+    id: '1700000000001',
+    titulo: 'Notas sueltas (alpha.*)',
+    proyecto: '',
+    actualizada: Math.floor(Date.now() / 1000) - 86400,
+    mensajes: [
+      { autor: 'Tú', texto: 'Apuntes varios del día' },
+      { autor: 'Claude', texto: 'Guardados sin proyecto asignado.' },
+    ],
+  },
+];
+
+function puertoLibre(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      srv.close((err) => (err ? reject(err) : resolve(port)));
+    });
+  });
+}
+
+function esperarServidor(url: string, proc: ChildProcess, salida: () => string): Promise<void> {
+  const inicio = Date.now();
+  return new Promise((resolve, reject) => {
+    const intentar = () => {
+      if (proc.exitCode !== null) {
+        reject(new Error(`servidor.py terminó antes de arrancar (${proc.exitCode}):\n${salida()}`));
+        return;
+      }
+      const req = http.get(url, (res) => {
+        res.resume();
+        if (res.statusCode === 200) {
+          resolve();
+        } else if (Date.now() - inicio > 10_000) {
+          reject(new Error(`Respuesta inesperada ${res.statusCode} desde ${url}`));
+        } else {
+          setTimeout(intentar, 50);
+        }
+      });
+      req.on('error', () => {
+        if (Date.now() - inicio > 10_000) {
+          reject(new Error(`Timeout esperando a ${url}:\n${salida()}`));
+        } else {
+          setTimeout(intentar, 50);
+        }
+      });
+    };
+    intentar();
+  });
+}
+
+async function detenerProceso(proc: ChildProcess): Promise<void> {
+  if (proc.exitCode !== null) return;
+  proc.kill('SIGTERM');
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      if (proc.exitCode === null) proc.kill('SIGKILL');
+      resolve();
+    }, 3_000);
+    proc.once('exit', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+export const test = base.extend<{
+  semilla: ConversacionSeed[];
+  permitirErroresConsola: boolean;
+  servidor: ServidorAislado;
+}>({
+  semilla: [CONVERSACIONES_BASE, { option: true }],
+  permitirErroresConsola: [false, { option: true }],
+
+  servidor: async ({ semilla }, use) => {
+    const baseTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'parley-e2e-'));
+    const carpetaTrabajo = path.join(baseTmp, 'trabajo');
+    const carpetaConversaciones = path.join(baseTmp, 'conversaciones');
+    fs.mkdirSync(carpetaTrabajo, { recursive: true });
+    fs.mkdirSync(carpetaConversaciones, { recursive: true });
+
+    for (const c of semilla) {
+      const datos = {
+        id: c.id,
+        titulo: c.titulo,
+        titulo_fijo: c.titulo,
+        creada: c.creada ?? c.actualizada - 60,
+        actualizada: c.actualizada,
+        proyecto: c.proyecto ?? '',
+        mensajes: c.mensajes.map((m) => ({
+          autor: m.autor,
+          texto: m.texto,
+          imagenes: m.imagenes ?? [],
+          archivos: m.archivos ?? [],
+          chips: m.chips ?? [],
+        })),
+      };
+      fs.writeFileSync(
+        path.join(carpetaConversaciones, `${c.id}.json`),
+        JSON.stringify(datos),
+        'utf-8',
+      );
+    }
+
+    const puerto = await puertoLibre();
+    const url = `http://127.0.0.1:${puerto}`;
+    const logs: string[] = [];
+    const proc = spawn('python3', [path.join(RAIZ_REPO, 'servidor.py')], {
+      cwd: RAIZ_REPO,
+      env: {
+        ...process.env,
+        PYTHONUNBUFFERED: '1',
+        CHAT_IAS_PUERTO: String(puerto),
+        CHAT_IAS_TRABAJO: carpetaTrabajo,
+        CHAT_IAS_CONVERSACIONES: carpetaConversaciones,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    proc.stdout?.on('data', (chunk) => logs.push(chunk.toString()));
+    proc.stderr?.on('data', (chunk) => logs.push(chunk.toString()));
+
+    try {
+      await esperarServidor(`${url}/app/chat`, proc, () => logs.join(''));
+      await use({ url, puerto, carpetaTrabajo, carpetaConversaciones });
+    } finally {
+      await detenerProceso(proc);
+      fs.rmSync(baseTmp, { recursive: true, force: true });
+    }
+  },
+
+  page: async ({ page, permitirErroresConsola }, use) => {
+    const erroresPagina: string[] = [];
+    const erroresConsola: string[] = [];
+    const dialogos: string[] = [];
+
+    page.on('pageerror', (err) => erroresPagina.push(err.message));
+    page.on('dialog', async (dialog) => {
+      dialogos.push(`${dialog.type()}: ${dialog.message()}`);
+      await dialog.dismiss();
+    });
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        erroresConsola.push(msg.text());
+      }
+    });
+
+    await use(page);
+
+    expect(dialogos, 'No debe usarse prompt/confirm/alert ni dispararse XSS').toEqual([]);
+    expect(erroresPagina, 'Errores JS no capturados').toEqual([]);
+    const violacionesCsp = erroresConsola.filter((t) => /Content Security Policy|Refused to/i.test(t));
+    expect(violacionesCsp, 'Violaciones de CSP').toEqual([]);
+    if (!permitirErroresConsola) {
+      expect(erroresConsola, 'Errores en consola del navegador').toEqual([]);
+    }
+  },
+});
+
+export { expect };

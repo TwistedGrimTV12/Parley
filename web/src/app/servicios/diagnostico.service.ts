@@ -1,4 +1,5 @@
-import { Injectable } from '@angular/core';
+import { Injectable, inject } from '@angular/core';
+import { ApiService } from './api.service';
 
 export type EstadoComprobacion = 'ok' | 'aviso' | 'error' | 'opcional';
 
@@ -38,27 +39,10 @@ export interface DiagnosticoRespuesta {
 
 @Injectable({ providedIn: 'root' })
 export class DiagnosticoService {
-  private token(): string {
-    const meta = document.querySelector('meta[name="chat-token"]');
-    return meta?.getAttribute('content') ?? '';
-  }
+  private readonly api = inject(ApiService);
 
-  async obtener(refrescar = false): Promise<DiagnosticoRespuesta> {
+  obtener(refrescar = false): Promise<DiagnosticoRespuesta> {
     const url = refrescar ? '/diagnostico?refrescar=1' : '/diagnostico';
-    const resp = await fetch(url, {
-      headers: { 'X-Chat-Token': this.token() },
-      cache: 'no-store',
-    });
-    if (!resp.ok) {
-      let msg = `Error ${resp.status}`;
-      try {
-        const body = (await resp.json()) as { error?: string };
-        if (body.error) msg = body.error;
-      } catch {
-        // Sin cuerpo JSON
-      }
-      throw new Error(msg);
-    }
-    return (await resp.json()) as DiagnosticoRespuesta;
+    return this.api.get<DiagnosticoRespuesta>(url);
   }
 }

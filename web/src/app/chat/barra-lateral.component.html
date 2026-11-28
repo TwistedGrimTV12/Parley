@@ -1,0 +1,57 @@
+<aside class="barra" [attr.aria-label]="t.barra">
+  <div class="barra-cabecera">
+    <input
+      #buscador
+      type="search"
+      class="conv-campo"
+      [attr.aria-label]="t.buscar"
+      [placeholder]="t.buscar"
+      [value]="servicio.busqueda()"
+      (input)="buscar(buscador.value)"
+    />
+    <select
+      #filtro
+      class="conv-campo"
+      [attr.aria-label]="t.filtroProyecto"
+      (change)="filtrar(filtro.value)"
+    >
+      <option value="" [selected]="servicio.proyectoFiltro() === ''">{{ t.todosProyectos }}</option>
+      @for (p of servicio.proyectos(); track p) {
+        <option [value]="p" [selected]="servicio.proyectoFiltro() === p">{{ p }}</option>
+      }
+      @if (haySueltas()) {
+        <option [value]="SIN_PROYECTO" [selected]="servicio.proyectoFiltro() === SIN_PROYECTO">
+          {{ t.sinProyecto }}
+        </option>
+      }
+    </select>
+  </div>
+
+  <div class="barra-cuerpo">
+    @if (servicio.error(); as mensaje) {
+      <div class="barra-error" role="alert">
+        <p>{{ mensaje }}</p>
+        <button type="button" class="conv-boton" (click)="reintentar()">{{ t.reintentar }}</button>
+      </div>
+    }
+
+    @if (servicio.cargando() && servicio.lista().length === 0) {
+      <div class="barra-cargando" role="status">
+        <p>{{ t.cargando }}</p>
+        <span class="barra-esqueleto"></span>
+        <span class="barra-esqueleto"></span>
+        <span class="barra-esqueleto"></span>
+      </div>
+    } @else if (servicio.visibles().length > 0) {
+      <div class="barra-lista" role="list" [attr.aria-label]="t.lista">
+        @for (c of servicio.visibles(); track c.id) {
+          <app-fila-conversacion [conversacion]="c" [proyectos]="servicio.proyectos()" />
+        }
+      </div>
+    } @else if (!servicio.error()) {
+      <p class="barra-vacio">
+        {{ servicio.lista().length === 0 ? t.vacio : t.sinCoincidencias }}
+      </p>
+    }
+  </div>
+</aside>
