@@ -831,6 +831,90 @@ class SeguridadDeArchivos(Base):
             shutil.rmtree(self.carpeta / "web", ignore_errors=True)
             secreto.unlink(missing_ok=True)
 
+    def test_agent_deck_abrir_exige_token(self):
+        estado, _, _ = self.pedir("POST", "/agent-deck/abrir", {})
+        self.assertEqual(estado, 403)
+
+    def test_agent_deck_abrir_sin_binario_devuelve_503(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            puerto_libre = s.getsockname()[1]
+        anterior_bin = servidor.AGENT_DECK
+        anterior_puerto = servidor.AGENT_DECK_PUERTO
+        anterior_buscar = servidor.buscar
+        servidor.AGENT_DECK = None
+        servidor.AGENT_DECK_PUERTO = puerto_libre
+        servidor.buscar = lambda nombre: None if nombre == "agent-deck" else anterior_buscar(nombre)
+        try:
+            estado, cuerpo, _ = self.pedir("POST", "/agent-deck/abrir", {}, cabeceras=self.propias())
+            self.assertEqual(estado, 503)
+            self.assertIn("agent-deck", json.loads(cuerpo)["error"])
+        finally:
+            servidor.AGENT_DECK = anterior_bin
+            servidor.AGENT_DECK_PUERTO = anterior_puerto
+            servidor.buscar = anterior_buscar
+
+    def test_agent_deck_abrir_arranca_y_reutiliza_servidor(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            puerto_libre = s.getsockname()[1]
+        pid_file = TMP / "agent-deck-fake.pid"
+        args_file = TMP / "agent-deck-fake.args"
+        pid_file.unlink(missing_ok=True)
+        args_file.unlink(missing_ok=True)
+        falso = TMP / "bin" / "agent-deck"
+        falso.parent.mkdir(exist_ok=True)
+        falso.write_text(
+            f"#!{sys.executable}\n"
+            "import http.server, os, pathlib, signal, sys\n"
+            f"pathlib.Path({str(args_file)!r}).write_text('\\n'.join(sys.argv[1:]) + '\\n')\n"
+            f"pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid()))\n"
+            "signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\n"
+            f"http.server.HTTPServer(('127.0.0.1', {puerto_libre}), http.server.BaseHTTPRequestHandler).serve_forever()\n",
+            encoding="utf-8",
+        )
+        falso.chmod(falso.stat().st_mode | stat.S_IEXEC)
+        falso = str(falso)
+        anterior_bin = servidor.AGENT_DECK
+        anterior_puerto = servidor.AGENT_DECK_PUERTO
+        servidor.AGENT_DECK = falso
+        servidor.AGENT_DECK_PUERTO = puerto_libre
+        try:
+            est_estado, body_estado, _ = self.pedir("GET", "/estado", cabeceras=self.propias())
+            self.assertEqual(est_estado, 200)
+            info_estado = json.loads(body_estado)
+            self.assertTrue(info_estado["agent_deck"])
+            self.assertEqual(info_estado["agent_deck_url"], f"http://127.0.0.1:{puerto_libre}/")
+
+            est1, body1, _ = self.pedir("POST", "/agent-deck/abrir", {}, cabeceras=self.propias())
+            self.assertEqual(est1, 200, body1)
+            d1 = json.loads(body1)
+            self.assertEqual(d1, {"ok": True, "url": f"http://127.0.0.1:{puerto_libre}/", "iniciado": True})
+            self.assertEqual(args_file.read_text().splitlines(),
+                             ["web", "--no-tui", "--listen", f"127.0.0.1:{puerto_libre}"])
+
+            est2, body2, _ = self.pedir("POST", "/agent-deck/abrir", {}, cabeceras=self.propias())
+            self.assertEqual(est2, 200, body2)
+            self.assertEqual(json.loads(body2),
+                             {"ok": True, "url": f"http://127.0.0.1:{puerto_libre}/", "iniciado": False})
+        finally:
+            if servidor.AGENT_DECK_PROC is not None:
+                servidor.AGENT_DECK_PROC.terminate()
+                try:
+                    servidor.AGENT_DECK_PROC.wait(timeout=3)
+                except Exception:
+                    servidor.AGENT_DECK_PROC.kill()
+                servidor.AGENT_DECK_PROC = None
+            if pid_file.exists():
+                try:
+                    os.kill(int(pid_file.read_text()), 15)
+                except OSError:
+                    pass
+                pid_file.unlink(missing_ok=True)
+            args_file.unlink(missing_ok=True)
+            servidor.AGENT_DECK = anterior_bin
+            servidor.AGENT_DECK_PUERTO = anterior_puerto
+
 
 class RecorteDeHistorial(unittest.TestCase):
     def test_si_cabe_no_toca_nada(self):

@@ -1,14 +1,17 @@
 import { computed, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { AgentDeckService } from '../servicios/agent-deck.service';
 import { ConversacionesService } from '../servicios/conversaciones.service';
 import { ChatComponent } from './chat.component';
 
 describe('ChatComponent', () => {
   let fixture: ComponentFixture<ChatComponent>;
   let cargar: ReturnType<typeof vi.fn>;
+  let agentDeckDisponible: ReturnType<typeof signal<boolean>>;
 
   beforeEach(() => {
     cargar = vi.fn().mockResolvedValue(undefined);
+    agentDeckDisponible = signal(false);
     TestBed.configureTestingModule({
       providers: [
         {
@@ -25,6 +28,18 @@ describe('ChatComponent', () => {
             haySueltas: computed(() => false),
             cargar,
             elegirFiltro: vi.fn(),
+          },
+        },
+        {
+          provide: AgentDeckService,
+          useValue: {
+            disponible: agentDeckDisponible,
+            url: signal(''),
+            abriendo: signal(false),
+            aviso: signal(null),
+            cargarEstado: vi.fn().mockResolvedValue(undefined),
+            abrir: vi.fn().mockResolvedValue(undefined),
+            limpiarAviso: vi.fn(),
           },
         },
       ],
@@ -51,5 +66,14 @@ describe('ChatComponent', () => {
       (a) => a.textContent?.trim() === 'Volver al chat',
     );
     expect(enlace?.getAttribute('href')).toBe('/?chat=1');
+  });
+
+  it('muestra el botón Agent Deck en la cabecera cuando está disponible', () => {
+    const raiz = fixture.nativeElement as HTMLElement;
+    expect(raiz.querySelector('button.btn-agent-deck')).toBeNull();
+
+    agentDeckDisponible.set(true);
+    fixture.detectChanges();
+    expect(raiz.querySelector('button.btn-agent-deck')?.textContent?.trim()).toBe('Agent Deck');
   });
 });
