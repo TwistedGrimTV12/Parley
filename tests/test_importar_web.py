@@ -206,6 +206,41 @@ class Importar(unittest.TestCase):
         with self.assertRaises(importar_web.ErrorExportacion):
             importar_web.importar(roto, self.destino, self.trabajo, avisar=lambda *_: None)
 
+    def test_proteccion_zip_bomb_cabecera_falsa_y_acumulado(self):
+        import struct
+
+        bomba = self.tmp / "bomba.zip"
+        payload = json.dumps([{"uuid": f"x{i}", "pad": f"linea-{i:05d}-{'A' * 30}"} for i in range(2500)]).encode("utf-8")
+        with zipfile.ZipFile(bomba, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("conversations.json", payload)
+        # Falsificar file_size en cabecera local (offset +22) y directorio central (offset +24) a 10 bytes
+        crudo = bytearray(bomba.read_bytes())
+        lfh = crudo.index(b"PK\x03\x04")
+        cdh = crudo.index(b"PK\x01\x02")
+        crudo[lfh + 22:lfh + 26] = struct.pack("<I", 10)
+        crudo[cdh + 24:cdh + 28] = struct.pack("<I", 10)
+        bomba.write_bytes(bytes(crudo))
+
+        orig_max, orig_total = importar_web.MAX_JSON, importar_web.MAX_TOTAL_JSON
+        try:
+            importar_web.MAX_JSON = 512
+            importar_web.MAX_TOTAL_JSON = 1024
+            with zipfile.ZipFile(bomba) as z:
+                self.assertEqual(z.infolist()[0].file_size, 10)
+            with self.assertRaises(importar_web.ErrorExportacion):
+                importar_web.leer_elementos([bomba], "conversations")
+
+            # Límite acumulado entre varias entradas pequeñas que por separado caben en MAX_JSON
+            multi = self.tmp / "multi.zip"
+            with zipfile.ZipFile(multi, "w", zipfile.ZIP_DEFLATED) as z:
+                for idx in range(4):
+                    z.writestr(f"conversations/c{idx}.json", json.dumps({"uuid": f"c{idx}", "pad": "B" * 350}))
+            with self.assertRaisesRegex(importar_web.ErrorExportacion, "demasiado grande|límite"):
+                importar_web.leer_elementos([multi], "conversations")
+        finally:
+            importar_web.MAX_JSON = orig_max
+            importar_web.MAX_TOTAL_JSON = orig_total
+
 
 if __name__ == "__main__":
     unittest.main()

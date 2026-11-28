@@ -1,0 +1,254 @@
+<div class="inst-shell">
+  <header class="inst-header">
+    <div class="inst-marca">
+      <h1><span aria-hidden="true">⚡</span> {{ t.marca }}</h1>
+      <small>{{ t.subtitulo }}</small>
+    </div>
+
+    <div class="inst-acciones-cab">
+      <div class="tema-selector" role="group" [attr.aria-label]="t.tema.grupo">
+        <button
+          type="button"
+          [attr.aria-pressed]="tema() === 'auto'"
+          [title]="t.tema.auto"
+          [attr.aria-label]="t.tema.auto"
+          (click)="cambiarTema('auto')"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          [attr.aria-pressed]="tema() === 'claro'"
+          [title]="t.tema.claro"
+          [attr.aria-label]="t.tema.claro"
+          (click)="cambiarTema('claro')"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path
+              d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"
+            />
+          </svg>
+        </button>
+        <button
+          type="button"
+          [attr.aria-pressed]="tema() === 'oscuro'"
+          [title]="t.tema.oscuro"
+          [attr.aria-label]="t.tema.oscuro"
+          (click)="cambiarTema('oscuro')"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z" />
+          </svg>
+        </button>
+      </div>
+
+      <a class="btn-secundario" href="/?chat=1">{{ t.volverChat }}</a>
+    </div>
+  </header>
+
+  <main class="inst-main">
+    <section class="inst-hero" aria-live="polite">
+      <div class="inst-hero-top">
+        <span class="inst-kicker">{{ t.hero.etiqueta }}</span>
+        @if (datos(); as d) {
+          @if (d.version_parley) {
+            <span class="inst-version">v{{ d.version_parley }}</span>
+          }
+        }
+      </div>
+
+      @if (cargando() && !datos()) {
+        <h2>{{ t.hero.cargandoTitulo }}</h2>
+        <p class="inst-hero-desc">{{ t.hero.cargandoDesc }}</p>
+      } @else if (error(); as err) {
+        <h2>{{ t.hero.errorTitulo }}</h2>
+        <p class="inst-hero-desc">{{ t.hero.errorDesc }} ({{ err }})</p>
+      } @else if (datos(); as d) {
+        @if (d.todo_esencial_ok) {
+          <h2>{{ t.hero.todoOkTitulo }}</h2>
+          <p class="inst-hero-desc">{{ t.hero.todoOkDesc }}</p>
+        } @else if (d.listo_para_chatear) {
+          <h2>{{ t.hero.parcialTitulo }}</h2>
+          <p class="inst-hero-desc">{{ t.hero.parcialDesc }}</p>
+        } @else {
+          <h2>{{ t.hero.faltanTitulo }}</h2>
+          <p class="inst-hero-desc">{{ t.hero.faltanDesc }}</p>
+        }
+
+        <div class="inst-metricas">
+          <span class="pill pill-ok">{{ d.resumen.ok }} {{ t.resumen.listos }}</span>
+          @if (pendientes() > 0) {
+            <span class="pill pill-aviso">{{ pendientes() }} {{ t.resumen.pendientes }}</span>
+          }
+          @if (d.resumen.opcional > 0) {
+            <span class="pill pill-opcional">{{ d.resumen.opcional }} {{ t.resumen.opcionales }}</span>
+          }
+        </div>
+      }
+
+      <div class="inst-hero-acciones">
+        @if (datos()?.todo_esencial_ok) {
+          <button type="button" class="btn-primario" (click)="irAlChat(false)">
+            {{ t.botones.irAlChat }}
+          </button>
+        } @else {
+          <button
+            type="button"
+            class="btn-primario"
+            [disabled]="cargando()"
+            (click)="cargar(true)"
+          >
+            {{ cargando() ? t.botones.recomprobando : t.botones.recomprobar }}
+          </button>
+          <button type="button" class="btn-secundario" (click)="irAlChat(true)">
+            {{ t.botones.entrarIgual }}
+          </button>
+        }
+        @if (datos()?.todo_esencial_ok) {
+          <button
+            type="button"
+            class="btn-secundario"
+            [disabled]="cargando()"
+            (click)="cargar(true)"
+          >
+            {{ cargando() ? t.botones.recomprobando : t.botones.recomprobar }}
+          </button>
+        }
+      </div>
+
+      <p class="inst-nota">{{ t.hero.notaSeguridad }}</p>
+    </section>
+
+    @if (datos()) {
+      <section class="inst-bloque">
+        <div class="inst-bloque-cab">
+          <h3>{{ t.secciones.ias }}</h3>
+          <p>{{ t.secciones.iasSub }}</p>
+        </div>
+
+        <div class="inst-grid">
+          @for (item of ias(); track item.id) {
+            <article class="inst-card" [attr.data-estado]="item.estado">
+              <div class="inst-card-cab">
+                <div class="inst-card-id">
+                  @if (logoDe(item.id); as logo) {
+                    <span class="inst-tile">
+                      <img [src]="logo" alt="" width="20" height="20" />
+                    </span>
+                  }
+                  <div>
+                    <h4>{{ item.titulo }}</h4>
+                    <p class="inst-resumen">{{ item.resumen }}</p>
+                  </div>
+                </div>
+                <span class="badge" [attr.data-estado]="item.estado">
+                  {{ etiquetaEstado(item) }}
+                </span>
+              </div>
+
+              <p class="inst-detalle">{{ item.detalle }}</p>
+
+              @if (item.ruta) {
+                <p class="inst-ruta"><code>{{ item.ruta }}</code></p>
+              }
+
+              @if (item.pasos_guia.length) {
+                <details class="inst-guia" [open]="expandirPorDefecto(item)">
+                  <summary>{{ t.botones.verGuia }}</summary>
+                  <ol class="inst-pasos">
+                    @for (paso of item.pasos_guia; track paso.titulo; let idx = $index) {
+                      <li>
+                        <strong>{{ paso.titulo }}</strong>
+                        <p>{{ paso.descripcion }}</p>
+                        @if (paso.comando) {
+                          <div class="inst-cmd">
+                            <pre><code>{{ paso.comando }}</code></pre>
+                            <button
+                              type="button"
+                              class="btn-copiar"
+                              (click)="copiar(item.id + '-' + idx, paso.comando)"
+                            >
+                              {{
+                                copiadoClave() === item.id + '-' + idx
+                                  ? t.botones.copiado
+                                  : t.botones.copiar
+                              }}
+                            </button>
+                          </div>
+                        }
+                      </li>
+                    }
+                  </ol>
+                </details>
+              }
+            </article>
+          }
+        </div>
+      </section>
+
+      <section class="inst-bloque">
+        <div class="inst-bloque-cab">
+          <h3>{{ t.secciones.entorno }}</h3>
+          <p>{{ t.secciones.entornoSub }}</p>
+        </div>
+
+        <div class="inst-grid inst-grid-entorno">
+          @for (item of entorno(); track item.id) {
+            <article class="inst-card" [attr.data-estado]="item.estado">
+              <div class="inst-card-cab">
+                <div class="inst-card-id">
+                  <span class="inst-icono-entorno" aria-hidden="true">
+                    @if (item.id === 'python') { 🐍 } @else if (item.id === 'trabajo') { 📁 } @else { 🖥 }
+                  </span>
+                  <div>
+                    <h4>{{ item.titulo }}</h4>
+                    <p class="inst-resumen">{{ item.resumen }}</p>
+                  </div>
+                </div>
+                <span class="badge" [attr.data-estado]="item.estado">
+                  {{ etiquetaEstado(item) }}
+                </span>
+              </div>
+
+              <p class="inst-detalle">{{ item.detalle }}</p>
+
+              @if (item.pasos_guia.length) {
+                <details class="inst-guia" [open]="expandirPorDefecto(item)">
+                  <summary>{{ t.botones.verGuia }}</summary>
+                  <ol class="inst-pasos">
+                    @for (paso of item.pasos_guia; track paso.titulo; let idx = $index) {
+                      <li>
+                        <strong>{{ paso.titulo }}</strong>
+                        <p>{{ paso.descripcion }}</p>
+                        @if (paso.comando) {
+                          <div class="inst-cmd">
+                            <pre><code>{{ paso.comando }}</code></pre>
+                            <button
+                              type="button"
+                              class="btn-copiar"
+                              (click)="copiar(item.id + '-' + idx, paso.comando)"
+                            >
+                              {{
+                                copiadoClave() === item.id + '-' + idx
+                                  ? t.botones.copiado
+                                  : t.botones.copiar
+                              }}
+                            </button>
+                          </div>
+                        }
+                      </li>
+                    }
+                  </ol>
+                </details>
+              }
+            </article>
+          }
+        </div>
+      </section>
+    }
+  </main>
+</div>

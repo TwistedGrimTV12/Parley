@@ -63,6 +63,10 @@ El ZIP lleva la clave de OpenRouter free: bórralo cuando termines.
   «Sin restricciones» amplían eso a todo tu usuario: actívalos solo cuando haga falta.
 - El chat solo escucha en `127.0.0.1` y únicamente acepta peticiones de su propia página (ver `CAMBIOS.md`).
 
+## Marcas
+
+Claude es una marca de Anthropic, Gemini de Google y OpenRouter de OpenRouter, Inc. Parley no está afiliado a ninguna de ellas ni cuenta con su respaldo. Sus logos aparecen sin modificar, solo para identificar a cada IA en el chat; el origen de cada archivo está en `iconos/ias/ORIGEN.md`.
+
 ## Pruebas
 
 ```sh

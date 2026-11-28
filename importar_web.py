@@ -23,14 +23,17 @@ import os
 import re
 import sys
 import zipfile
+import zlib
 from datetime import datetime
 from pathlib import Path
 
 MARCA = "importada_de"
 HUELLA = "importada_huella"   # huella de los mensajes al importar: si no cambió, no la seguiste aquí
 PREFIJO = "claude.ai:"
-MAX_JSON = 1024 * 1024 * 1024   # 1 GB descomprimido: más que eso no es una exportación normal (o es una bomba ZIP)
+MAX_JSON = 256 * 1024 * 1024        # 256 MB descomprimidos por archivo JSON
+MAX_TOTAL_JSON = 512 * 1024 * 1024  # 512 MB acumulados por importación (protección contra bombas ZIP)
 MAX_DOC = 20 * 1024 * 1024
+_BLOQUE_LECTURA = 64 * 1024
 
 
 class ErrorExportacion(Exception):
@@ -66,32 +69,63 @@ def _es_de(ruta, tipo):
     return partes[-1] == f"{tipo}.json" or (tipo in partes[:-1] and partes[-1].endswith((".json", ".jsonl")))
 
 
+def _leer_zip_acotado(z, info, max_entrada, restante_total):
+    """Lee una entrada de ZIP en streaming acotando los bytes reales descomprimidos (ignora cabeceras falsas)."""
+    limite = min(max_entrada, restante_total)
+    if limite < 0 or info.file_size > limite:
+        raise ErrorExportacion(f"{info.filename} es demasiado grande.")
+    buf = bytearray()
+    with z.open(info) as f:
+        while True:
+            falta = limite - len(buf) + 1
+            trozo = f.read(min(_BLOQUE_LECTURA, falta))
+            if not trozo:
+                break
+            buf.extend(trozo)
+            if len(buf) > limite:
+                raise ErrorExportacion(f"{info.filename} supera el límite de tamaño al descomprimir.")
+    return bytes(buf)
+
+
+def _leer_archivo_acotado(ruta, max_entrada, restante_total):
+    limite = min(max_entrada, restante_total)
+    if limite < 0 or ruta.stat().st_size > limite:
+        raise ErrorExportacion(f"{ruta.name} es demasiado grande.")
+    with ruta.open("rb") as f:
+        datos = f.read(limite + 1)
+    if len(datos) > limite:
+        raise ErrorExportacion(f"{ruta.name} es demasiado grande.")
+    return datos
+
+
 def leer_elementos(origenes, tipo):
     """Junta los elementos de <tipo> ("conversations" o "projects") de uno o varios ZIP, carpetas o JSON.
     Devuelve None si ninguno trae ese tipo."""
-    elementos, visto = [], False
+    elementos, visto, restante = [], False, MAX_TOTAL_JSON
     for origen in map(Path, origenes):
         if origen.is_dir():
             for f in sorted(origen.rglob("*.json*")):
                 if _es_de(f.relative_to(origen), tipo):
-                    if f.stat().st_size > MAX_JSON:
-                        raise ErrorExportacion(f"{f.name} es demasiado grande.")
+                    datos = _leer_archivo_acotado(f, MAX_JSON, restante)
+                    restante -= len(datos)
                     visto = True
-                    elementos += _decodificar(f.name, f.read_bytes())
+                    elementos += _decodificar(f.name, datos)
             continue
         try:
             with zipfile.ZipFile(origen) as z:
                 for i in z.infolist():
                     if i.is_dir() or not _es_de(i.filename, tipo):
                         continue
-                    if i.file_size > MAX_JSON:
-                        raise ErrorExportacion(f"{i.filename} es demasiado grande.")
+                    datos = _leer_zip_acotado(z, i, MAX_JSON, restante)
+                    restante -= len(datos)
                     visto = True
-                    elementos += _decodificar(i.filename, z.read(i))
-        except zipfile.BadZipFile:
+                    elementos += _decodificar(i.filename, datos)
+        except (zipfile.BadZipFile, zlib.error):
             if origen.name == f"{tipo}.json":     # pasaron directamente conversations.json
+                datos = _leer_archivo_acotado(origen, MAX_JSON, restante)
+                restante -= len(datos)
                 visto = True
-                elementos += _decodificar(origen.name, origen.read_bytes())
+                elementos += _decodificar(origen.name, datos)
             elif origen.suffix.lower() == ".zip" or origen.name not in ("conversations.json", "projects.json"):
                 raise ErrorExportacion(f"«{origen.name}» no es un ZIP de exportación de claude.ai.")
     return [e for e in elementos if isinstance(e, dict)] if visto else None
