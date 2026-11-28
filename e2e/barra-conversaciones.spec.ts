@@ -367,7 +367,7 @@ test.describe('Regresión de /app/ y /', () => {
   }) => {
     await page.goto(`${servidor.url}/app/`);
 
-    await expect(page.getByRole('heading', { name: /Parley/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Parley', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Tus IAs' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Volver al chat' })).toHaveAttribute(
       'href',
