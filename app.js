@@ -1087,7 +1087,6 @@ const ACCIONES = [
   { icono: "👥", nombre: "Responden los tres", desc: "Claude, Gemini y OpenRouter free", soloDeepSeek: true, hacer: elegirQuien("todos") },
   { icono: "⚙️", nombre: "Ajustes", desc: "Modelos, tema y permisos", hacer: () => $("ajustes").click() },
   { icono: "🌓", nombre: "Cambiar tema (Auto / Claro / Oscuro)", desc: "Alterna entre modo automático, claro y oscuro", hacer: rotarTema },
-  { icono: "🖥️", nombre: "Abrir Agent Deck web", desc: "Arranca el panel web de agent-deck y lo abre en otra pestaña", soloAgentDeck: true, hacer: () => abrirAgentDeck() },
   { icono: "🕘", nombre: "Reanudar conversación (resume)", desc: "Elige una conversación anterior y sigue donde la dejaste", hacer: () => abrirHistorial() },
   { icono: "🧹", nombre: "Nueva conversación", desc: "Empieza de cero; la actual queda en el historial", hacer: () => $("reiniciar").click() },
 ];
@@ -1111,7 +1110,7 @@ function filtrarPaleta() {
   const porDesc = q ? SKILLS.filter(s => !tiene(s.nombre) && tiene(s.descripcion)) : [];
   // Las acciones solo tienen sentido si el "/" está al inicio del mensaje.
   const acciones = texto.value.slice(0, token.inicio).trim() ? []
-    : ACCIONES.filter(a => (!a.soloDeepSeek || deepseekActivo) && (!a.soloAgentDeck || agentDeckActivo) && tiene(a.nombre));
+    : ACCIONES.filter(a => (!a.soloDeepSeek || deepseekActivo) && tiene(a.nombre));
   opciones = [
     ...[...porNombre, ...porDesc].map(s => ({ tipo: "skill", icono: "🧩", nombre: s.nombre, desc: s.descripcion, origen: s.origen })),
     ...acciones.map(a => ({ ...a, tipo: "accion" })),
@@ -1241,42 +1240,6 @@ $("debatir").onclick = async () => {
 // Nueva conversación: solo en esta ventana. La anterior queda guardada (🕘 Historial) y se crea la nueva
 // con el primer mensaje. Las otras ventanas siguen con la suya.
 $("reiniciar").onclick = () => { if (rondaCtrl) rondaCtrl.abort(); fijarConv(null); window.cerrarPanelDocumentos?.(); chat.innerHTML = ""; reiniciarTiempos(); texto.focus(); };
-if ($("agent-deck-btn")) $("agent-deck-btn").onclick = abrirAgentDeck;
-
-async function abrirAgentDeck() {
-  const btn = $("agent-deck-btn");
-  if (btn && btn.disabled) return;
-  // Abrir la pestaña en el mismo gesto del clic evita que el navegador la bloquee tras el fetch.
-  const pestana = window.open("", "parley-agent-deck");
-  if (pestana) {
-    try {
-      pestana.opener = null;
-      if (pestana.location.href === "about:blank") {
-        pestana.document.title = "Iniciando Agent Deck…";
-        pestana.document.body.textContent = "Iniciando Agent Deck web…";
-      }
-    } catch {}
-  }
-  if (btn) btn.disabled = true;
-  try {
-    const d = await post("/agent-deck/abrir");
-    if (pestana && !pestana.closed) {
-      pestana.location.href = d.url;
-      pestana.focus?.();
-    } else {
-      const abierta = window.open(d.url, "_blank", "noopener");
-      if (!abierta) mostrarToast(`Agent Deck web listo en ${d.url} (permite las ventanas emergentes para abrirlo automáticamente).`, "aviso", 6500);
-    }
-    if (d.iniciado) mostrarToast("Agent Deck web iniciado.", "ok", 2500);
-  } catch (e) {
-    if (pestana && !pestana.closed) {
-      try { if (pestana.location.href === "about:blank") pestana.close(); } catch {}
-    }
-    mostrarToast("No pude abrir Agent Deck web: " + e.message, "error");
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
 
 // ---------- historial de conversaciones (/resume) ----------
 const panelHist = $("panel-historial");
@@ -1801,18 +1764,11 @@ function pintarUso(ia, u) {
   caja.title = tip;
 }
 
-let agentDeckActivo = false;
 function pintarEstado(d) {
   const ok = v => v ? '<b class="ok">✔</b>' : '<b class="no">✘</b>';
   const dsTip = d.deepseek ? "OmniRoute disponible" : "OmniRoute no responde en http://127.0.0.1:20128";
   $("estado").innerHTML = `Claude ${ok(d.claude)} · Gemini ${ok(d.gemini)} · OpenRouter free <span title="${dsTip}">${ok(d.deepseek)}</span> · ${SKILLS.length} skills`;
   aplicarDeepSeek(d.deepseek);
-  agentDeckActivo = !!d.agent_deck;
-  const btnAgentDeck = $("agent-deck-btn");
-  if (btnAgentDeck) {
-    btnAgentDeck.hidden = !agentDeckActivo;
-    if (d.agent_deck_url) btnAgentDeck.title = `Abrir Agent Deck web (${d.agent_deck_url})`;
-  }
 }
 function refrescarEstado() {
   return fetch("/estado", { headers: CLAVE }).then(r => r.json()).then(d => { pintarEstado(d); return d; }).catch(() => null);
