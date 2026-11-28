@@ -1,7 +1,12 @@
 import { computed, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Conversacion, ConversacionesService, SIN_PROYECTO } from '../servicios/conversaciones.service';
-import { BarraLateralComponent } from './barra-lateral.component';
+import {
+  Conversacion,
+  ConversacionesService,
+  ProyectoResumen,
+  SIN_PROYECTO,
+} from '../servicios/conversaciones.service';
+import { BarraLateralComponent, VistaChat } from './barra-lateral.component';
 
 function conv(id: string, titulo: string, proyecto = ''): Conversacion {
   return { id, titulo, actualizada: 1000, mensajes: 2, respondiendo: false, proyecto };
@@ -12,9 +17,13 @@ describe('BarraLateralComponent', () => {
   let raiz: HTMLElement;
   let cargar: ReturnType<typeof vi.fn>;
   let elegirFiltro: ReturnType<typeof vi.fn>;
+  let nueva: ReturnType<typeof vi.fn>;
+  let abrir: ReturnType<typeof vi.fn>;
+  let alternarFijado: ReturnType<typeof vi.fn>;
   let lista: ReturnType<typeof signal<Conversacion[]>>;
   let busqueda: ReturnType<typeof signal<string>>;
   let proyectoFiltro: ReturnType<typeof signal<string>>;
+  let fijadosPersonalizados: ReturnType<typeof signal<string[] | null>>;
   let cargando: ReturnType<typeof signal<boolean>>;
   let error: ReturnType<typeof signal<string | null>>;
   let aviso: ReturnType<typeof signal<string>>;
@@ -27,6 +36,20 @@ describe('BarraLateralComponent', () => {
     const proyectos = computed(() =>
       [...new Set(lista().map((c) => c.proyecto).filter((p) => p !== ''))].sort(),
     );
+    const proyectosFijados = computed(() => {
+      const custom = fijadosPersonalizados();
+      if (custom === null) return proyectos();
+      const existentes = new Set(proyectos());
+      return custom.filter((p) => existentes.has(p));
+    });
+    const proyectosResumen = computed<ProyectoResumen[]>(() => {
+      const fijadosSet = new Set(proyectosFijados());
+      return proyectos().map((nombre) => ({
+        nombre,
+        fijado: fijadosSet.has(nombre),
+        conversaciones: lista().filter((c) => c.proyecto === nombre),
+      }));
+    });
     const haySueltas = computed(
       () => proyectos().length > 0 && lista().some((c) => c.proyecto === ''),
     );
@@ -35,9 +58,26 @@ describe('BarraLateralComponent', () => {
         {
           provide: ConversacionesService,
           useValue: {
-            lista, busqueda, proyectoFiltro, cargando, error, aviso, visibles, proyectos, haySueltas,
-            cargar, elegirFiltro,
-            abrir: vi.fn(), renombrar: vi.fn(), mover: vi.fn(), exportar: vi.fn(), borrar: vi.fn(),
+            lista,
+            busqueda,
+            proyectoFiltro,
+            cargando,
+            error,
+            aviso,
+            visibles,
+            proyectos,
+            proyectosFijados,
+            proyectosResumen,
+            haySueltas,
+            cargar,
+            elegirFiltro,
+            nueva,
+            alternarFijado,
+            abrir,
+            renombrar: vi.fn(),
+            mover: vi.fn(),
+            exportar: vi.fn(),
+            borrar: vi.fn(),
           },
         },
       ],
@@ -53,9 +93,13 @@ describe('BarraLateralComponent', () => {
   beforeEach(() => {
     cargar = vi.fn().mockResolvedValue(undefined);
     elegirFiltro = vi.fn();
+    nueva = vi.fn();
+    abrir = vi.fn();
+    alternarFijado = vi.fn();
     lista = signal<Conversacion[]>([]);
     busqueda = signal('');
     proyectoFiltro = signal('');
+    fijadosPersonalizados = signal<string[] | null>(null);
     cargando = signal(false);
     error = signal<string | null>(null);
     aviso = signal('');
@@ -65,6 +109,37 @@ describe('BarraLateralComponent', () => {
     montar();
     expect(q('aside[aria-label="Conversaciones"]')).not.toBeNull();
     expect(cargar).toHaveBeenCalledTimes(1);
+  });
+
+  it('muestra los accesos superiores (+ Nueva, Proyectos, Archivos, Ajustes) y emite vista', () => {
+    montar();
+    const vistas: VistaChat[] = [];
+    fixture.componentInstance.elegirVista.subscribe((v) => vistas.push(v));
+
+    q<HTMLButtonElement>('[aria-label="Nueva conversación"]')!.click();
+    expect(nueva).toHaveBeenCalledTimes(1);
+
+    const botones = Array.from(raiz.querySelectorAll<HTMLButtonElement>('.barra-nav button'));
+    expect(botones.map((b) => b.textContent?.trim())).toEqual(['Proyectos', 'Archivos', 'Ajustes']);
+
+    botones[0].click();
+    botones[1].click();
+    botones[2].click();
+    expect(vistas).toEqual(['proyectos', 'archivos', 'ajustes']);
+  });
+
+  it('emite alternarPlegada al pulsar el botón de plegar y oculta el cuerpo cuando está plegada', () => {
+    montar();
+    const eventos: number[] = [];
+    fixture.componentInstance.alternarPlegada.subscribe(() => eventos.push(1));
+
+    q<HTMLButtonElement>('[aria-label="Plegar barra lateral"]')!.click();
+    expect(eventos).toHaveLength(1);
+
+    fixture.componentRef.setInput('plegada', true);
+    fixture.detectChanges();
+    expect(q('.barra-cuerpo')).toBeNull();
+    expect(q('[aria-label="Desplegar barra lateral"]')).not.toBeNull();
   });
 
   it('muestra un estado accesible mientras carga', () => {
@@ -92,6 +167,57 @@ describe('BarraLateralComponent', () => {
     fixture.detectChanges();
     expect(busqueda()).toBe('lima');
     expect(filas().length).toBe(1);
+  });
+
+  describe('proyectos fijados desplegables', () => {
+    it('muestra los proyectos fijados, despliega hasta 3 chats y «Ver todo» filtra el proyecto', () => {
+      lista.set([
+        conv('1', 'Chat 1', 'Parley'),
+        conv('2', 'Chat 2', 'Parley'),
+        conv('3', 'Chat 3', 'Parley'),
+        conv('4', 'Chat 4', 'Parley'),
+        conv('5', 'Suelta'),
+      ]);
+      montar();
+
+      const toggle = q<HTMLButtonElement>('.fijado-toggle')!;
+      expect(toggle.textContent?.trim()).toBe('Parley');
+      expect(q('.fijado-hijos')).toBeNull();
+
+      toggle.click();
+      fixture.detectChanges();
+
+      const chats = raiz.querySelectorAll<HTMLButtonElement>('.fijado-chat');
+      expect(chats.length).toBe(3);
+      expect(Array.from(chats).map((b) => b.textContent?.trim())).toEqual([
+        'Chat 1',
+        'Chat 2',
+        'Chat 3',
+      ]);
+
+      chats[0].click();
+      expect(abrir).toHaveBeenCalledWith('1');
+
+      const verTodo = q<HTMLButtonElement>('.fijado-ver-todo')!;
+      expect(verTodo.textContent).toContain('Ver todo');
+      expect(verTodo.textContent).toContain('(4)');
+      verTodo.click();
+      expect(elegirFiltro).toHaveBeenCalledWith('Parley');
+    });
+
+    it('el botón desfijar llama a alternarFijado(proyecto)', () => {
+      lista.set([conv('1', 'Chat 1', 'Parley')]);
+      montar();
+      q<HTMLButtonElement>('[aria-label="Desfijar proyecto «Parley»"]')!.click();
+      expect(alternarFijado).toHaveBeenCalledWith('Parley');
+    });
+
+    it('si no hay proyectos fijados pero existen proyectos, ofrece elegirlos', () => {
+      lista.set([conv('1', 'Chat 1', 'Parley')]);
+      fijadosPersonalizados.set([]);
+      montar();
+      expect(raiz.textContent).toContain('Sin proyectos fijados.');
+    });
   });
 
   describe('aviso para lectores de pantalla', () => {

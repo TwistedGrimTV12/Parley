@@ -5,14 +5,252 @@
       <small>{{ t.chat.subtitulo }}</small>
     </div>
     <div class="inst-acciones-cab">
+      <div class="tema-selector" role="group" [attr.aria-label]="t.tema.grupo">
+        <button
+          type="button"
+          [attr.aria-pressed]="tema() === 'auto'"
+          [title]="t.tema.auto"
+          [attr.aria-label]="t.tema.auto"
+          (click)="cambiarTema('auto')"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          [attr.aria-pressed]="tema() === 'claro'"
+          [title]="t.tema.claro"
+          [attr.aria-label]="t.tema.claro"
+          (click)="cambiarTema('claro')"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path
+              d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"
+            />
+          </svg>
+        </button>
+        <button
+          type="button"
+          [attr.aria-pressed]="tema() === 'oscuro'"
+          [title]="t.tema.oscuro"
+          [attr.aria-label]="t.tema.oscuro"
+          (click)="cambiarTema('oscuro')"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z" />
+          </svg>
+        </button>
+      </div>
       <a class="btn-secundario" href="/?chat=1">{{ t.volverChat }}</a>
     </div>
   </header>
 
-  <div class="chat-rejilla">
-    <app-barra-lateral />
-    <main class="chat-principal">
-      <p>{{ t.chat.elige }}</p>
+  <div
+    class="chat-rejilla"
+    [class.chat-rejilla--plegada]="barraPlegada()"
+    [class.chat-rejilla--panel]="tienePanel()"
+  >
+    <app-barra-lateral
+      [vistaActiva]="vistaActiva()"
+      [plegada]="barraPlegada()"
+      (elegirVista)="cambiarVista($event)"
+      (alternarPlegada)="alternarBarra()"
+    />
+
+    <main class="chat-principal" [class.chat-principal--panel]="tienePanel()">
+      @switch (vistaActiva()) {
+        @case ('proyectos') {
+          <section class="panel-chat" [attr.aria-label]="t.chat.paneles.proyectosTitulo">
+            <div class="panel-chat-cab">
+              <div>
+                <h2>{{ t.chat.paneles.proyectosTitulo }}</h2>
+                <p>{{ t.chat.paneles.proyectosDesc }}</p>
+              </div>
+              <button type="button" class="conv-boton" (click)="cerrarPanel()">
+                {{ t.chat.cerrarPanel }}
+              </button>
+            </div>
+
+            @if (servicio.proyectosResumen().length === 0) {
+              <p class="panel-chat-vacio">{{ t.chat.paneles.proyectosVacio }}</p>
+            } @else {
+              <div class="panel-grid">
+                @for (p of servicio.proyectosResumen(); track p.nombre) {
+                  <article class="panel-tarjeta">
+                    <div class="panel-tarjeta-info">
+                      <h3>{{ p.nombre }}</h3>
+                      <span class="panel-tarjeta-meta">
+                        {{ t.conversaciones.chats(p.conversaciones.length) }}
+                      </span>
+                    </div>
+                    <div class="panel-tarjeta-acciones">
+                      <button
+                        type="button"
+                        class="conv-boton"
+                        [class.conv-boton--activo]="p.fijado"
+                        [attr.aria-pressed]="p.fijado"
+                        [attr.aria-label]="
+                          p.fijado
+                            ? t.conversaciones.desfijarProyecto(p.nombre)
+                            : t.conversaciones.fijarProyecto(p.nombre)
+                        "
+                        (click)="alternarFijado(p.nombre)"
+                      >
+                        {{ p.fijado ? t.conversaciones.fijado : t.conversaciones.fijar }}
+                      </button>
+                      <button type="button" class="conv-boton" (click)="verProyecto(p.nombre)">
+                        {{ t.conversaciones.verChats }}
+                      </button>
+                    </div>
+                  </article>
+                }
+              </div>
+            }
+          </section>
+        }
+
+        @case ('archivos') {
+          <section class="panel-chat" [attr.aria-label]="t.chat.paneles.archivosTitulo">
+            <div class="panel-chat-cab">
+              <div>
+                <h2>{{ t.chat.paneles.archivosTitulo }}</h2>
+                <p>{{ t.chat.paneles.archivosDesc }}</p>
+              </div>
+              <div class="panel-chat-cab-acciones">
+                <button
+                  type="button"
+                  class="conv-boton"
+                  [disabled]="archivosCargando()"
+                  (click)="cargarArchivos()"
+                >
+                  {{ t.chat.paneles.archivosRecargar }}
+                </button>
+                <button type="button" class="conv-boton" (click)="cerrarPanel()">
+                  {{ t.chat.cerrarPanel }}
+                </button>
+              </div>
+            </div>
+
+            @if (archivosError(); as msg) {
+              <div class="barra-error" role="alert">
+                <p>{{ msg }}</p>
+                <button type="button" class="conv-boton" (click)="cargarArchivos()">
+                  {{ t.conversaciones.reintentar }}
+                </button>
+              </div>
+            } @else if (archivosCargando() && archivos().length === 0) {
+              <div class="barra-cargando" role="status">
+                <p>{{ t.chat.paneles.archivosCargando }}</p>
+                <span class="barra-esqueleto"></span>
+                <span class="barra-esqueleto"></span>
+                <span class="barra-esqueleto"></span>
+              </div>
+            } @else if (archivos().length === 0) {
+              <p class="panel-chat-vacio">{{ t.chat.paneles.archivosVacio }}</p>
+            } @else {
+              <ul class="archivos-lista">
+                @for (item of archivos(); track item.ruta) {
+                  <li
+                    class="archivo-fila"
+                    [style.padding-left.px]="12 + item.nivel * 18"
+                    [attr.title]="item.ruta"
+                  >
+                    <svg class="barra-ico" viewBox="0 0 24 24" aria-hidden="true">
+                      @if (item.tipo === 'carpeta') {
+                        <path
+                          d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"
+                        />
+                      } @else {
+                        <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" />
+                        <path d="M14 3v5h5" />
+                      }
+                    </svg>
+                    <span class="archivo-nombre">{{ item.nombre }}</span>
+                    @if (item.tamanoTexto !== '') {
+                      <span class="archivo-tamano">{{ item.tamanoTexto }}</span>
+                    }
+                  </li>
+                }
+              </ul>
+              @if (archivosTruncado()) {
+                <p class="panel-chat-nota">{{ t.chat.paneles.archivosTruncado }}</p>
+              }
+            }
+          </section>
+        }
+
+        @case ('ajustes') {
+          <section class="panel-chat" [attr.aria-label]="t.chat.paneles.ajustesTitulo">
+            <div class="panel-chat-cab">
+              <div>
+                <h2>{{ t.chat.paneles.ajustesTitulo }}</h2>
+                <p>{{ t.chat.paneles.ajustesDesc }}</p>
+              </div>
+              <button type="button" class="conv-boton" (click)="cerrarPanel()">
+                {{ t.chat.cerrarPanel }}
+              </button>
+            </div>
+
+            <div class="panel-grid">
+              <article class="panel-tarjeta">
+                <div class="panel-tarjeta-info">
+                  <h3>{{ t.chat.paneles.ajustesTema }}</h3>
+                </div>
+                <div class="panel-tarjeta-acciones">
+                  <button
+                    type="button"
+                    class="conv-boton"
+                    [class.conv-boton--activo]="tema() === 'auto'"
+                    [attr.aria-pressed]="tema() === 'auto'"
+                    (click)="cambiarTema('auto')"
+                  >
+                    {{ t.tema.autoCorto }}
+                  </button>
+                  <button
+                    type="button"
+                    class="conv-boton"
+                    [class.conv-boton--activo]="tema() === 'claro'"
+                    [attr.aria-pressed]="tema() === 'claro'"
+                    (click)="cambiarTema('claro')"
+                  >
+                    {{ t.tema.claroCorto }}
+                  </button>
+                  <button
+                    type="button"
+                    class="conv-boton"
+                    [class.conv-boton--activo]="tema() === 'oscuro'"
+                    [attr.aria-pressed]="tema() === 'oscuro'"
+                    (click)="cambiarTema('oscuro')"
+                  >
+                    {{ t.tema.oscuroCorto }}
+                  </button>
+                </div>
+              </article>
+
+              <article class="panel-tarjeta">
+                <div class="panel-tarjeta-info">
+                  <h3>{{ t.chat.paneles.ajustesDiagnostico }}</h3>
+                  <span class="panel-tarjeta-meta">{{ t.chat.paneles.ajustesDiagnosticoDesc }}</span>
+                </div>
+                <div class="panel-tarjeta-acciones">
+                  <a class="conv-boton panel-enlace-btn" href="/app/">
+                    {{ t.conversaciones.diagnostico }}
+                  </a>
+                </div>
+              </article>
+            </div>
+
+            <p class="panel-chat-nota">{{ t.chat.paneles.ajustesNotaClasico }}</p>
+          </section>
+        }
+
+        @default {
+          <p>{{ t.chat.elige }}</p>
+        }
+      }
     </main>
   </div>
 </div>

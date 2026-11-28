@@ -57,7 +57,7 @@ class Base(unittest.TestCase):
         # agy falso que tarda un poco (para ver que el servidor no se bloquea entero)
         # y apunta en qué carpeta lo lanzaron y con qué prompt.
         servidor.AGY = programa_falso(
-            "agy", f"pwd > {TMP}/agy-cwd.txt\nfor a; do ultimo=$a; done\nprintf '%s' \"$ultimo\" > {TMP}/agy-prompt.txt\n"
+            "agy", f"pwd > {TMP}/agy-cwd.txt\ncat > {TMP}/agy-prompt.txt\n"
             f"printf '%s' \"$CLAUDE_MEM_EXCLUDED_PROJECTS\" > {TMP}/agy-env.txt\n"
             "sleep 1.5\necho '{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"hola\"}}'\n")
         servidor.CLAUDE = programa_falso("claude", f"cat > {TMP}/claude-prompt.txt\n" + "echo '{\"type\":\"result\",\"result\":\"hola\"}'\n")
@@ -72,6 +72,9 @@ class Base(unittest.TestCase):
         cls.srv.server_close()
 
     def setUp(self):
+        permisos_previos = servidor.PERMISOS_SESION
+        self.addCleanup(setattr, servidor, "PERMISOS_SESION", permisos_previos)
+        servidor.PERMISOS_SESION = {k: servidor.CONFIG_INICIAL[k] for k in servidor.CLAVES_PERMISOS}
         servidor.ARCHIVO_CONFIG.unlink(missing_ok=True)
         servidor.conversaciones.clear()
         servidor.turnos.clear()
@@ -696,10 +699,13 @@ class RutasDeImagenes(unittest.TestCase):
     def test_patron_de_rutas(self):
         casos = {
             "file:///home/g/z.webp": ["/home/g/z.webp"],
+            "file:///C:/Users/a/y.jpg": ["C:/Users/a/y.jpg"],
             "guardada en /tmp/salida/dibujo.PNG.": ["/tmp/salida/dibujo.PNG"],
-            "en C:\\Users\\a\\y.jpg ok": [],
+            "en C:\\Users\\a\\y.jpg ok": ["C:\\Users\\a\\y.jpg"],
+            "en C:/Users/a/y.jpg.": ["C:/Users/a/y.jpg"],
             "(guardada en /home/g/f.jpeg)": ["/home/g/f.jpeg"],
             "https://ej.com/i.png": [],
+            "a://ej.com/i.png": [],
             "mira /tmp/a b/c.png": [],
         }
         for texto, esperado in casos.items():
@@ -865,6 +871,58 @@ class RecorteDeHistorial(unittest.TestCase):
             self.assertTrue(marcha["detenido"])
         finally:
             servidor.en_marcha.pop("conv-prueba", None)
+
+
+class IntegracionProcesosWindows(unittest.TestCase):
+    def test_responder_gemini_envia_prompt_por_stdin_ndjson(self):
+        from unittest import mock
+        config = servidor.leer_config()
+        with mock.patch.object(servidor, "AGY", "/usr/bin/agy"), \
+             mock.patch.object(servidor, "correr", return_value=None) as correr:
+            servidor.responder_gemini(config, lambda _: None, [{"autor": "Tú", "texto": "hola"}])
+        comando, entrada = correr.call_args.args[0], correr.call_args.args[1]
+        self.assertIn("--input-format", comando)
+        self.assertIn("--output-format", comando)
+        self.assertNotIn("-p", comando)
+        payload = json.loads(entrada)
+        self.assertEqual(payload["event"], "user")
+        self.assertIn("hola", payload["message"]["content"])
+
+    def test_matar_en_windows_delega_en_procesos_sin_killpg(self):
+        from unittest import mock
+        proc = mock.Mock(pid=4321)
+        proc.poll.return_value = None
+        with mock.patch.object(servidor.procesos, "es_windows", return_value=True), \
+             mock.patch.object(servidor.procesos, "matar_arbol") as matar_arbol:
+            servidor.matar(proc)
+        matar_arbol.assert_called_once_with(proc, espera=2.0, bloqueante=False, es_windows=True)
+
+    def test_omniroute_vivo_usa_timeout_corto_en_loopback(self):
+        from unittest import mock
+        servidor._estado_omniroute = (0.0, False)
+        with mock.patch.object(servidor.socket, "create_connection", side_effect=OSError("refused")) as crear:
+            self.assertFalse(servidor.omniroute_vivo(ttl=0))
+        self.assertLessEqual(crear.call_args.kwargs["timeout"], 0.2)
+
+    def test_todas_las_cuotas_consulta_en_paralelo(self):
+        from unittest import mock
+        import time as _t
+        servidor._cache_cuotas.update(t=0.0, datos=None)
+        def lento_claude():
+            _t.sleep(0.15)
+            return {"ok": True, "limites": []}
+        def lento_gemini():
+            _t.sleep(0.15)
+            return {"ok": False, "error": "sin sesión"}
+        t0 = _t.monotonic()
+        with mock.patch.object(servidor, "cuotas_claude", side_effect=lento_claude), \
+             mock.patch.object(servidor, "cuotas_gemini", side_effect=lento_gemini), \
+             mock.patch.object(servidor, "cuotas_codex", side_effect=lento_gemini):
+            datos = servidor.todas_las_cuotas(forzar=True)
+        transcurrido = _t.monotonic() - t0
+        self.assertTrue(datos["claude"]["ok"])
+        self.assertFalse(datos["gemini"]["ok"])
+        self.assertLess(transcurrido, 0.27)
 
 
 if __name__ == "__main__":

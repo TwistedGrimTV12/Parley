@@ -43,6 +43,30 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
     await expect(cuerpo).not.toContainText('restante');
   });
 
+  test('el panel tiene su propio apartado de Codex con sus límites reales', async ({ page, servidor }) => {
+    const conCodex = {
+      ...CUOTAS,
+      codex: {
+        ok: true,
+        plan: 'plus',
+        agotado: true,
+        limites: [
+          { nombre: 'Sesión actual (5 h)', usado: 100, reinicia: Date.now() / 1000 + 3600 },
+          { nombre: 'Semanal', usado: 16, reinicia: Date.now() / 1000 + 86400 * 6 },
+        ],
+      },
+    };
+    await page.route('**/cuotas*', (r) => r.fulfill({ json: conCodex }));
+    await page.goto(`${servidor.url}/?chat=1`);
+    await page.locator('#usos').click();
+    const codex = page.locator('#cuotas-cuerpo .cuotas-sec.codex');
+    await expect(codex).toContainText('Codex');
+    await expect(codex).toContainText('Plus');
+    await expect(codex).toContainText('Límite alcanzado');
+    await expect(codex).toContainText('100% usado');
+    await expect(codex).toContainText('16% usado');
+  });
+
   test('con dos encuestas, las respuestas se guardan y salen juntas en un solo mensaje', async ({
     page,
     servidor,

@@ -1111,6 +1111,11 @@ function iasActivas() {
 }
 function quienes() {
   const v = $("quien").value;
+  if (v === "seleccion") {   // combinación elegida con los botones (quien-chips.js), en orden de turno
+    const e = (window.parleyEquipo?.() || []).filter(x => iasActivas().includes(x));
+    if (e.length) return e;
+    return ["claude", "gemini"];
+  }
   return v === "todos" ? iasActivas() : v === "ambos" ? ["claude", "gemini"] : [v];
 }
 
@@ -1401,10 +1406,14 @@ document.addEventListener("keydown", e => {
 });
 $("debatir").onclick = async () => {
   if ($("enviar").disabled) return;
+  const elegidas = quienes();
+  if (elegidas.length < 2) {
+    mostrarToast("Elige al menos dos IAs para que conversen entre ellas.", "aviso");
+    return;
+  }
   bloquear(true);
   try {
-    const modoDebate = $("modo").value === "consejo" ? "consejo" : "libre";
-    await turnos($("quien").value === "ambos" ? ["claude", "gemini"] : iasActivas(), modoDebate);
+    await turnos(elegidas, $("modo").value);
   } finally {
     bloquear(false); texto.focus();
   }
@@ -2000,7 +2009,9 @@ function resumenReal(d) {
   const propios = cincoH.filter(l => /gemini/i.test(l.grupo));
   REAL.gemini = (propios.length ? propios : cincoH).reduce((m, l) => !m || l.usado > m.usado ? l : m, null)
     || gl.reduce((m, l) => !m || l.usado > m.usado ? l : m, null);
-  for (const ia of ["claude", "gemini"]) if (ULTIMO_USO[ia]) pintarUso(ia, ULTIMO_USO[ia]);
+  const xl = d.codex && d.codex.ok ? d.codex.limites : [];
+  REAL.codex = xl.find(l => l.nombre === SESION_CLAUDE) || xl.reduce((m, l) => !m || l.usado > m.usado ? l : m, null);
+  for (const ia of ["claude", "gemini", "codex"]) if (ULTIMO_USO[ia]) pintarUso(ia, ULTIMO_USO[ia]);
   // Avisos al acercarse al límite de la sesión (5 h) o pasar del 50 % del semanal (ver avisos-uso.js).
   if (window.AvisosUso) window.AvisosUso.revisar(d, { hasta, toast: mostrarToast, almacen: localStorage, t: window.t });
 }
@@ -2024,16 +2035,17 @@ function pintarUso(ia, u) {
       + (u.cinco_h ? ` · ventana de 5 h: se renueva en ${hasta(u.cinco_h.reinicia)}` : "") + ` · ${tip}`;
   } else {
     const tope = u.tope || TOPE_GEMINI;
-    pct = Math.min(100, u.tokens / tope * 100);
+    pct = ia === "codex" && !u.tope ? 0 : Math.min(100, u.tokens / tope * 100);   // Codex: sin cuota real no hay barra inventada
     txt.textContent = u.turnos ? fmtTok(u.tokens) : "—";
     if (ia === "gemini") tip += ` · Antigravity no informa su límite: la barra es frente a ${fmtTok(tope)} tokens (se cambia en uso.json)`;
   }
   const real = REAL[ia];
   if (real) {                       // cuota real de la sesión actual (5 h): % usado
+    if (ia === "codex") caja.hidden = false;
     const usado = real.usado;
     pct = usado;
     txt.textContent = Math.round(usado) + " %";
-    const cual = ia === "claude" ? real.nombre : `${real.grupo} · ${NOMBRES_AGY[real.nombre] || real.nombre}`;
+    const cual = ia !== "gemini" ? real.nombre : `${real.grupo} · ${NOMBRES_AGY[real.nombre] || real.nombre}`;
     tip = `${cual}: ${Math.round(usado)} % usado` + (real.reinicia ? ` (se restablece en ${hasta(real.reinicia)})` : "")
       + ` · pulsa para ver todos los límites · ${fmtTok(u.tokens)} tokens en ${u.turnos} respuesta(s) en total`;
   }
@@ -2126,6 +2138,16 @@ function pintarCuotas(d) {
       h += grupo.limites.map(l => filaCuota(NOMBRES_AGY[l.nombre] || l.nombre, usadoAgy(l.restante), l.reinicia)).join("");
     }
   } else h += `<div class="cuotas-error">${esc(g.error || "Sin datos")}</div>`;
+  h += `</section>`;
+  const x = d.codex || {};
+  h += `<section class="cuotas-sec codex"><h3><i></i>Codex</h3>`;
+  if (x.ok) {
+    h += `<p class="sub">Límites del plan${x.plan ? " " + esc(x.plan.charAt(0).toUpperCase() + x.plan.slice(1)) : ""} · porcentaje usado</p>`;
+    if (x.agotado) h += `<div class="cuotas-error">Límite alcanzado: Codex no responderá hasta que se restablezca.</div>`;
+    h += x.limites.map(l => filaCuota(l.nombre, l.usado, l.reinicia)).join("");
+  } else h += `<div class="cuotas-error">${esc(x.error || "Sin datos")}</div>`;
+  const ux = ULTIMO_USO.codex;
+  if (ux && ux.turnos) h += `<p class="sub">En Parley: ${fmtTok(ux.tokens)} tokens en ${ux.turnos} respuesta(s)</p>`;
   h += `</section>`;
   $("cuotas-cuerpo").innerHTML = h;
   $("cuotas-cuerpo").querySelectorAll("i[data-pct]").forEach(i => { i.style.width = i.dataset.pct + "%"; });   // la CSP no admite style="" en el HTML

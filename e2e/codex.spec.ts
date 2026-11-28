@@ -262,7 +262,10 @@ test.describe('Integración de Codex en Parley', () => {
     );
 
     await page.goto(`${servidor.url}/?chat=1`);
-    await page.locator('.quien-chip[data-valor="codex"]').click();
+    // «Quién responde» son interruptores: se quitan Claude y Gemini y se queda solo Codex.
+    await page.locator('.quien-chip[data-valor="claude"]').click();
+    await page.locator('.quien-chip[data-valor="gemini"]').click();
+    await expect(page.locator('#quien')).toHaveValue('codex');
     await page.locator('#texto').fill('Ejecuta las pruebas');
     await page.locator('#enviar').click();
 

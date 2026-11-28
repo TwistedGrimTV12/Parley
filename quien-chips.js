@@ -1,52 +1,160 @@
-// «Quién responde» como botones con el logo de cada IA, en lugar de una lista desplegable.
-// El <select id="quien"> sigue siendo la fuente de verdad (app.js lo lee y lo escribe): aquí solo se
-// oculta y se dibujan botones que reflejan sus opciones visibles y lo que está elegido.
+// «Quién responde» como botones con el logo de cada IA. Cada botón se enciende y se queda encendido hasta que se
+// vuelve a pulsar: así se elige el equipo de la ronda (Claude + Codex, Gemini + Codex, las tres…).
+//
+// El <select id="quien"> sigue siendo la fuente de verdad que app.js lee y escribe. Valores:
+//   claude | gemini | codex | deepseek | aistudio   → una sola IA
+//   ambos                                           → Claude y Gemini (en ese orden)
+//   todos                                           → todas las disponibles (en el orden de siempre)
+//   seleccion                                       → combinación propia: la lista y su orden viven aquí
+// El orden en que se pulsan los botones es el orden de turno: en «Ejecutar y revisar» la primera ejecuta y las
+// demás revisan; en «Consejo» la última resume. La línea de resumen lo deja a la vista.
 (function () {
   "use strict";
   const sel = document.getElementById("quien");
   const cont = document.getElementById("quien-chips");
   if (!sel || !cont) return;
 
+  const IAS = ["claude", "gemini", "codex", "deepseek", "aistudio"];       // orden canónico
+  const SOLO_TEXTO = ["deepseek", "aistudio"];                              // sin herramientas: nunca ejecutan
   const LOGO = {
     claude: "/iconos/ias/claude.svg", gemini: "/iconos/ias/gemini.svg",
     codex: "/iconos/ias/codex.svg", deepseek: "/iconos/ias/openrouter.svg", aistudio: "/iconos/ias/aistudio.svg",
   };
   const ETIQUETA = { claude: "Claude", gemini: "Gemini", codex: "Codex", deepseek: "OpenRouter", aistudio: "AI Studio" };
+  const CLAVE = "parley-equipo";
+
+  let equipo = [];            // IAs elegidas, en orden de turno
+  let tocado = false;         // ¿el usuario ya eligió en esta sesión? Si no, se aplica lo guardado de la última vez
+
+  const disponibles = () => IAS.filter(v => {
+    const op = [...sel.options].find(o => o.value === v);
+    return op && !op.hidden && !op.disabled;
+  });
+  const mismo = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+  function guardado() {
+    try {
+      const g = JSON.parse(localStorage.getItem(CLAVE) || "null");
+      return Array.isArray(g) ? [...new Set(g.filter(v => IAS.includes(v)))] : [];
+    } catch { return []; }
+  }
+  function guardar() { try { localStorage.setItem(CLAVE, JSON.stringify(equipo)); } catch {} }
+
+  function desdeValor(v, disp) {
+    if (v === "todos") return disp;
+    if (v === "ambos") return ["claude", "gemini"].filter(x => disp.includes(x));
+    return IAS.includes(v) ? [v] : [];
+  }
+  // El valor más sencillo que describe a `lista`: así el resto de la app (y las pruebas) siguen viendo «todos», «ambos»…
+  function valorDe(lista, disp) {
+    if (lista.length === 1) return lista[0];
+    if (mismo(lista, ["claude", "gemini"])) return "ambos";
+    if (disp.length > 2 && mismo(lista, disp)) return "todos";
+    return "seleccion";
+  }
+  function asegurarOpcion() {
+    if ([...sel.options].some(o => o.value === "seleccion")) return;
+    const op = document.createElement("option");
+    op.value = "seleccion"; op.hidden = true; op.textContent = "Equipo elegido";
+    sel.append(op);
+  }
+
+  // Pone `equipo` al día con el <select> y con lo que hay disponible. Devuelve true si cambió el valor del select.
+  function sincronizar() {
+    const disp = disponibles();
+    let lista;
+    if (!tocado && guardado().some(v => disp.includes(v))) {
+      lista = guardado().filter(v => disp.includes(v));            // lo de la última vez, sin las IAs que ya no están
+    } else if (sel.value === "seleccion") {
+      lista = equipo.filter(v => disp.includes(v));
+    } else {
+      lista = desdeValor(sel.value, disp).filter(v => disp.includes(v));
+    }
+    if (!lista.length) lista = ["claude", "gemini"].filter(x => disp.includes(x));
+    if (!lista.length) lista = disp.slice(0, 1);
+    equipo = lista;
+    const nuevo = valorDe(equipo, disp);
+    if (sel.value !== nuevo) { sel.value = nuevo; return true; }
+    return false;
+  }
+
+  function rolesDe(lista, modo) {
+    const roles = lista.map(() => "");
+    if (lista.length < 2) return roles;
+    if (modo === "revisar") {
+      roles.fill("revisa");
+      roles[0] = SOLO_TEXTO.includes(lista[0]) ? "aconseja" : "ejecuta";
+    } else if (modo === "consejo") {
+      roles.fill("opina");
+      roles[roles.length - 1] = "resume";
+    }
+    return roles;
+  }
+  function resumen() {
+    const modo = document.getElementById("modo")?.value || "libre";
+    if (equipo.length === 1) return `Responde solo ${ETIQUETA[equipo[0]]}.`;
+    if (modo === "libre") return "Trabajan juntas: " + equipo.map(v => ETIQUETA[v]).join(" + ") + ".";
+    return rolesDe(equipo, modo).map((r, i) => `${ETIQUETA[equipo[i]]} ${r}`).join(" · ") + ".";
+  }
 
   function dibujar() {
-    const hayTodos = [...sel.options].some(o => o.value === "todos" && !o.hidden && !o.disabled);
+    const foco = cont.contains(document.activeElement) ? document.activeElement.dataset.valor : null;
+    asegurarOpcion();
+    sincronizar();
+    const disp = disponibles();
     cont.textContent = "";
-    for (const op of sel.options) {
-      if (op.hidden || op.disabled) continue;
-      const v = op.value;
-      const activo = v === sel.value;
+    disp.forEach(v => {
+      const pos = equipo.indexOf(v);
+      const activo = pos >= 0;
       const b = document.createElement("button");
       b.type = "button";
       b.className = "quien-chip" + (activo ? " activo" : "");
       b.dataset.valor = v;
-      b.setAttribute("role", "radio");
+      b.setAttribute("role", "checkbox");
       b.setAttribute("aria-checked", String(activo));
-      b.title = op.textContent.trim();
-      if (LOGO[v]) {
-        const img = document.createElement("img");
-        img.src = LOGO[v]; img.alt = ""; img.width = 14; img.height = 14;
-        b.append(img);
+      b.title = activo
+        ? `${ETIQUETA[v]} trabaja en esta ronda (pulsa para quitarla)`
+        : `Pulsa para que ${ETIQUETA[v]} trabaje en esta ronda`;
+      const img = document.createElement("img");
+      img.src = LOGO[v]; img.alt = ""; img.width = 14; img.height = 14;
+      b.append(img, Object.assign(document.createElement("span"), { textContent: ETIQUETA[v] }));
+      if (activo && equipo.length > 1) {
+        b.append(Object.assign(document.createElement("span"), { className: "orden", textContent: String(pos + 1) }));
       }
-      const nombre = ETIQUETA[v] || (v === "todos" ? "Todos" : hayTodos ? "Claude + Gemini" : "Los dos");
-      b.append(Object.assign(document.createElement("span"), { textContent: nombre }));
       cont.append(b);
-    }
+    });
+    const r = document.getElementById("equipo-resumen");
+    if (r) r.textContent = resumen();
+    if (foco) cont.querySelector(`button[data-valor="${foco}"]`)?.focus({ preventScroll: true });
   }
 
   cont.addEventListener("click", e => {
     const b = e.target.closest("button[data-valor]");
     if (!b) return;
-    sel.value = b.dataset.valor;
+    const v = b.dataset.valor;
+    const sigue = equipo.includes(v) ? equipo.filter(x => x !== v) : [...equipo, v];
+    if (!sigue.length) {   // siempre tiene que haber alguien que responda
+      window.mostrarToast?.("Tiene que haber al menos una IA elegida.", "aviso");
+      return;
+    }
+    equipo = sigue;
+    tocado = true;
+    guardar();
+    sel.value = valorDe(equipo, disponibles());
     sel.dispatchEvent(new Event("change", { bubbles: true }));   // app.js se entera como si lo hubiera tocado el usuario
   });
-  sel.addEventListener("change", dibujar);
+  // Cambio desde fuera (menú «/», otra parte de app.js): el select manda, salvo en «seleccion».
+  sel.addEventListener("change", () => {
+    if (sel.value !== "seleccion") equipo = desdeValor(sel.value, disponibles());
+    tocado = true;
+    guardar();
+    dibujar();
+  });
   document.addEventListener("parley:quien", dibujar);            // app.js cambió el valor por código
+  document.getElementById("modo")?.addEventListener("change", dibujar);
   new MutationObserver(dibujar).observe(sel, { subtree: true, childList: true, attributes: true, characterData: true });
+
+  window.parleyEquipo = () => equipo.slice();                     // app.js: IAs elegidas, en orden de turno
 
   sel.hidden = true;
   dibujar();

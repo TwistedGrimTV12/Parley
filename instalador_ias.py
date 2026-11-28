@@ -20,6 +20,8 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import procesos
+
 NAVEGADORES = (
     "brave-origin",
     "brave",
@@ -33,38 +35,45 @@ NAVEGADORES = (
     "firefox",
 )
 
+NAVEGADORES_WINDOWS = (
+    ("Microsoft Edge", Path("Microsoft/Edge/Application/msedge.exe")),
+    ("Google Chrome", Path("Google/Chrome/Application/chrome.exe")),
+    ("Brave", Path("BraveSoftware/Brave-Browser/Application/brave.exe")),
+    ("Mozilla Firefox", Path("Mozilla Firefox/firefox.exe")),
+)
+
 CACHE_TTL = 30.0
 _cache_candado = threading.Lock()
 _cache_resultado: tuple[float, tuple, dict] | None = None
 
 
+def _es_windows() -> bool:
+    return procesos.es_windows()
+
+
 def buscar_binario(nombre: str, home: Path | None = None) -> str | None:
-    """Busca un ejecutable en PATH o en ~/.local/bin."""
-    encontrado = shutil.which(nombre)
-    if encontrado:
-        return encontrado
-    base = home or Path.home()
-    for carpeta in (base / ".local" / "bin", base / ".npm-global" / "bin"):
-        candidato = carpeta / nombre
-        if candidato.is_file() and os.access(candidato, os.X_OK):
-            return str(candidato)
-    return None
+    """Busca un ejecutable en PATH y carpetas habituales del usuario (Linux y Windows)."""
+    return procesos.buscar_ejecutable(nombre, home=home, es_windows=_es_windows())
 
 
 def _ejecutar(cmd: list[str], timeout: float = 5.0) -> tuple[int | None, str, str]:
     """Ejecuta un comando corto de diagnóstico sin shell ni stdin."""
+    win = _es_windows()
     try:
+        cmd_seguro = procesos.resolver_comando_seguro(cmd, es_windows=win)
+        extra = {"creationflags": procesos.CREATE_NO_WINDOW} if win and sys.platform == "win32" else {}
         r = subprocess.run(
-            cmd,
+            cmd_seguro,
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
             stdin=subprocess.DEVNULL,
+            **extra,
         )
         return r.returncode, (r.stdout or "").strip(), (r.stderr or "").strip()
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired, procesos.ErrorComandoInseguro):
         return None, "", ""
 
 
@@ -77,6 +86,7 @@ def _diagnosticar_python() -> dict:
     v = sys.version_info
     ver = f"{v.major}.{v.minor}.{v.micro}"
     ok = (v.major, v.minor) >= (3, 10)
+    win = _es_windows()
     return {
         "id": "python",
         "titulo": "Python 3",
@@ -95,19 +105,32 @@ def _diagnosticar_python() -> dict:
         "pasos_guia": [] if ok else [
             {
                 "titulo": "Actualiza Python 3",
-                "descripcion": "Instala Python 3.10+ desde el gestor de paquetes de tu distribución Linux.",
-                "comando": "python3 --version",
+                "descripcion": (
+                    "Instala Python 3.12+ desde python.org o Microsoft Store (marca «Add python.exe to PATH»)."
+                    if win
+                    else "Instala Python 3.10+ desde el gestor de paquetes de tu distribución Linux."
+                ),
+                "comando": "winget install --id Python.Python.3.12 -e" if win else "python3 --version",
             }
         ],
     }
 
 
 def _diagnosticar_claude(claude_bin: str | None) -> dict:
-    guia_instalar = {
-        "titulo": "Instala Claude Code en tu usuario",
-        "descripcion": "Descarga el binario oficial en ~/.local/bin sin usar sudo.",
-        "comando": "curl -fsSL https://claude.ai/install.sh | bash",
-    }
+    win = _es_windows()
+    guia_instalar = (
+        {
+            "titulo": "Instala Claude Code en Windows",
+            "descripcion": "Usa el instalador oficial de Anthropic vía winget (binario nativo, sin administrador).",
+            "comando": "winget install --id Anthropic.ClaudeCode -e",
+        }
+        if win
+        else {
+            "titulo": "Instala Claude Code desde el instalador oficial",
+            "descripcion": "Descarga el instalador oficial desde docs.anthropic.com o instálalo con el paquete nativo de tu usuario.",
+            "comando": "npm install -g @anthropic-ai/claude-code --prefix ~/.local",
+        }
+    )
     guia_login = {
         "titulo": "Inicia sesión con tu cuenta de Claude",
         "descripcion": "Abre el acceso web en tu navegador y vincula tu suscripción (Pro/Max) o cuenta.",
@@ -124,7 +147,11 @@ def _diagnosticar_claude(claude_bin: str | None) -> dict:
             "ruta": "",
             "autenticado": False,
             "resumen": "No encontrado",
-            "detalle": "Falta el ejecutable `claude` en el PATH o en ~/.local/bin.",
+            "detalle": (
+                "Falta el ejecutable `claude.exe` en tu PATH."
+                if win
+                else "Falta el ejecutable `claude` en el PATH o en ~/.local/bin."
+            ),
             "pasos_guia": [guia_instalar, guia_login],
         }
 
@@ -179,17 +206,30 @@ def _diagnosticar_claude(claude_bin: str | None) -> dict:
 
 
 def _tiene_credencial_agy(home: Path) -> bool:
-    cred = home / ".config" / "antigravity" / "credential-user-scope"
-    try:
-        return cred.is_file() and cred.stat().st_size > 0
-    except OSError:
-        return False
+    rutas = [home / ".config" / "antigravity" / "credential-user-scope"]
+    if _es_windows():
+        for var in ("APPDATA", "LOCALAPPDATA"):
+            base = os.environ.get(var)
+            if base:
+                rutas.append(Path(base) / "antigravity" / "credential-user-scope")
+    for cred in rutas:
+        try:
+            if cred.is_file() and cred.stat().st_size > 0:
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def _diagnosticar_gemini(agy_bin: str | None, home: Path) -> dict:
+    win = _es_windows()
     guia_instalar = {
         "titulo": "Instala Antigravity CLI (agy)",
-        "descripcion": "Instala la CLI de Antigravity en ~/.local/bin o asegúrate de tener `agy` en tu PATH.",
+        "descripcion": (
+            "Descarga el instalador oficial de Antigravity para Windows y comprueba que `agy.exe` esté en tu PATH."
+            if win
+            else "Instala la CLI oficial de Antigravity en ~/.local/bin o asegúrate de tener `agy` en tu PATH."
+        ),
         "comando": "agy --version",
     }
     guia_login = {
@@ -208,7 +248,11 @@ def _diagnosticar_gemini(agy_bin: str | None, home: Path) -> dict:
             "ruta": "",
             "autenticado": False,
             "resumen": "No encontrado",
-            "detalle": "Falta el ejecutable `agy` en el PATH o en ~/.local/bin.",
+            "detalle": (
+                "Falta el ejecutable `agy.exe` en tu PATH."
+                if win
+                else "Falta el ejecutable `agy` en el PATH o en ~/.local/bin."
+            ),
             "pasos_guia": [guia_instalar, guia_login],
         }
 
@@ -277,10 +321,11 @@ def _diagnosticar_gemini(agy_bin: str | None, home: Path) -> dict:
 
 
 def _diagnosticar_codex(codex_bin: str | None) -> dict:
+    win = _es_windows()
     guia_instalar = {
         "titulo": "Instala Codex CLI (opcional)",
         "descripcion": "Solo hace falta si quieres sumar Codex (OpenAI) como participante con herramientas.",
-        "comando": "npm install -g @openai/codex --prefix ~/.local",
+        "comando": "npm install -g @openai/codex" if win else "npm install -g @openai/codex --prefix ~/.local",
     }
     guia_login = {
         "titulo": "Inicia sesión en Codex",
@@ -357,14 +402,22 @@ def _omniroute_activo(omniroute_url: str) -> bool:
 
 
 def _diagnosticar_omniroute(omniroute_url: str, home: Path) -> dict:
+    win = _es_windows()
     activo = _omniroute_activo(omniroute_url)
     binario = buscar_binario("omniroute", home=home)
-    clave_ok = (home / ".config" / "parley" / "deepseek.key").is_file()
+    rutas_clave = [home / ".config" / "parley" / "deepseek.key"]
+    if win and os.environ.get("APPDATA"):
+        rutas_clave.insert(0, Path(os.environ["APPDATA"]) / "Parley" / "deepseek.key")
+    clave_ok = any(p.is_file() for p in rutas_clave)
     pasos = [
         {
-            "titulo": "Instala OmniRoute (sin sudo)",
-            "descripcion": "Solo hace falta si quieres sumar OpenRouter free como tercer participante de solo texto.",
-            "comando": "npm install -g omniroute --include=optional --prefix ~/.local",
+            "titulo": "Instala OmniRoute (opcional)",
+            "descripcion": "Solo hace falta si quieres sumar OpenRouter free como participante de solo texto.",
+            "comando": (
+                "npm install -g omniroute --include=optional"
+                if win
+                else "npm install -g omniroute --include=optional --prefix ~/.local"
+            ),
         },
         {
             "titulo": "Arranca el servicio local",
@@ -406,9 +459,9 @@ def _diagnosticar_omniroute(omniroute_url: str, home: Path) -> dict:
 
 
 def _diagnosticar_trabajo(trabajo: Path) -> dict:
+    win = _es_windows()
     existe = trabajo.is_dir()
     escribible = existe and os.access(trabajo, os.W_OK | os.X_OK)
-    ruta_q = shlex.quote(str(trabajo))
     if existe and escribible:
         return {
             "id": "trabajo",
@@ -423,6 +476,11 @@ def _diagnosticar_trabajo(trabajo: Path) -> dict:
             "detalle": "Las IAs crean y editan archivos aquí, separadas del código del programa.",
             "pasos_guia": [],
         }
+    cmd_crear = (
+        f'New-Item -ItemType Directory -Force -Path "{trabajo}"'
+        if win
+        else f"mkdir -p {shlex.quote(str(trabajo))}"
+    )
     return {
         "id": "trabajo",
         "titulo": "Carpeta de trabajo",
@@ -438,13 +496,83 @@ def _diagnosticar_trabajo(trabajo: Path) -> dict:
             {
                 "titulo": "Crea la carpeta con permisos de usuario",
                 "descripcion": "Asegura que la carpeta exista y te pertenezca.",
-                "comando": f"mkdir -p {ruta_q}",
+                "comando": cmd_crear,
             }
         ],
     }
 
 
+def _navegador_windows() -> str:
+    raices = [
+        Path(p)
+        for p in (
+            os.environ.get("ProgramFiles(x86)"),
+            os.environ.get("ProgramFiles"),
+            os.environ.get("LOCALAPPDATA"),
+        )
+        if p
+    ]
+    for nombre, rel in NAVEGADORES_WINDOWS:
+        for base in raices:
+            if (base / rel).is_file():
+                return nombre
+    return ""
+
+
 def _diagnosticar_menu(home: Path, raiz: Path) -> dict:
+    if _es_windows():
+        appdata = os.environ.get("APPDATA")
+        menu_dir = (
+            Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Parley"
+            if appdata
+            else home / "AppData" / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Parley"
+        )
+        iniciar = menu_dir / "Parley.lnk"
+        detener = menu_dir / "Detener Parley.lnk"
+        accesos_ok = iniciar.is_file() and detener.is_file()
+        navegador = _navegador_windows()
+        cmd_instalar = f'powershell -ExecutionPolicy Bypass -File "{raiz / "instalar.ps1"}"'
+        if accesos_ok:
+            nav_txt = f"navegador {navegador}" if navegador else "usa navegador predeterminado"
+            return {
+                "id": "menu",
+                "titulo": "Accesos y navegador",
+                "categoria": "entorno",
+                "esencial": False,
+                "estado": "ok",
+                "version": "",
+                "ruta": str(menu_dir),
+                "autenticado": None,
+                "resumen": f"Accesos instalados · {nav_txt}",
+                "detalle": "«Parley» y «Detener Parley» están en tu menú Inicio de Windows.",
+                "pasos_guia": [
+                    {
+                        "titulo": "Reinstalar accesos si mueves la carpeta",
+                        "descripcion": "Actualiza los accesos del menú Inicio ejecutando instalar.ps1.",
+                        "comando": cmd_instalar,
+                    }
+                ],
+            }
+        return {
+            "id": "menu",
+            "titulo": "Accesos y navegador",
+            "categoria": "entorno",
+            "esencial": False,
+            "estado": "aviso",
+            "version": "",
+            "ruta": str(menu_dir),
+            "autenticado": None,
+            "resumen": f"Faltan accesos del menú Inicio · {navegador or 'navegador predeterminado'}",
+            "detalle": "Puedes abrir Parley con `python parley.py iniciar` o crear los accesos en el menú Inicio.",
+            "pasos_guia": [
+                {
+                    "titulo": "Crea los accesos en el menú Inicio",
+                    "descripcion": "Ejecuta el instalador PowerShell incluido en la carpeta de Parley.",
+                    "comando": cmd_instalar,
+                }
+            ],
+        }
+
     apps = home / ".local" / "share" / "applications"
     iniciar = apps / "chat-ias-iniciar.desktop"
     detener = apps / "chat-ias-detener.desktop"

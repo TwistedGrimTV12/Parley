@@ -20,6 +20,7 @@ Qué hace cada pieza:
 import itertools
 import os
 import shutil
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -28,6 +29,13 @@ PERFIL_DEFECTO = "normal"
 PERFILES_VALIDOS = ("ligero", "normal", "sin_limites")
 ESPERA_MAX_RAM = 120      # segundos que se espera a que haya memoria antes de seguir de todas formas
 SONDEO = 0.25             # cada cuánto se revisa si se canceló, cambió el límite o hay memoria
+
+_IDLE_PRIORITY_CLASS = 0x00000040
+_BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+
+
+def _es_windows():
+    return sys.platform == "win32" or os.name == "nt"
 
 
 def perfil(nombre):
@@ -54,8 +62,39 @@ def _leer_meminfo():
         return f.read()
 
 
+def _memoria_windows_mb():
+    """RAM física disponible en MB mediante GlobalMemoryStatusEx (Windows, solo stdlib)."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+
+        class _MEMORYSTATUSEX(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_uint64),
+                ("ullAvailPhys", ctypes.c_uint64),
+                ("ullTotalPageFile", ctypes.c_uint64),
+                ("ullAvailPageFile", ctypes.c_uint64),
+                ("ullTotalVirtual", ctypes.c_uint64),
+                ("ullAvailVirtual", ctypes.c_uint64),
+                ("ullAvailExtendedVirtual", ctypes.c_uint64),
+            ]
+
+        estado = _MEMORYSTATUSEX()
+        estado.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(estado)):
+            return int(estado.ullAvailPhys // (1024 * 1024))
+    except Exception:
+        pass
+    return None
+
+
 def memoria_disponible_mb():
-    """RAM disponible en MB (MemAvailable), o None si el sistema no la informa (macOS, Windows…)."""
+    """RAM disponible en MB (Linux vía /proc/meminfo, Windows vía GlobalMemoryStatusEx), o None."""
+    if _es_windows():
+        return _memoria_windows_mb()
     try:
         for linea in _leer_meminfo().splitlines():
             if linea.startswith("MemAvailable:"):
@@ -68,7 +107,9 @@ def memoria_disponible_mb():
 # ---------- prioridad, hilos y pauta para la IA ----------
 
 def prefijo_prioridad(nombre):
-    """Lista a anteponer al comando para bajarle la prioridad de CPU y de disco. [] si no hay nada que hacer."""
+    """Lista a anteponer al comando para bajarle la prioridad de CPU y de disco. [] en Windows o sin_limites."""
+    if _es_windows():
+        return []
     p = perfil(nombre)
     prefijo = []
     if p["ionice"]:
@@ -81,6 +122,19 @@ def prefijo_prioridad(nombre):
         if nice:
             prefijo += [nice, "-n", str(p["nice"])]
     return prefijo
+
+
+def creationflags_prioridad(nombre, *, es_windows=None):
+    """Flags de prioridad de CPU para CreateProcess en Windows (0 en POSIX o sin_limites)."""
+    win = _es_windows() if es_windows is None else bool(es_windows)
+    if not win:
+        return 0
+    p = perfil(nombre)
+    if p["nombre"] == "ligero":
+        return _IDLE_PRIORITY_CLASS
+    if p["nombre"] == "normal":
+        return _BELOW_NORMAL_PRIORITY_CLASS
+    return 0
 
 
 def entorno_hilos(nombre):

@@ -127,8 +127,9 @@
   <div class="aj-extras">
     <section class="aj-permisos">
       <h3>Permisos</h3>
+      <p class="aj-ayuda">Se aplican durante esta sesión. Al reiniciar Parley vuelven a los valores iniciales: Claude y Codex pueden editar; Gemini usa el modo plan, sin acceso ampliado ni modo sin restricciones.</p>
       <label class="interruptor"><input type="checkbox" id="claude_puede_editar"><span></span> Claude puede crear y editar archivos sin preguntarme</label>
-      <label class="interruptor"><input type="checkbox" id="gemini_puede_editar"><span></span> Gemini puede crear y editar archivos sin preguntarme</label>
+      <label class="interruptor peligro"><input type="checkbox" id="gemini_puede_editar"><span></span> ⚠️ Gemini puede editar archivos y ejecutar comandos sin sandbox</label>
       <label class="interruptor"><input type="checkbox" id="codex_puede_editar"><span></span> Codex puede crear y editar archivos sin preguntarme</label>
       <label class="interruptor"><input type="checkbox" id="acceso_pc"><span></span> Las IAs con herramientas ven toda mi carpeta de usuario</label>
       <label class="interruptor peligro"><input type="checkbox" id="sin_permisos"><span></span> ⚠️ Sin restricciones: pueden ejecutar cualquier comando en mi PC</label>
@@ -242,14 +243,16 @@
             <option value="codex" hidden>Solo Codex</option>
             <option value="deepseek" hidden>Solo OpenRouter free</option>
             <option value="aistudio" hidden>Solo Gemini AI Studio</option>
+            <option value="seleccion" hidden>Equipo elegido</option>
           </select>
-          <div id="quien-chips" class="quien-chips" role="radiogroup" aria-label="Quién responde"></div>
+          <div id="quien-chips" class="quien-chips" role="group" aria-label="Quién trabaja en esta ronda (pulsa para activar o quitar)"></div>
           <select id="modo" title="Modo de trabajo: cómo se reparten el trabajo las IAs">
             <option value="libre">Modo libre</option>
             <option value="revisar">Ejecutar y revisar</option>
             <option value="consejo">Consejo (nadie edita)</option>
           </select>
           <button id="debatir" type="button" title="Que cada uno opine sobre lo que dijo el otro">Que conversen entre ellos</button>
+          <p id="equipo-resumen" class="equipo-resumen" aria-live="polite"></p>
         </div>
         <div class="compositor-der">
           <button id="parar" type="button" title="Cortar a la IA que está respondiendo (y que no hable la siguiente)" hidden>⏹ Parar</button>

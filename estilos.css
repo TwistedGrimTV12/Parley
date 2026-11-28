@@ -1694,6 +1694,7 @@ footer textarea:focus { outline: none; }
   font-weight: 650;
   color: var(--texto-fuerte);
 }
+.aj-permisos .aj-ayuda { grid-column: 1 / -1; margin: 0; }
 .aj-apariencia .aj-ayuda,
 .aj-recursos .aj-ayuda { margin: 0 0 10px; }
 .aj-recursos #recursos-detalle { margin: 10px 0 0; }
@@ -1906,6 +1907,8 @@ footer textarea:focus { outline: none; }
 
 @media (max-width: 760px) {
   header { padding: 8px 12px; gap: 8px; }
+  .estado { max-width: 100%; flex-wrap: wrap; white-space: normal; }
+  .usos { max-width: 100%; flex-wrap: wrap; }
   .marca { flex-basis: 100%; }
   .uso-barra { width: 36px; }
   .header-acciones > button span { display: none; }
@@ -2057,6 +2060,7 @@ footer textarea:focus { outline: none; }
 @media (max-width: 640px) { .cuotas { top: 8px; right: 8px; left: 8px; width: auto; } }
 .cuotas-sec.claude { --c: var(--claude); }
 .cuotas-sec.gemini { --c: var(--gemini); }
+.cuotas-sec.codex { --c: var(--codex); }
 .cuotas-sec .sub.grupo { margin-top: 10px; }
 
 /* ---------- Documentos (Artifacts) ---------- */
@@ -2274,6 +2278,13 @@ body.con-panel #toasts {
   border-radius: var(--radio-sm);
 }
 .quien-chip img { display: block; flex: none; }
+.quien-chip .orden {
+  display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px;
+  font-size: 10.5px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums;
+  color: var(--texto-fuerte); background: color-mix(in srgb, var(--texto-fuerte) 16%, transparent); border-radius: 999px;
+}
+.equipo-resumen { flex: 1 1 100%; margin: 0; font-size: 12px; color: var(--suave); }
+.equipo-resumen:empty { display: none; }
 .quien-chip:hover { color: var(--texto-fuerte); background: var(--superficie-2); }
 .quien-chip.activo { color: var(--texto-fuerte); font-weight: 600; background: var(--superficie-2); border-color: var(--borde-foco); }
 .quien-chip[data-valor="claude"].activo { background: var(--claude-suave); border-color: var(--claude-borde); }
