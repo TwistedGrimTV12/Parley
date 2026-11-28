@@ -387,10 +387,15 @@ function ponerEncuesta(div, t) {
   div.append(e);
 }
 function fueElegida(e, i, etq) {
-  const r = e._texto;
+  let r = e._texto;
   if (r == null) return e._resp[i] === etq;
-  const t = r.trim();
   const autor = e.closest(".msg")?.dataset.autor || "";
+  const bloques = r.trim().split(/\n\n(?=Sobre las? preguntas? de )/);   // respuestas de varias IAs enviadas juntas
+  if (autor && bloques.length > 1) {
+    r = bloques.find(b => b.startsWith(`Sobre la pregunta de ${autor}: `) || b.startsWith(`Sobre las preguntas de ${autor}:\n`));
+    if (r == null) return false;
+  }
+  const t = r.trim();
   if (autor && t.startsWith("Sobre la pregunta de ") && !t.startsWith(`Sobre la pregunta de ${autor}: `)) return false;
   if (autor && t.startsWith("Sobre las preguntas de ") && !t.startsWith(`Sobre las preguntas de ${autor}:\n`)) return false;
   if (e._qs.length > 1) return r.split("\n").some(l => l.trim() === `- ${e._qs[i].texto}: ${etq}`);
@@ -409,7 +414,8 @@ function botonOpcion(o, n) {
 function pintarPaso(e) {
   const qs = e._qs, multi = qs.length > 1;
   e.innerHTML = ""; e.classList.toggle("multi", multi); e.classList.toggle("cerrada", e._cerrada);
-  if (e._cerrada) {   // solo lectura: todas las preguntas con lo que se contestó marcado
+  e.classList.toggle("guardada", !!e._guardada && !e._cerrada);
+  if (e._cerrada || e._guardada) {   // solo lectura: todas las preguntas con lo que se contestó marcado
     qs.forEach((q, i) => {
       const bloque = document.createElement("div"); bloque.className = "enc-bloque";
       if (multi) { const t = document.createElement("div"); t.className = "enc-pregunta"; t.textContent = q.texto; bloque.append(t); }
@@ -419,6 +425,11 @@ function pintarPaso(e) {
       });
       bloque.append(fila); e.append(bloque);
     });
+    if (e._guardada && !e._cerrada) {
+      const nota = document.createElement("div"); nota.className = "enc-nota";
+      nota.textContent = "⏳ Guardada: se enviará con las demás cuando terminen las IAs";
+      e.append(nota);
+    }
     return;
   }
   const q = qs[e._paso];
@@ -459,21 +470,43 @@ function pintarPaso(e) {
   }
   e.append(fila, extra);
 }
+// Tu respuesta no sale al instante: se guarda en la encuesta y se envía, junta con las de las demás IAs,
+// cuando ya no hay nadie escribiendo ni otra encuesta sin contestar (o al pulsar «Enviar ahora»).
+const encuestas = () => [...chat.querySelectorAll(".encuesta")];
+const guardadas = () => encuestas().filter(x => x._guardada && !x._cerrada);
+const sinContestar = () => encuestas().filter(x => !x._cerrada && !x._guardada);
 async function responderPaso(e, valor) {
-  if (e._cerrada) return;
-  if ($("enviar").disabled) { mostrarToast("⏳ Espera a que terminen de responder las IAs y vuelve a elegir.", "aviso"); return; }
+  if (e._cerrada || e._guardada) return;
   if (subidasEnCurso) { mostrarToast("⏳ Espera a que termine de subirse el archivo y vuelve a enviar.", "aviso"); return; }
   e._resp[e._paso] = valor;
   if (e._paso < e._qs.length - 1) { e._paso++; return pintarPaso(e); }
-  const qs = e._qs, de = autorSiHablaronDespues(e);
+  const qs = e._qs;
+  const hayMas = $("enviar").disabled || sinContestar().some(x => x !== e) || guardadas().length > 0;
+  const de = hayMas ? (e.closest(".msg")?.dataset.autor || "") : autorSiHablaronDespues(e);
   let envio = qs.length === 1 ? (e._resp[0] || "")
     : qs.map((q, i) => e._resp[i] ? `- ${q.texto}: ${e._resp[i]}` : "").filter(Boolean).join("\n")
       || "Prefiero no contestar estas preguntas: decide tú lo que veas mejor.";
   if (!envio) return;
   if (de) envio = qs.length === 1 ? `Sobre la pregunta de ${de}: ${envio}` : `Sobre las preguntas de ${de}:\n${envio}`;
-  e._cerrada = true; e._texto = envio; pintarPaso(e);
-  texto.value = envio; await enviar();
+  e._guardada = envio; pintarPaso(e); pintarGuardadas();
+  if (hayMas && $("enviar").disabled) mostrarToast("✔ Respuesta guardada: se enviará cuando terminen las IAs.", "aviso");
+  await intentarEnviarGuardadas();
 }
+async function intentarEnviarGuardadas(forzar = false) {
+  if (!guardadas().length || $("enviar").disabled || subidasEnCurso) return;
+  if (!forzar && sinContestar().length) return;
+  await enviar(true);
+}
+function pintarGuardadas() {
+  const g = guardadas(), caja = $("guardadas");
+  caja.hidden = !g.length;
+  if (!g.length) return;
+  const falta = sinContestar().length, ocupado = $("enviar").disabled;
+  $("guardadas-txt").textContent = `⏳ ${g.length} ${g.length === 1 ? "respuesta guardada" : "respuestas guardadas"} · ` +
+    (ocupado ? "se envían cuando terminen las IAs" : falta ? `falta contestar ${falta} ${falta === 1 ? "encuesta" : "encuestas"}` : "enviando…");
+  $("guardadas-enviar").hidden = ocupado;
+}
+$("guardadas-enviar").addEventListener("click", () => intentarEnviarGuardadas(true));
 // Una pregunta sigue abierta hasta que TÚ escribes después de ella. Que otra IA hable luego (en una
 // ronda con varias) no la cierra; en las ya contestadas se marca lo que respondiste.
 function actualizarEncuestas() {
@@ -484,10 +517,12 @@ function actualizarEncuestas() {
     const siguiente = msgs.slice(i + 1).find(x => x.classList.contains("Tú"));
     const resp = siguiente ? siguiente.querySelector(".contenido").textContent : null;
     const cerrada = !!siguiente;
+    if (cerrada) e._guardada = null;   // ya salió (o escribiste tú después): deja de estar pendiente
     if (cerrada !== e._cerrada || resp !== e._texto) {
       e._cerrada = cerrada; e._texto = resp; pintarPaso(e);
     }
   });
+  pintarGuardadas();
 }
 // Si otra IA habló después de la que preguntó, la respuesta debe decir a quién contesta.
 function autorSiHablaronDespues(e) {
@@ -501,7 +536,7 @@ document.addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey || !/^[1-9]$/.test(e.key)) return;
   if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || document.activeElement.isContentEditable) return;
   if (hayDialogo()) return;
-  const abierta = [...chat.querySelectorAll(".encuesta:not(.cerrada)")].pop();
+  const abierta = [...chat.querySelectorAll(".encuesta:not(.cerrada):not(.guardada)")].pop();
   const b = abierta && abierta.querySelectorAll(".enc-opciones .opcion:not(.otra):not(.omitir)")[+e.key - 1];
   if (b) { e.preventDefault(); b.click(); }
 });
@@ -962,22 +997,28 @@ function aplicarDeepSeek(activo) {
 
 // ---------- acciones ----------
 const botones = ["enviar", "debatir", "reiniciar", "adjuntar", "historial-btn"].map($);
-function bloquear(si) { botones.forEach(b => b.disabled = si); $("parar").hidden = !si; $("enviar").hidden = si; actualizarReintentos(); }
+function bloquear(si) {
+  botones.forEach(b => b.disabled = si); $("parar").hidden = !si; $("enviar").hidden = si; actualizarReintentos(); pintarGuardadas();
+  if (!si) setTimeout(() => intentarEnviarGuardadas(), 0);   // terminó la ronda: salen las respuestas guardadas
+}
 function quienes() { const v = $("quien").value; return v === "todos" ? ["claude", "gemini", "deepseek"] : v === "ambos" ? ["claude", "gemini"] : [v]; }
 
 function ajustarAltura() { texto.style.height = "auto"; texto.style.height = Math.min(texto.scrollHeight, 220) + "px"; }
 
 let subidasEnCurso = 0;   // subidas aún en vuelo: «Enviar» espera a que terminen
-async function enviar() {
+async function enviar(soloGuardadas = false) {   // soloGuardadas: salen solo las respuestas a encuestas, sin tocar lo que escribes
+  soloGuardadas = soloGuardadas === true;          // (el botón le pasa el evento)
   if (subidasEnCurso) { mostrarToast("⏳ Espera a que termine de subirse el archivo y vuelve a enviar.", "aviso"); return; }
-  const msg = texto.value.trim();
-  if (!msg && !pendientes.length) return;
+  const propio = soloGuardadas ? "" : texto.value.trim();
+  const msg = [...guardadas().map(x => x._guardada), propio].filter(Boolean).join("\n\n");
+  const adj = soloGuardadas ? [] : pendientes;
+  if (!msg && !adj.length) return;
   if ($("enviar").disabled) return;
-  const imagenes = pendientes.filter(p => p.imagen).map(p => p.nombre);
-  const archivos = pendientes.filter(p => !p.imagen).map(p => p.nombre);
-  const adjuntosEnviados = pendientes;
-  pendientes = []; $("previas").innerHTML = "";
-  texto.value = ""; guardarBorrador(); ajustarAltura(); cerrarPaleta(); bloquear(true);
+  const imagenes = adj.filter(p => p.imagen).map(p => p.nombre);
+  const archivos = adj.filter(p => !p.imagen).map(p => p.nombre);
+  const adjuntosEnviados = adj;
+  if (!soloGuardadas) { pendientes = []; $("previas").innerHTML = ""; texto.value = ""; guardarBorrador(); ajustarAltura(); cerrarPaleta(); }
+  bloquear(true);
   const nodo = burbuja("Tú", msg, { imagenes, archivos });
   actualizarEncuestas();
   let guardado = false;
@@ -989,7 +1030,7 @@ async function enviar() {
     if (e.status === 404) fijarConv(null);   // se borró desde otra ventana: el próximo mensaje empieza una nueva
     if (!guardado) {   // no llegó al servidor: devolver lo escrito y los adjuntos para no perderlos
       if (nodo && nodo.div) { nodo.div.remove(); actualizarEncuestas(); actualizarReintentos(); }
-      texto.value = msg; ajustarAltura(); guardarBorrador();
+      if (!soloGuardadas) { texto.value = propio; ajustarAltura(); guardarBorrador(); }   // las respuestas siguen guardadas
       adjuntosEnviados.forEach(a => { pendientes.push(a); pintarPrevia(a); });
     }
     burbuja("Sistema", "⚠️ No se pudo enviar: " + e.message +
@@ -1718,11 +1759,19 @@ function hasta(ts) {
 }
 // Cuotas reales (de /cuotas): si existen, mandan sobre la barra aproximada por tokens.
 const REAL = {}, ULTIMO_USO = {};
+// El encabezado muestra la cuota de la SESIÓN actual (ventana de 5 h), no la más gastada de todas.
+// Si el plan no la informa, cae a la más gastada. Todo se expresa como «% usado».
+const SESION_CLAUDE = "Sesión actual (5 h)", SESION_AGY = "Five Hour Limit Remaining";
+const usadoAgy = restante => Math.round((100 - restante) * 100) / 100;   // Antigravity informa lo que queda: se invierte
 function resumenReal(d) {
   const c = d.claude, g = d.gemini;
-  REAL.claude = c && c.ok && c.limites.length ? c.limites.reduce((m, l) => l.usado > m.usado ? l : m) : null;
-  const gl = g && g.ok ? g.grupos.flatMap(x => x.limites.map(l => ({ ...l, grupo: x.grupo }))) : [];
-  REAL.gemini = gl.length ? gl.reduce((m, l) => l.restante < m.restante ? l : m) : null;
+  const cl = c && c.ok ? c.limites : [];
+  REAL.claude = cl.find(l => l.nombre === SESION_CLAUDE) || cl.reduce((m, l) => !m || l.usado > m.usado ? l : m, null);
+  const gl = g && g.ok ? g.grupos.flatMap(x => x.limites.map(l => ({ ...l, grupo: x.grupo, usado: usadoAgy(l.restante) }))) : [];
+  const cincoH = gl.filter(l => l.nombre === SESION_AGY);
+  const propios = cincoH.filter(l => /gemini/i.test(l.grupo));
+  REAL.gemini = (propios.length ? propios : cincoH).reduce((m, l) => !m || l.usado > m.usado ? l : m, null)
+    || gl.reduce((m, l) => !m || l.usado > m.usado ? l : m, null);
   for (const ia of ["claude", "gemini"]) if (ULTIMO_USO[ia]) pintarUso(ia, ULTIMO_USO[ia]);
 }
 function refrescarBarrasReales() {
@@ -1750,8 +1799,8 @@ function pintarUso(ia, u) {
     if (ia === "gemini") tip += ` · Antigravity no informa su límite: la barra es frente a ${fmtTok(tope)} tokens (se cambia en uso.json)`;
   }
   const real = REAL[ia];
-  if (real) {                       // cuota real: la barra es la más gastada de los límites del plan
-    const usado = ia === "claude" ? real.usado : 100 - real.restante;
+  if (real) {                       // cuota real de la sesión actual (5 h): % usado
+    const usado = real.usado;
     pct = usado;
     txt.textContent = Math.round(usado) + " %";
     const cual = ia === "claude" ? real.nombre : `${real.grupo} · ${NOMBRES_AGY[real.nombre] || real.nombre}`;
@@ -1811,11 +1860,11 @@ fetch("/skills", { headers: CLAVE }).then(r => r.json()).then(d => { SKILLS = d.
   });
 
 
-// ---- panel «Límites de uso»: cuotas reales (Claude: % usado · Gemini/Agy: % restante) ----
+// ---- panel «Límites de uso»: cuotas reales, las dos IAs en «% usado» (Antigravity informa «restante» y se invierte) ----
 const cuotasPanel = $("cuotas"), cuotasBoton = $("usos");
-const NOMBRES_AGY = { "Weekly Limit Remaining": "Límite semanal restante", "Five Hour Limit Remaining": "Límite de 5 horas restante" };
-function filaCuota(nombre, pct, texto, reinicia, invertida) {
-  const usado = invertida ? 100 - pct : pct;                       // para el color: cuánto se ha gastado
+const NOMBRES_AGY = { "Weekly Limit Remaining": "Límite semanal", "Five Hour Limit Remaining": "Sesión actual (5 h)" };
+function filaCuota(nombre, usado, reinicia) {                      // siempre «% usado», para Claude y para Antigravity
+  const pct = usado, texto = (Math.round(usado * 10) / 10) + "% usado";
   const clase = usado >= 90 ? " lleno" : usado >= 70 ? " alto" : "";
   const cuando = reinicia ? `Se restablece en ${hasta(reinicia)}` : "";
   return `<div class="cuota${clase}"><div class="cuota-fila"><span>${esc(nombre)}</span><span>${texto}</span></div>` +
@@ -1829,16 +1878,16 @@ function pintarCuotas(d) {
   h += `<section class="cuotas-sec claude"><h3><i></i>Claude</h3>`;
   if (c.ok) {
     h += `<p class="sub">Límites del plan · porcentaje usado</p>`;
-    h += c.limites.map(l => filaCuota(l.nombre, l.usado, Math.round(l.usado) + "% usado", l.reinicia, false)).join("");
+    h += c.limites.map(l => filaCuota(l.nombre, l.usado, l.reinicia)).join("");
   } else h += `<div class="cuotas-error">${esc(c.error || "Sin datos")}</div>`;
   h += `</section>`;
   const g = d.gemini || {};
   h += `<section class="cuotas-sec gemini"><h3><i></i>Gemini (Antigravity)</h3>`;
   if (g.ok) {
+    h += `<p class="sub">Límites del plan · porcentaje usado</p>`;
     for (const grupo of g.grupos) {
       h += `<p class="sub grupo"><b>${esc(grupo.grupo)}</b></p>`;
-      h += grupo.limites.map(l => filaCuota(NOMBRES_AGY[l.nombre] || l.nombre, l.restante,
-        (Math.round(l.restante * 100) / 100) + "% restante", l.reinicia, true)).join("");
+      h += grupo.limites.map(l => filaCuota(NOMBRES_AGY[l.nombre] || l.nombre, usadoAgy(l.restante), l.reinicia)).join("");
     }
   } else h += `<div class="cuotas-error">${esc(g.error || "Sin datos")}</div>`;
   h += `</section>`;
