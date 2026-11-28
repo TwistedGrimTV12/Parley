@@ -1,7 +1,5 @@
-import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { InstaladorComponent } from './instalador/instalador.component';
-import { AgentDeckService } from './servicios/agent-deck.service';
 import { DiagnosticoRespuesta, DiagnosticoService } from './servicios/diagnostico.service';
 
 const RESPUESTA_LISTA: DiagnosticoRespuesta = {
@@ -104,19 +102,6 @@ const RESPUESTA_PENDIENTE: DiagnosticoRespuesta = {
   ],
 };
 
-const mockAgentDeck = () => ({
-  provide: AgentDeckService,
-  useValue: {
-    disponible: signal(false),
-    url: signal(''),
-    abriendo: signal(false),
-    aviso: signal(null),
-    cargarEstado: vi.fn().mockResolvedValue(undefined),
-    abrir: vi.fn().mockResolvedValue(undefined),
-    limpiarAviso: vi.fn(),
-  },
-});
-
 describe('InstaladorComponent', () => {
   it('muestra estado listo y botón Ir al chat cuando todo esencial pasa', async () => {
     await TestBed.configureTestingModule({
@@ -126,7 +111,6 @@ describe('InstaladorComponent', () => {
           provide: DiagnosticoService,
           useValue: { obtener: async () => RESPUESTA_LISTA },
         },
-        mockAgentDeck(),
       ],
     }).compileComponents();
 
@@ -154,7 +138,6 @@ describe('InstaladorComponent', () => {
             },
           },
         },
-        mockAgentDeck(),
       ],
     }).compileComponents();
 

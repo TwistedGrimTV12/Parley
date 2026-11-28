@@ -449,68 +449,12 @@ def buscar(nombre):
 
 CLAUDE = buscar("claude")
 AGY = buscar("agy")
-AGENT_DECK = buscar("agent-deck")
-AGENT_DECK_PUERTO = int(os.environ.get("AGENT_DECK_WEB_PUERTO", "8420"))
-AGENT_DECK_PROC = None
-candado_agent_deck = threading.Lock()
 
 
 def refrescar_binarios():
-    global CLAUDE, AGY, AGENT_DECK
+    global CLAUDE, AGY
     CLAUDE = buscar("claude")
     AGY = buscar("agy")
-    AGENT_DECK = buscar("agent-deck")
-
-
-def agent_deck_url():
-    return f"http://127.0.0.1:{AGENT_DECK_PUERTO}/"
-
-
-def puerto_local_activo(puerto):
-    """Comprueba si ya hay un servidor escuchando en 127.0.0.1:<puerto>."""
-    try:
-        with socket.create_connection(("127.0.0.1", puerto), timeout=0.3):
-            return True
-    except OSError:
-        return False
-
-
-def abrir_agent_deck_web():
-    """Arranca `agent-deck web --no-tui` si no está escuchando ya en su puerto y devuelve su URL."""
-    global AGENT_DECK, AGENT_DECK_PROC
-    url = agent_deck_url()
-    with candado_agent_deck:
-        if AGENT_DECK_PROC is not None:
-            AGENT_DECK_PROC.poll()   # recoge procesos previos ya cerrados para no dejar zombis
-        if puerto_local_activo(AGENT_DECK_PUERTO):
-            return {"ok": True, "url": url, "iniciado": False}
-        binario = AGENT_DECK or buscar("agent-deck")
-        if not binario:
-            raise ErrorPeticion(503, "No encuentro agent-deck instalado en este equipo.")
-        AGENT_DECK = binario
-        entorno = dict(os.environ)
-        local_bin = str(Path.home() / ".local" / "bin")
-        ruta_actual = entorno.get("PATH", "")
-        if local_bin not in ruta_actual.split(os.pathsep):
-            entorno["PATH"] = f"{local_bin}{os.pathsep}{ruta_actual}" if ruta_actual else local_bin
-        try:
-            proc = subprocess.Popen(
-                [binario, "web", "--no-tui", "--listen", f"127.0.0.1:{AGENT_DECK_PUERTO}"],
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                cwd=str(TRABAJO) if TRABAJO.is_dir() else None,
-                env=entorno, start_new_session=True,
-            )
-            AGENT_DECK_PROC = proc
-        except OSError as e:
-            raise ErrorPeticion(500, f"No pude arrancar agent-deck web: {e}")
-        limite = time.monotonic() + 5.0
-        while time.monotonic() < limite:
-            if puerto_local_activo(AGENT_DECK_PUERTO):
-                return {"ok": True, "url": url, "iniciado": True}
-            if proc.poll() is not None:
-                raise ErrorPeticion(502, f"agent-deck web se cerró al arrancar (código {proc.returncode}).")
-            time.sleep(0.1)
-        raise ErrorPeticion(504, "agent-deck web tardó demasiado en responder.")
 
 
 def leer_config():
@@ -1829,8 +1773,6 @@ class Manejador(BaseHTTPRequestHandler):
         elif ruta == "/estado":
             # Ya no hay historial «del servidor»: cada ventana pide el de su conversación con /reanudar.
             self._json({"claude": bool(CLAUDE), "gemini": bool(AGY), "deepseek": omniroute_vivo(),
-                        "agent_deck": bool(AGENT_DECK or buscar("agent-deck")),
-                        "agent_deck_url": agent_deck_url(),
                         "config": leer_config(), "respondiendo": respondiendo(),
                         "uso": {ia: dict(USO[ia]) for ia in ("claude", "gemini", "deepseek")}})
         elif ruta == "/diagnostico":
@@ -2121,8 +2063,6 @@ class Manejador(BaseHTTPRequestHandler):
                 for a in archivos:   # traen todos tus chats: no dejarlos en la carpeta de las IAs
                     a.unlink(missing_ok=True)
             self._json(r)
-        elif ruta == "/agent-deck/abrir":
-            self._json(abrir_agent_deck_web())
         elif ruta == "/responder":
             self._responder(datos)
         elif ruta == "/ronda":
