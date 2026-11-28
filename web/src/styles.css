@@ -513,3 +513,242 @@ a:hover {
     transition: none;
   }
 }
+
+/* ---------- Conversaciones: fila (ver DESIGN.md «La mesa de trabajo») ---------- */
+
+.conv-fila {
+  display: block;
+  border-radius: var(--radio-sm);
+}
+
+.conv-fila:hover,
+.conv-fila:focus-within {
+  background: var(--superficie-hover);
+}
+
+.conv-linea {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 12px;
+}
+
+.conv-principal {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.conv-abrir {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.conv-titulo {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14.5px;
+  font-weight: 650;
+  line-height: 1.3;
+  color: var(--texto-fuerte);
+}
+
+.conv-meta {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--suave);
+}
+
+.conv-acciones {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+}
+
+.conv-fila:hover .conv-acciones,
+.conv-fila:focus-within .conv-acciones {
+  opacity: 1;
+}
+
+@media (hover: none), (max-width: 899px) {
+  .conv-acciones {
+    opacity: 1;
+  }
+}
+
+.conv-icono {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radio-xs);
+  background: none;
+  color: var(--suave);
+  cursor: pointer;
+}
+
+.conv-icono:hover {
+  background: var(--superficie-2);
+  color: var(--texto-fuerte);
+}
+
+.conv-icono svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@media (hover: none) {
+  .conv-icono {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+.conv-resp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--acento-suave);
+  color: var(--enlace);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.conv-resp-punto {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--acento-linea);
+  animation: conv-pulso 1.6s ease-in-out infinite;
+}
+
+@keyframes conv-pulso {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* Formularios en línea y confirmación: la fila cambia de modo en el sitio. */
+
+.conv-edicion,
+.conv-confirmar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.conv-edicion .conv-titulo {
+  flex: 1 1 100%;
+}
+
+.conv-confirmar-texto {
+  flex: 1 1 8rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.conv-confirmar-botones {
+  display: flex;
+  gap: 8px;
+}
+
+.conv-campo {
+  flex: 1 1 8rem;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--borde);
+  border-radius: var(--radio-xs);
+  background: var(--superficie-2);
+  color: var(--texto);
+  font: inherit;
+  font-size: 13.5px;
+}
+
+.conv-boton {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--borde);
+  border-radius: var(--radio-sm);
+  background: var(--superficie-2);
+  color: var(--texto);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.conv-boton:hover:not(:disabled) {
+  background: var(--superficie-hover);
+  border-color: var(--borde-foco);
+}
+
+.conv-boton:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.conv-boton--peligro {
+  background: var(--error-suave);
+  border-color: var(--error-borde);
+  color: var(--error-texto);
+}
+
+.conv-boton--peligro:hover:not(:disabled) {
+  background: var(--error-suave);
+  border-color: var(--error-texto);
+}
+
+@media (hover: none) {
+  .conv-boton {
+    min-height: 36px;
+  }
+}
+
+.conv-error {
+  margin: 0 12px 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--error-borde);
+  border-radius: var(--radio-xs);
+  background: var(--error-suave);
+  color: var(--error-texto);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conv-resp-punto {
+    animation: none;
+  }
+}

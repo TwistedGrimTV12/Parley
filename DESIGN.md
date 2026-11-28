@@ -177,7 +177,7 @@ Lenguaje de formas suave pero técnico: radios `--radio-xs` (7px) para controles
 - **Cancelar:** Esc en cualquier modo vuelve a la fila normal sin cambios.
 
 ### Confirmación de borrado en línea
-La fila entera se sustituye por: «¿Borrar?» (Title), el título de la conversación atenuado en Meta (nunca tachado) y dos botones. **«No, conservar»** recibe el foco por defecto y es el botón secundario; **«Sí, borrar»** usa `--error` como fondo con texto legible. Mientras se envía, ambos se desactivan para no duplicar la petición.
+La fila entera se sustituye por: «¿Borrar?» (Title), el título de la conversación atenuado en Meta (nunca tachado) y dos botones. **«No, conservar»** recibe el foco por defecto y es el botón secundario; **«Sí, borrar»** usa `--error-suave` de fondo, `--error-borde` y texto `--error-texto` (como los avisos de error), porque ningún token de texto da buen contraste sobre `--error` en los dos temas. Mientras se envía, ambos se desactivan para no duplicar la petición.
 
 ### Error de acción (en la fila)
 Franja bajo la fila con `role="alert"`, fondo `--error-suave`, borde `--error-borde`, texto `--error-texto`, radio `--radio-xs`, 12px 8px. Dice lo que pasó y qué hacer («Hay una IA respondiendo en esa conversación. Espera a que termine e inténtalo de nuevo.»). No tapa el título ni desaparece sola; se cierra al volver a intentar o cancelar.
