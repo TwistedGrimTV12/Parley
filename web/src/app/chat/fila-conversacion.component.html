@@ -15,7 +15,7 @@
           [disabled]="ocupado()"
           (click)="cancelar()"
         >
-          No, conservar
+          {{ t.conservar }}
         </button>
         <button
           type="button"
@@ -24,7 +24,7 @@
           [disabled]="ocupado()"
           (click)="confirmarBorrado()"
         >
-          Sí, borrar
+          {{ t.borrarSi }}
         </button>
       </div>
     </div>
@@ -49,12 +49,12 @@
     <div class="conv-edicion">
       <span class="conv-titulo">{{ c.titulo }}</span>
       <select
-        #destino
+        #selector
         class="conv-campo"
         data-foco="mover"
         [attr.aria-label]="t.moverA(c.titulo)"
         [disabled]="ocupado()"
-        (change)="elegirProyecto(destino.value)"
+        (change)="destino.set(selector.value)"
         (keydown.escape)="cancelar()"
       >
         <option value="">{{ t.moverPlaceholder }}</option>
@@ -72,19 +72,20 @@
           data-foco="proyecto-nuevo"
           [attr.aria-label]="t.nombreProyectoNuevo"
           [disabled]="ocupado()"
-          (keydown.enter)="crearProyecto(nuevo.value)"
+          (input)="nombreNuevo.set(nuevo.value)"
+          (keydown.enter)="confirmarMover()"
           (keydown.escape)="cancelar()"
         />
-        <button
-          type="button"
-          class="conv-boton"
-          [attr.aria-label]="t.crearProyecto"
-          [disabled]="ocupado()"
-          (click)="crearProyecto(nuevo.value)"
-        >
-          {{ t.crearProyecto }}
-        </button>
       }
+      <button
+        type="button"
+        class="conv-boton"
+        [attr.aria-label]="t.mover(c.titulo)"
+        [disabled]="ocupado() || destino() === ''"
+        (click)="confirmarMover()"
+      >
+        {{ t.moverConfirmar }}
+      </button>
       <button type="button" class="conv-boton" (click)="cancelar()">{{ t.cancelar }}</button>
     </div>
   }
@@ -92,18 +93,27 @@
     <div class="conv-edicion">
       <span class="conv-titulo">{{ c.titulo }}</span>
       <select
-        #formato
+        #selector
         class="conv-campo"
         data-foco="exportar"
         [attr.aria-label]="t.formatoDe(c.titulo)"
         [disabled]="ocupado()"
-        (change)="elegirFormato(formato.value)"
+        (change)="formato.set(selector.value)"
         (keydown.escape)="cancelar()"
       >
         <option value="">{{ t.elegirFormato }}</option>
         <option value="md">{{ t.markdown }}</option>
         <option value="json">{{ t.json }}</option>
       </select>
+      <button
+        type="button"
+        class="conv-boton"
+        [attr.aria-label]="t.exportar(c.titulo)"
+        [disabled]="ocupado() || formato() === ''"
+        (click)="confirmarExportar()"
+      >
+        {{ t.exportarConfirmar }}
+      </button>
       <button type="button" class="conv-boton" (click)="cancelar()">{{ t.cancelar }}</button>
     </div>
   }

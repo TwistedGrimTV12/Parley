@@ -61,6 +61,12 @@ describe('FilaConversacionComponent', () => {
     select.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
+  /** Escribe como un usuario: cambia el valor y avisa con el evento `input`. */
+  function escribir(campo: HTMLInputElement, valor: string): void {
+    campo.value = valor;
+    campo.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
   beforeEach(() => {
     servicio = {
       abrir: vi.fn(),
@@ -140,6 +146,7 @@ describe('FilaConversacionComponent', () => {
       fixture.detectChanges();
       return etiqueta<HTMLSelectElement>('Mover «Plan de viaje» a un proyecto')!;
     }
+    const confirmar = (): HTMLButtonElement => etiqueta<HTMLButtonElement>('Mover «Plan de viaje»')!;
 
     it('ofrece la opción inicial, los proyectos, «Sin proyecto» y «Nuevo proyecto…»', () => {
       montar();
@@ -147,40 +154,103 @@ describe('FilaConversacionComponent', () => {
       expect(textos).toEqual(['Mover a…', 'Alfa', 'Beta', 'Sin proyecto', 'Nuevo proyecto…']);
     });
 
-    it('elegir un proyecto existente llama a mover(id, proyecto)', async () => {
+    it('elegir una opción no mueve: solo lo hace el botón «Mover»', async () => {
       montar();
       elegir(abrirMover(), 'Beta');
       await asentar();
+      expect(servicio.mover).not.toHaveBeenCalled();
+      confirmar().click();
+      await asentar();
       expect(servicio.mover).toHaveBeenCalledWith('a', 'Beta');
+    });
+
+    it('recorrer las opciones con ↓ (que dispara change) no ejecuta nada', async () => {
+      montar();
+      const select = abrirMover();
+      elegir(select, 'Alfa');
+      elegir(select, 'Beta');
+      elegir(select, 'Sin proyecto');
+      await asentar();
+      expect(servicio.mover).not.toHaveBeenCalled();
+    });
+
+    it('«Mover» está desactivado hasta elegir un destino', () => {
+      montar();
+      const select = abrirMover();
+      expect(confirmar().disabled).toBe(true);
+      elegir(select, 'Alfa');
+      fixture.detectChanges();
+      expect(confirmar().disabled).toBe(false);
     });
 
     it('«Sin proyecto» llama a mover(id, "")', async () => {
       montar(conv({ proyecto: 'Alfa' }));
       elegir(abrirMover(), 'Sin proyecto');
+      fixture.detectChanges();
+      confirmar().click();
       await asentar();
       expect(servicio.mover).toHaveBeenCalledWith('a', '');
     });
 
-    it('«Nuevo proyecto…» pide un nombre y «Crear proyecto» lo crea', async () => {
+    it('«Nuevo proyecto…» muestra el campo sin quitarle el foco al select y sin mover', async () => {
+      montar();
+      const select = abrirMover();
+      select.focus();
+      elegir(select, 'Nuevo proyecto…');
+      await asentar();
+      expect(etiqueta('Nombre del proyecto nuevo')).not.toBeNull();
+      expect(document.activeElement).toBe(select);
+      expect(servicio.mover).not.toHaveBeenCalled();
+    });
+
+    it('con «Nuevo proyecto…» el botón «Mover» crea el proyecto con el nombre escrito', async () => {
       montar();
       elegir(abrirMover(), 'Nuevo proyecto…');
       fixture.detectChanges();
-      expect(servicio.mover).not.toHaveBeenCalled();
-      const campo = etiqueta<HTMLInputElement>('Nombre del proyecto nuevo')!;
-      campo.value = 'Nuevo';
-      pulsar('Crear proyecto');
+      escribir(etiqueta<HTMLInputElement>('Nombre del proyecto nuevo')!, '  Nuevo  ');
+      confirmar().click();
       await asentar();
       expect(servicio.mover).toHaveBeenCalledWith('a', 'Nuevo');
     });
 
-    it('«Crear proyecto» con el campo vacío no llama', async () => {
+    it('Enter en el campo del proyecto nuevo también lo crea', async () => {
       montar();
       elegir(abrirMover(), 'Nuevo proyecto…');
       fixture.detectChanges();
-      etiqueta<HTMLInputElement>('Nombre del proyecto nuevo')!.value = '   ';
-      pulsar('Crear proyecto');
+      const campo = etiqueta<HTMLInputElement>('Nombre del proyecto nuevo')!;
+      escribir(campo, 'Nuevo');
+      tecla(campo, 'Enter');
+      await asentar();
+      expect(servicio.mover).toHaveBeenCalledWith('a', 'Nuevo');
+    });
+
+    it('no hay un segundo botón «Crear proyecto»: solo un envío', () => {
+      montar();
+      elegir(abrirMover(), 'Nuevo proyecto…');
+      fixture.detectChanges();
+      expect(etiqueta('Crear proyecto')).toBeNull();
+    });
+
+    it('con el nombre vacío no llama y deja el foco en el campo', async () => {
+      montar();
+      elegir(abrirMover(), 'Nuevo proyecto…');
+      fixture.detectChanges();
+      const campo = etiqueta<HTMLInputElement>('Nombre del proyecto nuevo')!;
+      escribir(campo, '   ');
+      confirmar().click();
       await asentar();
       expect(servicio.mover).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(campo);
+    });
+
+    it('volver a elegir un destino normal oculta el campo del proyecto nuevo', async () => {
+      montar();
+      const select = abrirMover();
+      elegir(select, 'Nuevo proyecto…');
+      fixture.detectChanges();
+      elegir(select, 'Alfa');
+      fixture.detectChanges();
+      expect(etiqueta('Nombre del proyecto nuevo')).toBeNull();
     });
 
     it('Esc vuelve a la fila normal sin cambios', async () => {
@@ -193,20 +263,41 @@ describe('FilaConversacionComponent', () => {
   });
 
   describe('exportar', () => {
-    it('ofrece «Elige formato…» y al elegir JSON llama a exportar(id, "json")', async () => {
-      montar();
+    function abrirExportar(): HTMLSelectElement {
       pulsar('Exportar «Plan de viaje»');
       fixture.detectChanges();
-      const select = etiqueta<HTMLSelectElement>('Formato de exportación de «Plan de viaje»')!;
-      expect(Array.from(select.options).map((o) => o.textContent?.trim())).toEqual([
+      return etiqueta<HTMLSelectElement>('Formato de exportación de «Plan de viaje»')!;
+    }
+    const confirmar = (): HTMLButtonElement =>
+      etiqueta<HTMLButtonElement>('Exportar «Plan de viaje»')!;
+
+    it('ofrece «Elige formato…», Markdown y JSON', () => {
+      montar();
+      expect(Array.from(abrirExportar().options).map((o) => o.textContent?.trim())).toEqual([
         'Elige formato…',
         'Markdown (.md)',
         'JSON (.json)',
       ]);
-      elegir(select, 'JSON (.json)');
+    });
+
+    it('elegir un formato no exporta: solo lo hace el botón «Exportar»', async () => {
+      montar();
+      elegir(abrirExportar(), 'JSON (.json)');
+      await asentar();
+      expect(servicio.exportar).not.toHaveBeenCalled();
+      confirmar().click();
       await asentar();
       expect(servicio.exportar).toHaveBeenCalledWith('a', 'json');
       expect(etiqueta('Formato de exportación de «Plan de viaje»')).toBeNull();
+    });
+
+    it('«Exportar» está desactivado hasta elegir un formato', () => {
+      montar();
+      const select = abrirExportar();
+      expect(confirmar().disabled).toBe(true);
+      elegir(select, 'Markdown (.md)');
+      fixture.detectChanges();
+      expect(confirmar().disabled).toBe(false);
     });
   });
 
@@ -306,14 +397,118 @@ describe('FilaConversacionComponent', () => {
         tecla(etiqueta('Nuevo nombre de «Plan de viaje»')!, 'Enter');
       } else if (metodo === 'mover') {
         elegir(etiqueta<HTMLSelectElement>('Mover «Plan de viaje» a un proyecto')!, 'Alfa');
+        fixture.detectChanges();
+        pulsar('Mover «Plan de viaje»');
       } else {
         elegir(
           etiqueta<HTMLSelectElement>('Formato de exportación de «Plan de viaje»')!,
           'Markdown (.md)',
         );
+        fixture.detectChanges();
+        pulsar('Exportar «Plan de viaje»');
       }
       await asentar();
       expect(raiz.querySelector('[role="alert"]')?.textContent).toContain(mensaje);
+    });
+  });
+
+  describe('foco tras una acción', () => {
+    const activo = (): Element | null => document.activeElement;
+
+    it('tras renombrar con éxito vuelve al botón «Renombrar»', async () => {
+      montar();
+      pulsar('Renombrar «Plan de viaje»');
+      fixture.detectChanges();
+      tecla(etiqueta('Nuevo nombre de «Plan de viaje»')!, 'Enter');
+      await asentar();
+      await asentar();
+      expect(activo()).toBe(etiqueta('Renombrar «Plan de viaje»'));
+    });
+
+    it('tras mover con éxito vuelve al botón «Mover»', async () => {
+      montar();
+      pulsar('Mover «Plan de viaje»');
+      fixture.detectChanges();
+      elegir(etiqueta<HTMLSelectElement>('Mover «Plan de viaje» a un proyecto')!, 'Alfa');
+      fixture.detectChanges();
+      pulsar('Mover «Plan de viaje»');
+      await asentar();
+      await asentar();
+      expect(activo()).toBe(etiqueta('Mover «Plan de viaje»'));
+    });
+
+    it('tras exportar con éxito vuelve al botón «Exportar»', async () => {
+      montar();
+      pulsar('Exportar «Plan de viaje»');
+      fixture.detectChanges();
+      elegir(
+        etiqueta<HTMLSelectElement>('Formato de exportación de «Plan de viaje»')!,
+        'JSON (.json)',
+      );
+      fixture.detectChanges();
+      pulsar('Exportar «Plan de viaje»');
+      await asentar();
+      await asentar();
+      expect(activo()).toBe(etiqueta('Exportar «Plan de viaje»'));
+    });
+
+    it('tras un error de borrado el foco vuelve al botón «Borrar»', async () => {
+      servicio.borrar.mockRejectedValue(new Error('Hay una IA respondiendo'));
+      montar();
+      pulsar('Borrar «Plan de viaje»');
+      fixture.detectChanges();
+      pulsar('Sí, borrar «Plan de viaje»');
+      await asentar();
+      await asentar();
+      expect(activo()).toBe(etiqueta('Borrar «Plan de viaje»'));
+    });
+
+    describe('si la fila desaparece de la lista', () => {
+      let hermana: HTMLElement;
+      let buscador: HTMLInputElement;
+      let aside: HTMLElement;
+
+      /** Reproduce la barra: un aside con buscador y, en la lista, la fila y una hermana. */
+      function montarEnBarra(conHermana: boolean): void {
+        servicio.borrar.mockImplementation(async () => {
+          raiz.remove();
+        });
+        montar();
+        aside = document.createElement('aside');
+        buscador = document.createElement('input');
+        buscador.type = 'search';
+        const lista = document.createElement('div');
+        aside.append(buscador, lista);
+        document.body.append(aside);
+        lista.append(raiz);
+        if (conHermana) {
+          hermana = document.createElement('div');
+          hermana.innerHTML = '<button class="conv-abrir">Otra</button>';
+          lista.append(hermana);
+        }
+      }
+
+      afterEach(() => aside.remove());
+
+      it('al borrar pasa a la fila siguiente', async () => {
+        montarEnBarra(true);
+        pulsar('Borrar «Plan de viaje»');
+        fixture.detectChanges();
+        pulsar('Sí, borrar «Plan de viaje»');
+        await asentar();
+        await asentar();
+        expect(activo()).toBe(hermana.querySelector('.conv-abrir'));
+      });
+
+      it('si no queda ninguna fila pasa al buscador', async () => {
+        montarEnBarra(false);
+        pulsar('Borrar «Plan de viaje»');
+        fixture.detectChanges();
+        pulsar('Sí, borrar «Plan de viaje»');
+        await asentar();
+        await asentar();
+        expect(activo()).toBe(buscador);
+      });
     });
   });
 
