@@ -399,8 +399,10 @@ function fueElegida(e, i, etq) {
   if (autor && t.startsWith("Sobre la pregunta de ") && !t.startsWith(`Sobre la pregunta de ${autor}: `)) return false;
   if (autor && t.startsWith("Sobre las preguntas de ") && !t.startsWith(`Sobre las preguntas de ${autor}:\n`)) return false;
   if (e._qs.length > 1) return r.split("\n").some(l => l.trim() === `- ${e._qs[i].texto}: ${etq}`);
-  return t === etq || (autor && t === `Sobre la pregunta de ${autor}: ${etq}`)
-    || (!autor && t.startsWith("Sobre la pregunta de ") && t.endsWith(": " + etq));
+  // lo que escribiste tú a mano detrás de las respuestas guardadas va después de una línea en blanco
+  const linea = t.startsWith("Sobre la pregunta de ") ? t.split("\n")[0].trim() : t;
+  return t === etq || (autor && linea === `Sobre la pregunta de ${autor}: ${etq}`)
+    || (!autor && t.startsWith("Sobre la pregunta de ") && linea.endsWith(": " + etq));
 }
 function botonOpcion(o, n) {
   const b = document.createElement("button"); b.type = "button"; b.className = "opcion";
@@ -997,9 +999,10 @@ function aplicarDeepSeek(activo) {
 
 // ---------- acciones ----------
 const botones = ["enviar", "debatir", "reiniciar", "adjuntar", "historial-btn"].map($);
-function bloquear(si) {
+function bloquear(si, reenviar = true) {
   botones.forEach(b => b.disabled = si); $("parar").hidden = !si; $("enviar").hidden = si; actualizarReintentos(); pintarGuardadas();
-  if (!si) setTimeout(() => intentarEnviarGuardadas(), 0);   // terminó la ronda: salen las respuestas guardadas
+  // terminó la ronda: salen las respuestas guardadas (salvo si el envío acaba de fallar: no reintentar en bucle)
+  if (!si && reenviar) setTimeout(() => intentarEnviarGuardadas(), 0);
 }
 function quienes() { const v = $("quien").value; return v === "todos" ? ["claude", "gemini", "deepseek"] : v === "ambos" ? ["claude", "gemini"] : [v]; }
 
@@ -1019,6 +1022,7 @@ async function enviar(soloGuardadas = false) {   // soloGuardadas: salen solo la
   const adjuntosEnviados = adj;
   if (!soloGuardadas) { pendientes = []; $("previas").innerHTML = ""; texto.value = ""; guardarBorrador(); ajustarAltura(); cerrarPaleta(); }
   bloquear(true);
+  const salientes = guardadas().map(x => [x, x._guardada]);   // actualizarEncuestas() las suelta al cerrarse: se restauran si el envío falla
   const nodo = burbuja("Tú", msg, { imagenes, archivos });
   actualizarEncuestas();
   let guardado = false;
@@ -1029,7 +1033,11 @@ async function enviar(soloGuardadas = false) {   // soloGuardadas: salen solo la
   } catch (e) {
     if (e.status === 404) fijarConv(null);   // se borró desde otra ventana: el próximo mensaje empieza una nueva
     if (!guardado) {   // no llegó al servidor: devolver lo escrito y los adjuntos para no perderlos
-      if (nodo && nodo.div) { nodo.div.remove(); actualizarEncuestas(); actualizarReintentos(); }
+      if (nodo && nodo.div) {
+        nodo.div.remove();
+        salientes.forEach(([x, g]) => { x._guardada = g; });   // las respuestas siguen guardadas
+        actualizarEncuestas(); actualizarReintentos();
+      }
       if (!soloGuardadas) { texto.value = propio; ajustarAltura(); guardarBorrador(); }   // las respuestas siguen guardadas
       adjuntosEnviados.forEach(a => { pendientes.push(a); pintarPrevia(a); });
     }
@@ -1038,7 +1046,7 @@ async function enviar(soloGuardadas = false) {   // soloGuardadas: salen solo la
         ? (msg ? " Tu texto y tus adjuntos siguen listos para reenviar." : " Tus adjuntos siguen listos para reenviar.")
         : " Tu texto sigue en el cuadro."));
   }
-  bloquear(false); texto.focus();
+  bloquear(false, guardado); texto.focus();
 }
 
 // Sube un archivo tal cual al servidor. Devuelve {nombre, imagen, tamano}.
@@ -1280,7 +1288,7 @@ $("debatir").onclick = async () => {
 };
 // Nueva conversación: solo en esta ventana. La anterior queda guardada (🕘 Historial) y se crea la nueva
 // con el primer mensaje. Las otras ventanas siguen con la suya.
-$("reiniciar").onclick = () => { if (rondaCtrl) rondaCtrl.abort(); fijarConv(null); window.cerrarPanelDocumentos?.(); chat.innerHTML = ""; reiniciarTiempos(); texto.focus(); };
+$("reiniciar").onclick = () => { if (rondaCtrl) rondaCtrl.abort(); fijarConv(null); window.cerrarPanelDocumentos?.(); chat.innerHTML = ""; pintarGuardadas(); reiniciarTiempos(); texto.focus(); };
 
 // ---------- historial de conversaciones (/resume) ----------
 const panelHist = $("panel-historial");

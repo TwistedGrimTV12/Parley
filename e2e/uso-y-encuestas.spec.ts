@@ -105,4 +105,77 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
     await expect.poll(() => enviados.length).toBe(1);
     expect(enviados[0]).toBe('Rama A');
   });
+
+  test.describe('envío caído', () => {
+    test.use({ permitirErroresConsola: true });   // el 500 es intencionado
+
+    test('si falla el envío, las respuestas siguen guardadas y se reenvían con «Enviar ahora»', async ({
+      page,
+      servidor,
+    }) => {
+      const enviados: string[] = [];
+      let fallar = true;
+      await page.route('**/mensaje', async (r) => {
+        if (fallar) return r.fulfill({ status: 500, json: { error: 'caído' } });
+        enviados.push(JSON.parse(r.request().postData() || '{}').texto);
+        await r.fulfill({ json: { conv: 'conv-prueba' } });
+      });
+      await page.route('**/ronda', (r) => r.fulfill({ json: { ok: true } }));
+      await page.route('**/ronda/eventos*', (r) =>
+        r.fulfill({ contentType: 'application/x-ndjson', body: '{"t":"ronda_fin"}\n' }),
+      );
+      await page.goto(`${servidor.url}/?chat=1`);
+      await page.evaluate(() => {
+        // @ts-expect-error
+        burbuja('Claude', '❓ ¿Qué rama?\n🔘 Rama A\n🔘 Rama B');
+      });
+      await page.locator('.encuesta').getByRole('button', { name: /Rama B/ }).click();
+      await expect(page.locator('.msg.Sistema')).toContainText('No se pudo enviar');
+      // sigue guardada: la barra y la nota se mantienen y la encuesta no quedó cerrada
+      await expect(page.locator('#guardadas')).toBeVisible();
+      await expect(page.locator('.encuesta')).toContainText('Guardada');
+
+      fallar = false;
+      await page.locator('#guardadas-enviar').click();
+      await expect.poll(() => enviados.length).toBe(1);
+      expect(enviados[0]).toBe('Rama B');
+    });
+  });
+
+  test('«Nueva» quita la barra de respuestas guardadas', async ({ page, servidor }) => {
+    await page.goto(`${servidor.url}/?chat=1`);
+    await page.evaluate(() => {
+      // @ts-expect-error
+      burbuja('Claude', '❓ ¿Qué rama?\n🔘 Rama A\n🔘 Rama B');
+      // @ts-expect-error
+      burbuja('Gemini', '❓ ¿Qué estilo?\n🔘 Claro\n🔘 Oscuro');
+    });
+    await page.locator('.encuesta').first().getByRole('button', { name: /Rama A/ }).click();
+    await expect(page.locator('#guardadas')).toBeVisible();
+    await page.locator('#reiniciar').click();
+    await expect(page.locator('#guardadas')).toBeHidden();
+  });
+
+  test('con una encuesta de una pregunta y texto propio, la opción queda marcada', async ({
+    page,
+    servidor,
+  }) => {
+    await page.route('**/mensaje', (r) => r.fulfill({ json: { conv: 'conv-prueba' } }));
+    await page.route('**/ronda', (r) => r.fulfill({ json: { ok: true } }));
+    await page.route('**/ronda/eventos*', (r) =>
+      r.fulfill({ contentType: 'application/x-ndjson', body: '{"t":"ronda_fin"}\n' }),
+    );
+    await page.goto(`${servidor.url}/?chat=1`);
+    await page.evaluate(() => {
+      // @ts-expect-error
+      burbuja('Claude', '❓ ¿Qué rama?\n🔘 Rama A\n🔘 Rama B');
+      // @ts-expect-error
+      burbuja('Gemini', '❓ ¿Qué estilo?\n🔘 Claro\n🔘 Oscuro');
+    });
+    const claude = page.locator('.msg').filter({ has: page.locator('.encuesta') }).nth(0);
+    await claude.getByRole('button', { name: /Rama B/ }).click();
+    await page.locator('#texto').fill('y además avísame al terminar');
+    await page.locator('#enviar').click();
+    await expect(claude.locator('.opcion.elegida')).toHaveText(/Rama B/);
+  });
 });
