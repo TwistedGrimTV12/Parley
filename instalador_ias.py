@@ -1,7 +1,8 @@
 """Diagnóstico local de dependencias, sesiones y entorno para Parley.
 
-Comprueba Python, `claude`, `agy` (Antigravity), OmniRoute (opcional), la carpeta
-de trabajo y los accesos del menú sin ejecutar instaladores, `sudo` ni gastar tokens.
+Comprueba Python, `claude`, `agy` (Antigravity), `codex` (opcional), OmniRoute
+(opcional), la carpeta de trabajo y los accesos del menú sin ejecutar
+instaladores, `sudo` ni gastar tokens.
 """
 
 from __future__ import annotations
@@ -275,6 +276,75 @@ def _diagnosticar_gemini(agy_bin: str | None, home: Path) -> dict:
     }
 
 
+def _diagnosticar_codex(codex_bin: str | None) -> dict:
+    guia_instalar = {
+        "titulo": "Instala Codex CLI (opcional)",
+        "descripcion": "Solo hace falta si quieres sumar Codex (OpenAI) como participante con herramientas.",
+        "comando": "npm install -g @openai/codex --prefix ~/.local",
+    }
+    guia_login = {
+        "titulo": "Inicia sesión en Codex",
+        "descripcion": "Vincula tu cuenta de ChatGPT (Plus/Pro) o una API key de OpenAI.",
+        "comando": "codex login",
+    }
+    if not codex_bin:
+        return {
+            "id": "codex",
+            "titulo": "Codex (OpenAI)",
+            "categoria": "opcional",
+            "esencial": False,
+            "estado": "opcional",
+            "version": "",
+            "ruta": "",
+            "autenticado": False,
+            "resumen": "No instalado (opcional)",
+            "detalle": "Es opcional: Parley funciona con Claude y Gemini aunque Codex no esté instalado. Si lo instalas, puede leer y editar en la carpeta de trabajo.",
+            "pasos_guia": [guia_instalar, guia_login],
+        }
+
+    rc_ver, out_ver, _ = _ejecutar([codex_bin, "--version"], timeout=5.0)
+    version = _extraer_version(out_ver) if rc_ver == 0 else ""
+
+    rc_auth, out_auth, err_auth = _ejecutar([codex_bin, "login", "status"], timeout=5.0)
+    salida_baja = f"{out_auth}\n{err_auth}".lower()
+    autenticado = rc_auth == 0 and "logged in" in salida_baja and "not logged in" not in salida_baja
+
+    if autenticado:
+        metodo = (
+            "sesión ChatGPT"
+            if "chatgpt" in salida_baja
+            else ("API key" if "api key" in salida_baja else "sesión iniciada")
+        )
+        extras = [p for p in (f"v{version}" if version else "", metodo) if p]
+        return {
+            "id": "codex",
+            "titulo": "Codex (OpenAI)",
+            "categoria": "opcional",
+            "esencial": False,
+            "estado": "ok",
+            "version": version,
+            "ruta": codex_bin,
+            "autenticado": True,
+            "resumen": " · ".join(extras),
+            "detalle": "Instalado y con sesión activa. Listo para responder y editar en la carpeta de trabajo.",
+            "pasos_guia": [guia_login],
+        }
+
+    return {
+        "id": "codex",
+        "titulo": "Codex (OpenAI)",
+        "categoria": "opcional",
+        "esencial": False,
+        "estado": "aviso",
+        "version": version,
+        "ruta": codex_bin,
+        "autenticado": False,
+        "resumen": f"Instalado{f' (v{version})' if version else ''} · falta iniciar sesión",
+        "detalle": "Codex CLI está instalado, pero todavía no tiene una sesión iniciada en este equipo.",
+        "pasos_guia": [guia_login],
+    }
+
+
 def _omniroute_activo(omniroute_url: str) -> bool:
     url = urlsplit(omniroute_url)
     host = url.hostname or "127.0.0.1"
@@ -445,6 +515,7 @@ def diagnosticar(
     refrescar: bool = False,
     claude_bin: str | None = None,
     agy_bin: str | None = None,
+    codex_bin: str | None = None,
     trabajo: Path | None = None,
     home: Path | None = None,
     omniroute_url: str = "http://127.0.0.1:20128/v1",
@@ -457,8 +528,9 @@ def diagnosticar(
     trabajo_p = trabajo or Path(os.environ.get("CHAT_IAS_TRABAJO") or home_p / "proyectos" / "chat-ias-trabajo")
     claude_p = claude_bin if claude_bin is not None else buscar_binario("claude", home=home_p)
     agy_p = agy_bin if agy_bin is not None else buscar_binario("agy", home=home_p)
+    codex_p = codex_bin if codex_bin is not None else buscar_binario("codex", home=home_p)
 
-    clave_cache = (claude_p or "", agy_p or "", str(trabajo_p), str(home_p), omniroute_url, str(raiz_p))
+    clave_cache = (claude_p or "", agy_p or "", codex_p or "", str(trabajo_p), str(home_p), omniroute_url, str(raiz_p))
     ahora = time.monotonic()
     if not refrescar:
         with _cache_candado:
@@ -475,6 +547,7 @@ def diagnosticar(
     hilos = [
         threading.Thread(target=lambda: resultados.__setitem__("claude", _diagnosticar_claude(claude_p))),
         threading.Thread(target=lambda: resultados.__setitem__("gemini", _diagnosticar_gemini(agy_p, home_p))),
+        threading.Thread(target=lambda: resultados.__setitem__("codex", _diagnosticar_codex(codex_p))),
         threading.Thread(target=lambda: resultados.__setitem__("omniroute", _diagnosticar_omniroute(omniroute_url, home_p))),
     ]
     for h in hilos:
@@ -482,7 +555,7 @@ def diagnosticar(
     for h in hilos:
         h.join()
 
-    orden = ("python", "claude", "gemini", "omniroute", "trabajo", "menu")
+    orden = ("python", "claude", "gemini", "codex", "omniroute", "trabajo", "menu")
     comprobaciones = [resultados[k] for k in orden]
     conteo = {"ok": 0, "aviso": 0, "error": 0, "opcional": 0}
     for c in comprobaciones:
@@ -490,7 +563,7 @@ def diagnosticar(
         conteo[est] = conteo.get(est, 0) + 1
 
     todo_esencial_ok = all(c["estado"] == "ok" for c in comprobaciones if c["esencial"])
-    ias_ok = sum(1 for k in ("claude", "gemini") if resultados[k]["estado"] == "ok")
+    ias_ok = sum(1 for k in ("claude", "gemini", "codex") if resultados[k]["estado"] == "ok")
     listo_para_chatear = (
         resultados["python"]["estado"] == "ok"
         and resultados["trabajo"]["estado"] == "ok"

@@ -11,8 +11,11 @@ export type TemaOpcion = 'auto' | 'claro' | 'oscuro';
 const LOGOS_POR_ID: Record<string, string> = {
   claude: '/iconos/ias/claude.svg',
   gemini: '/iconos/ias/gemini.svg',
+  codex: '/iconos/ias/codex.svg',
   omniroute: '/iconos/ias/openrouter.svg',
 };
+
+const IDS_IAS = new Set(['claude', 'gemini', 'codex', 'omniroute']);
 
 @Component({
   selector: 'app-instalador',
@@ -30,12 +33,12 @@ export class InstaladorComponent implements OnInit {
 
   readonly ias = computed(() => {
     const lista = this.datos()?.comprobaciones ?? [];
-    return lista.filter((c) => c.id === 'claude' || c.id === 'gemini' || c.id === 'omniroute');
+    return lista.filter((c) => IDS_IAS.has(c.id));
   });
 
   readonly entorno = computed(() => {
     const lista = this.datos()?.comprobaciones ?? [];
-    return lista.filter((c) => c.id !== 'claude' && c.id !== 'gemini' && c.id !== 'omniroute');
+    return lista.filter((c) => !IDS_IAS.has(c.id));
   });
 
   readonly pendientes = computed(() => {

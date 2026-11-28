@@ -20,6 +20,7 @@
   <div class="usos" id="usos" role="button" tabindex="0" aria-haspopup="dialog" aria-expanded="false" aria-controls="cuotas" title="Ver límites de uso del plan">
     <div class="uso claude" id="uso-claude" title="Claude: sin datos todavía"><span class="uso-n"><span class="uso-punto"></span>Claude</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-claude" title="Claude: tiempo acumulado en esta conversación">⏱ 0s</span></div>
     <div class="uso gemini" id="uso-gemini" title="Gemini: sin datos todavía"><span class="uso-n"><span class="uso-punto"></span>Gemini</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-gemini" title="Gemini: tiempo acumulado en esta conversación">⏱ 0s</span></div>
+    <div class="uso codex" id="uso-codex" title="Codex: sin datos todavía" hidden><span class="uso-n"><span class="uso-punto"></span>Codex</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-codex" title="Codex: tiempo acumulado en esta conversación">⏱ 0s</span></div>
     <div class="uso deepseek" id="uso-deepseek" title="OpenRouter free: sin datos todavía" hidden><span class="uso-n"><span class="uso-punto"></span>OpenRouter</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-deepseek" title="OpenRouter free: tiempo acumulado en esta conversación">⏱ 0s</span></div>
     <div class="uso aistudio" id="uso-aistudio" title="Gemini AI Studio: sin datos todavía" hidden><span class="uso-n"><span class="uso-punto"></span>AI Studio</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-aistudio" title="Gemini AI Studio: tiempo acumulado en esta conversación">⏱ 0s</span></div>
   </div>
@@ -87,6 +88,18 @@
       <input id="gemini_modelo_otro" class="aj-otro" placeholder="¿Otro modelo? Escribe el ID que muestra «agy models»">
     </section>
 
+    <section class="aj-ia codex">
+      <h3><span class="aj-logo"><img src="/iconos/ias/codex.svg" alt="" width="20" height="20"></span> Codex <small>(ChatGPT)</small></h3>
+      <p class="aj-aviso" id="codex-sin-bin" hidden>No encuentro <code>codex</code> en el equipo. Instala Codex CLI y ejecuta <code>codex login</code> para usarlo aquí.</p>
+      <p class="aj-paso">1. Elige el modelo</p>
+      <div class="tarjetas" id="codex-tarjetas"></div>
+      <div id="codex-esfuerzo-bloque">
+        <p class="aj-paso">2. Elige el esfuerzo <span class="aj-ayuda">igual que en Claude: más esfuerzo = razona más en tareas difíciles, pero tarda más</span></p>
+        <div class="segmentos" id="codex-esfuerzo"></div>
+      </div>
+      <input id="codex_modelo_otro" class="aj-otro" placeholder="¿Otro modelo? Escribe su ID (ej. gpt-6.2-sol)">
+    </section>
+
     <section class="aj-ia deepseek">
       <h3><span class="aj-logo"><img src="/iconos/ias/openrouter.svg" alt="" width="20" height="20"></span> OpenRouter free <small>(vía OmniRoute · solo texto)</small></h3>
       <p class="aj-aviso aj-info-ds">Solo texto: opina y razona, pero no lee ni edita archivos. Tu conversación viaja a OpenRouter a través de OmniRoute; evítalo con código privado.</p>
@@ -116,7 +129,8 @@
       <h3>Permisos</h3>
       <label class="interruptor"><input type="checkbox" id="claude_puede_editar"><span></span> Claude puede crear y editar archivos sin preguntarme</label>
       <label class="interruptor"><input type="checkbox" id="gemini_puede_editar"><span></span> Gemini puede crear y editar archivos sin preguntarme</label>
-      <label class="interruptor"><input type="checkbox" id="acceso_pc"><span></span> Las dos IAs ven toda mi carpeta de usuario</label>
+      <label class="interruptor"><input type="checkbox" id="codex_puede_editar"><span></span> Codex puede crear y editar archivos sin preguntarme</label>
+      <label class="interruptor"><input type="checkbox" id="acceso_pc"><span></span> Las IAs con herramientas ven toda mi carpeta de usuario</label>
       <label class="interruptor peligro"><input type="checkbox" id="sin_permisos"><span></span> ⚠️ Sin restricciones: pueden ejecutar cualquier comando en mi PC</label>
     </section>
 
@@ -225,6 +239,7 @@
             <option value="ambos">Responden los dos</option>
             <option value="claude">Solo Claude</option>
             <option value="gemini">Solo Gemini</option>
+            <option value="codex" hidden>Solo Codex</option>
             <option value="deepseek" hidden>Solo OpenRouter free</option>
             <option value="aistudio" hidden>Solo Gemini AI Studio</option>
           </select>
@@ -245,6 +260,7 @@
     <div id="barra-modelos">
       <button class="modelo-rapido" type="button" data-ia="claude" title="Cambiar el modelo de Claude"><span class="mr-punto claude"></span>Claude · <span id="mr-claude">por defecto</span> ▾</button>
       <button class="modelo-rapido" type="button" data-ia="gemini" title="Cambiar el modelo de Gemini"><span class="mr-punto gemini"></span>Gemini · <span id="mr-gemini">por defecto</span> ▾</button>
+      <button class="modelo-rapido" type="button" data-ia="codex" title="Cambiar el modelo de Codex"><span class="mr-punto codex"></span><span id="mr-codex">Codex · por defecto</span> ▾</button>
       <button class="modelo-rapido" type="button" data-ia="deepseek" title="Ajustar razonamiento de OpenRouter free"><span class="mr-punto deepseek"></span><span id="mr-deepseek">OpenRouter free</span> ▾</button>
       <button class="modelo-rapido" type="button" data-ia="aistudio" title="Cambiar modelo de Gemini AI Studio"><span class="mr-punto aistudio"></span><span id="mr-aistudio">AI Studio</span> ▾</button>
       <span id="skills-fijas-barra" class="skills-fijas-barra" aria-label="Skills fijas (clic para quitar)" hidden></span>

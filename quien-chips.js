@@ -9,9 +9,9 @@
 
   const LOGO = {
     claude: "/iconos/ias/claude.svg", gemini: "/iconos/ias/gemini.svg",
-    deepseek: "/iconos/ias/openrouter.svg", aistudio: "/iconos/ias/aistudio.svg",
+    codex: "/iconos/ias/codex.svg", deepseek: "/iconos/ias/openrouter.svg", aistudio: "/iconos/ias/aistudio.svg",
   };
-  const ETIQUETA = { claude: "Claude", gemini: "Gemini", deepseek: "OpenRouter", aistudio: "AI Studio" };
+  const ETIQUETA = { claude: "Claude", gemini: "Gemini", codex: "Codex", deepseek: "OpenRouter", aistudio: "AI Studio" };
 
   function dibujar() {
     const hayTodos = [...sel.options].some(o => o.value === "todos" && !o.hidden && !o.disabled);

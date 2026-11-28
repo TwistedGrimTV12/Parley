@@ -795,7 +795,7 @@ class SeguridadDeArchivos(Base):
         self.assertIn("todo_esencial_ok", datos)
         self.assertIn("comprobaciones", datos)
         ids = [c["id"] for c in datos["comprobaciones"]]
-        self.assertEqual(ids, ["python", "claude", "gemini", "omniroute", "trabajo", "menu"])
+        self.assertEqual(ids, ["python", "claude", "gemini", "codex", "omniroute", "trabajo", "menu"])
 
     def test_app_angular_inyecta_clave_y_bloquea_traversal(self):
         dist = self.carpeta / "web" / "dist"

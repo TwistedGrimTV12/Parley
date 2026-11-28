@@ -50,6 +50,15 @@ class TestInstaladorIAs(unittest.TestCase):
             "  exit 0\n"
             "fi\n",
         )
+        self.codex_ok = _script(
+            self.bin,
+            "codex-ok",
+            'if [ "$1" = "--version" ]; then echo "codex-cli 0.172.0"; exit 0; fi\n'
+            'if [ "$1" = "login" ] && [ "$2" = "status" ]; then\n'
+            '  echo "Logged in using ChatGPT"\n'
+            "  exit 0\n"
+            "fi\n",
+        )
         apps = self.home / ".local" / "share" / "applications"
         apps.mkdir(parents=True)
         (apps / "chat-ias-iniciar.desktop").write_text("[Desktop Entry]\nX-Chat-IAs=1\n", encoding="utf-8")
@@ -60,6 +69,7 @@ class TestInstaladorIAs(unittest.TestCase):
             refrescar=True,
             claude_bin=self.claude_ok,
             agy_bin=self.agy_ok,
+            codex_bin=self.codex_ok,
             trabajo=self.trabajo,
             home=self.home,
             omniroute_url="http://127.0.0.1:1/v1",
@@ -73,6 +83,9 @@ class TestInstaladorIAs(unittest.TestCase):
         por_id = {c["id"]: c for c in res["comprobaciones"]}
         self.assertEqual(por_id["claude"]["estado"], "ok")
         self.assertEqual(por_id["gemini"]["estado"], "ok")
+        self.assertEqual(por_id["codex"]["estado"], "ok")
+        self.assertEqual(por_id["codex"]["version"], "0.172.0")
+        self.assertTrue(por_id["codex"]["autenticado"])
         self.assertEqual(por_id["omniroute"]["estado"], "opcional")
         self.assertEqual(por_id["menu"]["estado"], "ok")
 
@@ -81,6 +94,7 @@ class TestInstaladorIAs(unittest.TestCase):
             refrescar=True,
             claude_bin="",
             agy_bin=self.agy_ok,
+            codex_bin=self.codex_ok,
             trabajo=self.trabajo,
             home=self.home,
             omniroute_url="http://127.0.0.1:1/v1",
@@ -102,6 +116,7 @@ class TestInstaladorIAs(unittest.TestCase):
             refrescar=True,
             claude_bin=claude_sin_login,
             agy_bin=self.agy_ok,
+            codex_bin=self.codex_ok,
             trabajo=self.trabajo,
             home=self.home,
             omniroute_url="http://127.0.0.1:1/v1",
@@ -123,6 +138,7 @@ class TestInstaladorIAs(unittest.TestCase):
             refrescar=True,
             claude_bin=self.claude_ok,
             agy_bin=agy_nologin,
+            codex_bin=self.codex_ok,
             trabajo=self.tmp / "no-existe",
             home=self.home,
             omniroute_url="http://127.0.0.1:1/v1",
@@ -133,6 +149,45 @@ class TestInstaladorIAs(unittest.TestCase):
         por_id = {c["id"]: c for c in res["comprobaciones"]}
         self.assertEqual(por_id["gemini"]["estado"], "aviso")
         self.assertEqual(por_id["trabajo"]["estado"], "error")
+
+    def test_codex_faltante_y_sin_sesion_no_bloquean_esencial(self):
+        res_sin_bin = instalador_ias.diagnosticar(
+            refrescar=True,
+            claude_bin=self.claude_ok,
+            agy_bin=self.agy_ok,
+            codex_bin="",
+            trabajo=self.trabajo,
+            home=self.home,
+            omniroute_url="http://127.0.0.1:1/v1",
+            raiz=RAIZ,
+        )
+        self.assertTrue(res_sin_bin["todo_esencial_ok"])
+        self.assertTrue(res_sin_bin["listo_para_chatear"])
+        codex_ausente = next(c for c in res_sin_bin["comprobaciones"] if c["id"] == "codex")
+        self.assertEqual(codex_ausente["estado"], "opcional")
+        self.assertFalse(codex_ausente["esencial"])
+
+        codex_nologin = _script(
+            self.bin,
+            "codex-nologin",
+            'if [ "$1" = "--version" ]; then echo "codex-cli 0.172.0"; exit 0; fi\n'
+            'if [ "$1" = "login" ] && [ "$2" = "status" ]; then echo "Not logged in"; exit 1; fi\n',
+        )
+        res_sin_login = instalador_ias.diagnosticar(
+            refrescar=True,
+            claude_bin=self.claude_ok,
+            agy_bin=self.agy_ok,
+            codex_bin=codex_nologin,
+            trabajo=self.trabajo,
+            home=self.home,
+            omniroute_url="http://127.0.0.1:1/v1",
+            raiz=RAIZ,
+        )
+        self.assertTrue(res_sin_login["todo_esencial_ok"])
+        codex_aviso = next(c for c in res_sin_login["comprobaciones"] if c["id"] == "codex")
+        self.assertEqual(codex_aviso["estado"], "aviso")
+        self.assertFalse(codex_aviso["autenticado"])
+        self.assertEqual(codex_aviso["pasos_guia"][0]["comando"], "codex login")
 
     def test_omniroute_activo_y_menu_faltante_no_bloquea(self):
         home_sin_menu = self.tmp / "home2"
@@ -156,6 +211,7 @@ class TestInstaladorIAs(unittest.TestCase):
                 refrescar=True,
                 claude_bin=self.claude_ok,
                 agy_bin=self.agy_ok,
+                codex_bin=self.codex_ok,
                 trabajo=self.trabajo,
                 home=home_sin_menu,
                 omniroute_url=f"http://127.0.0.1:{puerto}/v1",

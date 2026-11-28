@@ -64,13 +64,16 @@ CONFIG_INICIAL = {
     "claude_modelo": "",         # vacío = el modelo por defecto de tu cuenta
     "claude_esfuerzo": "",       # low / medium / high / xhigh / max  (vacío = el de tu cuenta)
     "gemini_modelo": "",
+    "codex_modelo": "",          # vacío = el modelo por defecto de tu cuenta en ~/.codex/config.toml
+    "codex_esfuerzo": "",        # low / medium / high / xhigh / max / ultra  (vacío = el del modelo)
     "claude_puede_editar": True, # True = Claude crea/edita archivos sin preguntarte
     "gemini_puede_editar": True, # True = Gemini crea/edita archivos sin preguntarte
+    "codex_puede_editar": True,  # True = Codex crea/edita archivos en el trabajo (--sandbox workspace-write)
     "deepseek_modelo": "",       # vacío = deepseek-v4-pro
     "deepseek_esfuerzo": "",     # none / low / high / max  (vacío = high; none = sin razonamiento). Solo texto: no edita archivos
     "aistudio_modelo": "",       # vacío = gemini/gemini-3.1-flash-lite (500 peticiones/día gratis). Solo texto
     "aistudio_esfuerzo": "",     # vacío = no se envía; none / minimal / low. Solo texto: no edita archivos
-    "acceso_pc": False,          # True = las dos IAs ven toda tu carpeta de usuario (~)
+    "acceso_pc": False,          # True = las IAs con herramientas ven toda tu carpeta de usuario (~)
     "sin_permisos": False,       # True = ejecutan cualquier comando en tu PC sin preguntar (úsalo con cuidado)
     "recursos": recursos.PERFIL_DEFECTO,   # ligero / normal / sin_limites: cuánto se cuida la RAM y la CPU (ver recursos.py)
     "skills_fijas": [],          # nombres de skills activas en todos los mensajes (global, no por conversación)
@@ -79,12 +82,13 @@ CONFIG_INICIAL = {
 MAX_SKILLS_FIJAS = 8             # más haría el prompt largo y las skills se pisarían entre sí
 IDIOMAS_IAS = ("", "en")
 
-# Uso acumulado + límites que informa Claude Code (no existen para agy). Se guarda en uso.json para
+# Uso acumulado + límites que informa Claude Code (no existen para agy ni codex). Se guarda en uso.json para
 # sobrevivir a los reinicios. "tope" de Gemini es solo la referencia de la barra (editable a mano en uso.json).
 ARCHIVO_USO = CARPETA / "uso.json"
 TOPE_GEMINI_DEFECTO = 2_000_000
 USO = {"claude": {"tokens": 0, "turnos": 0, "coste": 0.0, "cinco_h": None, "siete_d": None},
        "gemini": {"tokens": 0, "turnos": 0, "tope": TOPE_GEMINI_DEFECTO},
+       "codex": {"tokens": 0, "turnos": 0},
        "deepseek": {"tokens": 0, "turnos": 0, "coste": 0.0},
        "aistudio": {"tokens": 0, "turnos": 0}}      # cuota gratuita: sin coste en dólares
 candado_uso = threading.Lock()
@@ -464,12 +468,14 @@ def buscar(nombre):
 
 CLAUDE = buscar("claude")
 AGY = buscar("agy")
+CODEX = buscar("codex")
 
 
 def refrescar_binarios():
-    global CLAUDE, AGY
+    global CLAUDE, AGY, CODEX
     CLAUDE = buscar("claude")
     AGY = buscar("agy")
+    CODEX = buscar("codex")
 
 
 def leer_config():
@@ -482,6 +488,7 @@ def leer_config():
 
 
 ESFUERZOS_VALIDOS = ("", "low", "medium", "high", "xhigh", "max")
+ESFUERZOS_CODEX = ("", "low", "medium", "high", "xhigh", "max", "ultra")
 ESFUERZOS_DEEPSEEK = ("", "none", "low", "high", "max")
 ESFUERZOS_AISTUDIO = ("", "none", "minimal", "low")
 # IDs de modelo: letras, números y . _ - : / [ ]  (y nunca empiezan por "-", que agy/claude leerían como opción)
@@ -511,6 +518,8 @@ def validar_config(nueva):
         elif not isinstance(valor, str):
             return f"«{clave}» tiene que ser texto."
         elif clave == "claude_esfuerzo" and valor not in ESFUERZOS_VALIDOS:
+            return f"Esfuerzo desconocido: {valor!r}."
+        elif clave == "codex_esfuerzo" and valor not in ESFUERZOS_CODEX:
             return f"Esfuerzo desconocido: {valor!r}."
         elif clave == "deepseek_esfuerzo" and valor not in ESFUERZOS_DEEPSEEK:
             return f"Esfuerzo desconocido: {valor!r}."
@@ -646,7 +655,7 @@ def texto_de_rol(rol, otros, solo_texto=False):
 def armar_prompt(quien, config, mensajes, proyecto=None, rol=None):
     solo_texto = quien in SOLO_TEXTO     # sin herramientas: no ve archivos, ni skills, ni imágenes
     # DeepSeek entra en la conversación solo si hay clave: sin ella, las otras IAs no deben esperar su respuesta.
-    participantes = ["Claude", "Gemini", NOMBRE_OPENROUTER, NOMBRE_AISTUDIO]   # los dos últimos van por OmniRoute
+    participantes = ["Claude", "Gemini", "Codex", NOMBRE_OPENROUTER, NOMBRE_AISTUDIO]   # los dos últimos van por OmniRoute
     otros = [x for x in participantes if x != quien]
     otro = " y ".join(otros) if len(otros) == 1 else "otra IA del chat"
     lista = ", ".join(participantes[:-1]) + " y " + participantes[-1]
@@ -696,7 +705,7 @@ def armar_prompt(quien, config, mensajes, proyecto=None, rol=None):
         if m.get("imagenes") or m.get("archivos"):
             if solo_texto:   # no puede abrirlos: que no los invente
                 linea += (f"\n(Adjuntos que NO puedes ver: {', '.join(m.get('imagenes', []) + m.get('archivos', []))}. "
-                          f"Pide a Claude o Gemini que los lean si hace falta.)")
+                          f"Pide a Claude, Gemini o Codex que los lean si hace falta.)")
             else:
                 if m.get("imagenes"):
                     rutas = ", ".join(str(ADJUNTOS / n) for n in m["imagenes"])
@@ -706,14 +715,14 @@ def armar_prompt(quien, config, mensajes, proyecto=None, rol=None):
                     linea += f"\n(Archivos adjuntos, ábrelos con tus herramientas: {rutas})"
         lineas.append(linea)
     texto = recortar_historial(lineas)
-    # Las mismas reglas para las dos: son colegas (ninguna manda) y el usuario es su cliente.
+    # Las mismas reglas para todas: son colegas (ninguna manda) y el usuario es su cliente.
     if solo_texto:
         entorno = (
             "Eres un colega de SOLO TEXTO: no tienes herramientas. No puedes leer ni editar archivos, ejecutar "
             "comandos, abrir imágenes ni usar skills; solo ves esta conversación. Nunca afirmes haber leído, "
             "ejecutado o probado algo. Si necesitas ver un archivo o el resultado de un comando, pídeselo al "
-            "usuario o a Claude/Gemini (ellos sí pueden). Opina, razona y revisa con rigor; si propones cambios en "
-            "archivos, escríbelos como texto (diff o fragmentos) y que los apliquen Claude o Gemini.\n"
+            "usuario o a Claude/Gemini/Codex (ellos sí pueden). Opina, razona y revisa con rigor; si propones cambios en "
+            "archivos, escríbelos como texto (diff o fragmentos) y que los apliquen Claude, Gemini o Codex.\n"
             + (f"Esta conversación es del proyecto «{proyecto}».\n" if proyecto else ""))
     else:
         pauta = recursos.pauta_para_ia(config.get("recursos"), recursos.memoria_disponible_mb())
@@ -725,11 +734,11 @@ def armar_prompt(quien, config, mensajes, proyecto=None, rol=None):
     if len(de_texto) == 1:
         nota_deepseek = (f"- {de_texto[0]} es un colega de solo texto: opina, razona y revisa, pero no tiene herramientas ni "
                          "puede leer o editar archivos. Si necesita ver algo, pégaselo en tu mensaje; los cambios en "
-                         "archivos los hacen Claude y Gemini.\n")
+                         "archivos los hacen Claude, Gemini y Codex.\n")
     elif de_texto:
         nota_deepseek = (f"- {' y '.join(de_texto)} son colegas de solo texto: opinan, razonan y revisan, pero no tienen "
                          "herramientas ni pueden leer o editar archivos. Si necesitan ver algo, pégaselo en tu mensaje; los "
-                         "cambios en archivos los hacen Claude y Gemini.\n")
+                         "cambios en archivos los hacen Claude, Gemini y Codex.\n")
     else:
         nota_deepseek = ""
     return (
@@ -1028,6 +1037,101 @@ def responder_gemini(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
     return estado["texto"].strip(), error, None
 
 
+def responder_codex(config, enviar, mensajes, marcha=None, proyecto=None, rol=None):
+    """Codex CLI (`codex exec --json`): trabaja en TRABAJO con sandbox según permisos y rol."""
+    comando = [CODEX, "exec", "--json", "--ephemeral", "--skip-git-repo-check", "-C", str(TRABAJO)]
+    if config.get("codex_modelo"):
+        comando += ["-m", config["codex_modelo"]]
+    if config.get("codex_esfuerzo"):
+        comando += ["-c", f"model_reasoning_effort={json.dumps(config['codex_esfuerzo'])}"]
+    if rol in ROLES_SOLO_LECTURA:
+        comando += ["--sandbox", "read-only"]
+    elif config.get("sin_permisos"):
+        comando += ["--dangerously-bypass-approvals-and-sandbox"]
+    elif config.get("codex_puede_editar", True):
+        comando += ["--sandbox", "workspace-write"]
+    else:
+        comando += ["--sandbox", "read-only"]
+    if config.get("acceso_pc") and rol not in ROLES_SOLO_LECTURA:
+        comando += ["--add-dir", str(HOME)]
+    comando.append("-")
+
+    estado = {"texto": "", "tras_herramienta": False, "error": None, "pasos": set(), "razon": []}
+
+    def agregar(t):
+        if estado["tras_herramienta"] and estado["texto"]:
+            t = "\n\n" + t.lstrip("\n")
+        estado["tras_herramienta"] = False
+        estado["texto"] += t
+        enviar({"t": "texto", "v": t})
+
+    def emitir_chip(iid, etiqueta):
+        clave = iid or (etiqueta, len(estado["pasos"]))
+        if clave in estado["pasos"]:
+            return
+        estado["pasos"].add(clave)
+        enviar({"t": "chip", "tipo": "herramienta", "v": etiqueta[:60]})
+        estado["tras_herramienta"] = True
+
+    def interpretar(linea):
+        try:
+            ev = json.loads(linea)
+        except ValueError:
+            return
+        tipo = ev.get("type")
+        if tipo in ("item.started", "item.completed"):
+            item = ev.get("item") or {}
+            itipo = item.get("type")
+            iid = item.get("id")
+            if itipo == "agent_message" and tipo == "item.completed":
+                txt = item.get("text") or ""
+                if txt:
+                    agregar(txt)
+            elif itipo == "reasoning" and tipo == "item.completed":
+                rtxt = item.get("text") or ""
+                if rtxt:
+                    estado["razon"].append(rtxt)
+                    enviar({"t": "razonamiento", "v": rtxt})
+            elif itipo == "command_execution":
+                cmd = re.sub(r"^(?:(?:/usr)?/bin/)?(?:ba)?sh\s+-lc\s+", "", str(item.get("command") or "").strip())
+                emitir_chip(iid, f"Bash: {cmd}" if cmd else "Bash")
+            elif itipo == "file_change":
+                archivos = [Path(str(c.get("path", ""))).name for c in (item.get("changes") or [])
+                            if isinstance(c, dict) and c.get("path")]
+                emitir_chip(iid, f"Archivo: {', '.join(archivos)}" if archivos else "Archivo")
+            elif itipo == "mcp_tool_call":
+                nombre = item.get("tool") or item.get("server") or "mcp"
+                emitir_chip(iid, f"MCP: {nombre}")
+            elif itipo == "web_search":
+                q = str(item.get("query") or "").strip()
+                emitir_chip(iid, f"Web: {q}" if q else "Web")
+            elif itipo == "error" and item.get("message"):
+                estado["error"] = str(item["message"])
+        elif tipo == "turn.completed":
+            u = ev.get("usage") or {}
+            total = int(u.get("input_tokens") or 0) + int(u.get("output_tokens") or 0)
+            enviar({"t": "uso", "ia": "codex", "uso": sumar_uso("codex", total)})
+        elif tipo == "turn.failed":
+            estado["error"] = str((ev.get("error") or {}).get("message") or "error desconocido")
+        elif tipo == "error" and ev.get("message"):
+            estado["error"] = str(ev["message"])
+
+    avisos = []
+    error_proc = correr(comando, armar_prompt("Codex", config, mensajes, proyecto, rol),
+                        enviar, interpretar, avisos, marcha=marcha)
+    if estado["razon"] and marcha is not None:
+        marcha["razonamiento"] = "\n\n".join(estado["razon"])
+    if error_proc:
+        error = estado["error"] or error_proc
+    elif not estado["texto"].strip():
+        error = estado["error"] or (
+            "Codex terminó sin escribir respuesta. "
+            + (f"Aviso de codex: {avisos[0]}" if avisos and avisos[0] else "Pídele que continúe."))
+    else:
+        error = None
+    return estado["texto"].strip(), error, None
+
+
 # Precios de DeepSeek por millón de tokens: (acierto de caché, fallo de caché, salida), en hora valle y en hora punta.
 # Son una ESTIMACIÓN con la tabla de api-docs.deepseek.com (puede cambiar). Punta: lun-vie 01-04 y 06-10 UTC.
 PRECIOS_DEEPSEEK = {"pro": {"valle": (0.022, 0.66, 1.98), "punta": (0.044, 1.32, 3.96)},
@@ -1223,7 +1327,7 @@ def responder_omniroute(ia, config, enviar, mensajes, marcha=None, proyecto=None
 # ---------- servidor web ----------
 
 ESFUERZOS_DS = {"low": "bajo", "high": "alto", "max": "máximo"}
-ESFUERZOS = {"low": "bajo", "medium": "medio", "high": "alto", "xhigh": "muy alto", "max": "máximo"}
+ESFUERZOS = {"low": "bajo", "medium": "medio", "high": "alto", "xhigh": "muy alto", "max": "máximo", "ultra": "ultra"}
 
 TIPOS = {".css": "text/css", ".js": "text/javascript", ".mjs": "text/javascript", ".png": "image/png",
          ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
@@ -1323,7 +1427,7 @@ def imagenes_de(texto):
 
 
 CACHE_MODELOS = 60           # segundos que se reutiliza la lista antes de volver a preguntar
-_modelos = {"claude": (0, []), "gemini": (0, []), "deepseek": (0, []), "aistudio": (0, [])}   # ia -> (hora, [{"id", "nombre", "desc"}])
+_modelos = {"claude": (0, []), "gemini": (0, []), "codex": (0, []), "deepseek": (0, []), "aistudio": (0, [])}   # ia -> (hora, [{"id", "nombre", "desc"}])
 MODELOS_DEEPSEEK = [
     {"id": MODELO_DEEPSEEK, "nombre": "OpenRouter free", "desc": "Router automático de OpenRouter (modelo variable)"},
 ]
@@ -1475,6 +1579,29 @@ def _pedir_modelos_gemini():
     return modelos[:40]
 
 
+def _pedir_modelos_codex():
+    """Modelos visibles en ~/.codex/models_cache.json (que actualiza Codex CLI)."""
+    try:
+        datos = json.loads((HOME / ".codex" / "models_cache.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    crudos = [m for m in (datos.get("models") or []) if isinstance(m, dict) and m.get("slug")]
+    crudos.sort(key=lambda m: m.get("priority", 999))
+    modelos = []
+    for m in crudos:
+        if m.get("visibility") == "hide":
+            continue
+        niveles = [r["effort"] for r in (m.get("supported_reasoning_levels") or [])
+                   if isinstance(r, dict) and r.get("effort")]
+        modelos.append({
+            "id": m["slug"],
+            "nombre": m.get("display_name") or m["slug"],
+            "desc": m.get("description", ""),
+            "niveles": niveles,
+        })
+    return modelos
+
+
 def modelos(ia, refrescar=False):
     """Lista de modelos de una IA, consultada al cliente real (con caché corta)."""
     hora, lista = _modelos[ia]
@@ -1486,6 +1613,8 @@ def modelos(ia, refrescar=False):
         lista = MODELOS_AISTUDIO
     elif ia == "claude":
         lista = (_pedir_modelos_claude() if CLAUDE else []) or RESPALDO_CLAUDE
+    elif ia == "codex":
+        lista = _pedir_modelos_codex() if CODEX else []
     else:
         lista = _pedir_modelos_gemini() if AGY else []
     _modelos[ia] = (time.time(), lista)
@@ -1493,9 +1622,10 @@ def modelos(ia, refrescar=False):
 
 
 def todos_los_modelos(refrescar=False):
-    """Pide los modelos a las dos IAs a la vez (cada consulta tarda unos segundos)."""
+    """Pide los modelos a todas las IAs a la vez (cada consulta tarda unos segundos)."""
     res = {}
-    hilos = [threading.Thread(target=lambda ia=ia: res.__setitem__(ia, modelos(ia, refrescar))) for ia in ("claude", "gemini", "deepseek", "aistudio")]
+    hilos = [threading.Thread(target=lambda ia=ia: res.__setitem__(ia, modelos(ia, refrescar)))
+             for ia in ("claude", "gemini", "codex", "deepseek", "aistudio")]
     for h in hilos:
         h.start()
     for h in hilos:
@@ -1503,8 +1633,9 @@ def todos_los_modelos(refrescar=False):
     return res
 
 
-IAS_VALIDAS = ("claude", "gemini", "deepseek", "aistudio")
-NOMBRES_IA = {"claude": "Claude", "gemini": "Gemini", "deepseek": NOMBRE_OPENROUTER, "aistudio": NOMBRE_AISTUDIO}
+IAS_VALIDAS = ("claude", "gemini", "codex", "deepseek", "aistudio")
+NOMBRES_IA = {"claude": "Claude", "gemini": "Gemini", "codex": "Codex",
+              "deepseek": NOMBRE_OPENROUTER, "aistudio": NOMBRE_AISTUDIO}
 IAS_SOLO_TEXTO = ("deepseek", "aistudio")
 
 
@@ -1553,7 +1684,7 @@ def correr_turno(conv, ia, salida, al_guardar=None, rol=None):
             config = leer_config()
             pedido = (config.get("aistudio_modelo") or MODELO_AISTUDIO) if quien == NOMBRE_AISTUDIO else \
                 config.get(f"{ia}_modelo") or (MODELO_DEEPSEEK if quien == NOMBRE_OPENROUTER else "por defecto")
-            esfuerzo = ESFUERZOS.get(config.get("claude_esfuerzo", "")) if quien == "Claude" else ""
+            esfuerzo = ESFUERZOS.get(config.get(f"{ia}_esfuerzo", ""), "") if ia in ("claude", "codex") else ""
             extra = f" · esfuerzo {esfuerzo}" if esfuerzo else ""
             if quien == NOMBRE_OPENROUTER:
                 razon = config.get("deepseek_esfuerzo") or "high"
@@ -1571,8 +1702,11 @@ def correr_turno(conv, ia, salida, al_guardar=None, rol=None):
                 texto, error = "", "No encuentro Claude Code. Revisa que `claude --version` funcione en una terminal."
             elif quien == "Gemini" and not AGY:
                 texto, error = "", "No encuentro Antigravity CLI (agy). Revisa que `agy --version` funcione en una terminal."
+            elif quien == "Codex" and not CODEX:
+                texto, error = "", "No encuentro Codex CLI. Revisa que `codex --version` funcione en una terminal."
             else:
-                funcion = {"Claude": responder_claude, NOMBRE_OPENROUTER: responder_deepseek,
+                funcion = {"Claude": responder_claude, "Codex": responder_codex,
+                           NOMBRE_OPENROUTER: responder_deepseek,
                            NOMBRE_AISTUDIO: responder_aistudio}.get(quien, responder_gemini)
                 for intento in range(len(ESPERAS_REINTENTO) + 1):
                     contenido[0] = False
@@ -1758,7 +1892,7 @@ class ErrorPeticion(Exception):
 # CSP: solo scripts y estilos propios (nada en línea ni de fuera) y la página no se puede meter en un marco
 # de otra web (así nadie te engaña para pulsar «Sin restricciones» sin verlo).
 # Logos de las IAs y avatares propios: ruta pública -> archivo en iconos/ias/ (lista cerrada).
-LOGOS_IA = {f"/iconos/ias/{n}.svg": f"{n}.svg" for n in ("claude", "gemini", "openrouter", "aistudio", "tu", "sistema")}
+LOGOS_IA = {f"/iconos/ias/{n}.svg": f"{n}.svg" for n in ("claude", "gemini", "codex", "openrouter", "aistudio", "tu", "sistema")}
 
 SCRIPTS_PROPIOS = frozenset({
     "tema-inicial.js", "app.js", "panel-documentos.js",
@@ -1918,10 +2052,11 @@ class Manejador(BaseHTTPRequestHandler):
             self._error(403, "Falta la clave de esta sesión. Recarga la página del chat.")
         elif ruta == "/estado":
             # Ya no hay historial «del servidor»: cada ventana pide el de su conversación con /reanudar.
-            self._json({"claude": bool(CLAUDE), "gemini": bool(AGY), "deepseek": omniroute_vivo(),
+            self._json({"claude": bool(CLAUDE), "gemini": bool(AGY), "codex": bool(CODEX),
+                        "deepseek": omniroute_vivo(),
                         "aistudio": omniroute_vivo() and aistudio_conectado(),
                         "config": leer_config(), "respondiendo": respondiendo(),
-                        "uso": {ia: dict(USO[ia]) for ia in ("claude", "gemini", "deepseek", "aistudio")}})
+                        "uso": {ia: dict(USO[ia]) for ia in ("claude", "gemini", "codex", "deepseek", "aistudio")}})
         elif ruta == "/diagnostico":
             refrescar = "refrescar=1" in self.path
             if refrescar:
@@ -1930,6 +2065,7 @@ class Manejador(BaseHTTPRequestHandler):
                 refrescar=refrescar,
                 claude_bin=CLAUDE or "",
                 agy_bin=AGY or "",
+                codex_bin=CODEX or "",
                 trabajo=TRABAJO,
                 omniroute_url=DEEPSEEK_URL,
                 raiz=CARPETA,
@@ -2261,7 +2397,7 @@ class Manejador(BaseHTTPRequestHandler):
                 raise ErrorPeticion(400, "Falta la conversación. Escribe un mensaje primero.")
         ias = datos.get("ias")
         if not isinstance(ias, list) or not ias or len(ias) > 6 or not all(i in IAS_VALIDAS for i in ias):
-            raise ErrorPeticion(400, "«ias» tiene que ser una lista de claude, gemini, deepseek o aistudio.")
+            raise ErrorPeticion(400, "«ias» tiene que ser una lista de claude, gemini, codex, deepseek o aistudio.")
         reintentar = bool(datos.get("reintentar"))
         if reintentar:      # ↻: repite el turno fallido de una IA, sustituyendo su mensaje de error
             with candado:
@@ -2339,6 +2475,7 @@ if __name__ == "__main__":
     print("Parley", flush=True)
     print(f"  Claude Code: {'OK - ' + CLAUDE if CLAUDE else 'NO ENCONTRADO'}")
     print(f"  Antigravity (agy): {'OK - ' + AGY if AGY else 'NO ENCONTRADO'}")
+    print(f"  Codex CLI: {'OK - ' + CODEX if CODEX else 'NO ENCONTRADO'}")
     print(f"  Carpeta de trabajo de las IAs: {TRABAJO}")
     print(f"\nAbre en tu navegador: http://127.0.0.1:{PUERTO}")
     print("Para apagarlo: ./chat-ias.sh detener (o Ctrl + C si lo arrancaste a mano).\n", flush=True)

@@ -57,6 +57,9 @@
   --gemini: #6ea8ff;
   --gemini-suave: rgba(110, 168, 255, 0.14);
   --gemini-borde: rgba(110, 168, 255, 0.36);
+  --codex: #4ad295;
+  --codex-suave: rgba(74, 210, 149, 0.14);
+  --codex-borde: rgba(74, 210, 149, 0.36);
   --deepseek: #38d1bd;
   --deepseek-suave: rgba(56, 209, 189, 0.13);
   --deepseek-borde: rgba(56, 209, 189, 0.34);
@@ -152,6 +155,9 @@
     --gemini: #2457c9;
     --gemini-suave: rgba(36, 87, 201, 0.09);
     --gemini-borde: rgba(36, 87, 201, 0.28);
+    --codex: #107e55;
+    --codex-suave: rgba(16, 126, 85, 0.09);
+    --codex-borde: rgba(16, 126, 85, 0.3);
     --deepseek: #0f766e;
     --deepseek-suave: rgba(15, 118, 110, 0.09);
     --deepseek-borde: rgba(15, 118, 110, 0.3);
@@ -235,6 +241,9 @@
   --gemini: #2457c9;
   --gemini-suave: rgba(36, 87, 201, 0.09);
   --gemini-borde: rgba(36, 87, 201, 0.28);
+  --codex: #107e55;
+  --codex-suave: rgba(16, 126, 85, 0.09);
+  --codex-borde: rgba(16, 126, 85, 0.3);
   --deepseek: #0f766e;
   --deepseek-suave: rgba(15, 118, 110, 0.09);
   --deepseek-borde: rgba(15, 118, 110, 0.3);

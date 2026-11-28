@@ -192,6 +192,7 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
           ...d,
           claude: true,
           gemini: true,
+          codex: false,
           deepseek: true,
           aistudio: true,
           uso: {
