@@ -48,6 +48,11 @@ export const TEXTOS_ES = {
     pendientes: 'pendientes',
     opcionales: 'opcionales',
   },
+  chat: {
+    titulo: 'Parley — Conversaciones',
+    subtitulo: 'Tus conversaciones guardadas',
+    elige: 'Elige una conversación',
+  },
   conversaciones: {
     barra: 'Conversaciones',
     buscar: 'Buscar conversaciones',

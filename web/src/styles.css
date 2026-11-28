@@ -852,3 +852,41 @@ a:hover {
     animation: none;
   }
 }
+
+/* ---------- Pantalla /app/chat ---------- */
+
+.chat-shell {
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.chat-rejilla {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: clamp(260px, 26vw, 340px) minmax(0, 1fr);
+}
+
+.chat-principal {
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  color: var(--suave);
+  font-size: 13.5px;
+}
+
+.chat-principal p {
+  margin: 0;
+}
+
+@media (max-width: 899px) {
+  .chat-rejilla {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .chat-principal {
+    display: none;
+  }
+}
