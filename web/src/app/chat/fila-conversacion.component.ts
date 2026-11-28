@@ -115,6 +115,16 @@ export class FilaConversacionComponent {
     await this.ejecutar(() => this.servicio.borrar(id));
   }
 
+  /**
+   * Con un IME (japonés, chino, coreano…) el Enter y el Esc que confirman o cancelan la
+   * composición también llegan como `keydown`; no deben guardar ni cerrar la edición.
+   * Safari manda el Enter final con `isComposing` ya a false pero `keyCode` 229.
+   */
+  componiendo(ev: Event): boolean {
+    const tecla = ev as KeyboardEvent;
+    return tecla.isComposing || tecla.keyCode === 229;
+  }
+
   abrir(): void {
     this.servicio.abrir(this.conversacion().id);
   }

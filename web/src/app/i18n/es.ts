@@ -89,5 +89,13 @@ export const TEXTOS_ES = {
     noConservar: (t: string) => `No, conservar «${t}»`,
     mensajes: (n: number) => (n === 1 ? '1 mensaje' : `${n} mensajes`),
     errorGenerico: 'No se pudo completar la acción. Inténtalo de nuevo.',
+    avisoRenombrada: (t: string) => `Conversación renombrada a «${t}».`,
+    avisoMovida: (t: string, proyecto: string) => `«${t}» movida a «${proyecto}».`,
+    avisoExportada: (nombre: string) => `Exportada como «${nombre}».`,
+    avisoBorrada: (t: string) => `«${t}» borrada.`,
+  },
+  errores: {
+    /** 403: casi siempre el servidor se reinició y la clave de esta página ya no vale. */
+    sesionCaducada: 'La sesión con el servidor ya no es válida (¿se reinició?). Recarga la página.',
   },
 } as const;

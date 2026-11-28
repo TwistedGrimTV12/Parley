@@ -54,6 +54,11 @@ describe('FilaConversacionComponent', () => {
     campo.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
   }
 
+  /** Tecla pulsada mientras un IME compone texto (p. ej. el Enter que confirma un kanji). */
+  function teclaComponiendo(campo: HTMLElement, key: string): void {
+    campo.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, isComposing: true }));
+  }
+
   function elegir(select: HTMLSelectElement, texto: string): void {
     const opcion = Array.from(select.options).find((o) => o.textContent?.trim() === texto);
     expect(opcion, `falta la opción «${texto}»`).toBeDefined();
@@ -126,6 +131,27 @@ describe('FilaConversacionComponent', () => {
       await asentar();
       expect(servicio.renombrar).not.toHaveBeenCalled();
       expect(etiqueta('Nuevo nombre de «Plan de viaje»')).toBeNull();
+    });
+
+    it('Enter que confirma una composición IME no guarda', async () => {
+      montar();
+      pulsar('Renombrar «Plan de viaje»');
+      fixture.detectChanges();
+      const campo = etiqueta<HTMLInputElement>('Nuevo nombre de «Plan de viaje»')!;
+      campo.value = 'にほん';
+      teclaComponiendo(campo, 'Enter');
+      await asentar();
+      expect(servicio.renombrar).not.toHaveBeenCalled();
+      expect(etiqueta('Nuevo nombre de «Plan de viaje»')).not.toBeNull();
+    });
+
+    it('Esc que cancela una composición IME no cierra la edición', async () => {
+      montar();
+      pulsar('Renombrar «Plan de viaje»');
+      fixture.detectChanges();
+      teclaComponiendo(etiqueta('Nuevo nombre de «Plan de viaje»')!, 'Escape');
+      await asentar();
+      expect(etiqueta('Nuevo nombre de «Plan de viaje»')).not.toBeNull();
     });
 
     it('Enter con el campo vacío llama a renombrar(id, "")', async () => {
@@ -222,6 +248,19 @@ describe('FilaConversacionComponent', () => {
       tecla(campo, 'Enter');
       await asentar();
       expect(servicio.mover).toHaveBeenCalledWith('a', 'Nuevo');
+    });
+
+    it('Enter que confirma una composición IME en el proyecto nuevo no lo crea', async () => {
+      montar();
+      pulsar('Mover «Plan de viaje»');
+      fixture.detectChanges();
+      elegir(etiqueta<HTMLSelectElement>('Mover «Plan de viaje» a un proyecto')!, 'Nuevo proyecto…');
+      fixture.detectChanges();
+      const campo = etiqueta<HTMLInputElement>('Nombre del proyecto nuevo')!;
+      escribir(campo, 'にほん');
+      teclaComponiendo(campo, 'Enter');
+      await asentar();
+      expect(servicio.mover).not.toHaveBeenCalled();
     });
 
     it('no hay un segundo botón «Crear proyecto»: solo un envío', () => {

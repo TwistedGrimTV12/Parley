@@ -1,4 +1,5 @@
 import { Injectable } from '@angular/core';
+import { TEXTOS_ES } from '../i18n/es';
 
 /** Cliente HTTP del servidor local: añade el token de sesión y traduce los errores. */
 @Injectable({ providedIn: 'root' })
@@ -27,6 +28,7 @@ export class ApiService {
   }
 
   private async leer<T>(resp: Response): Promise<T> {
+    if (resp.status === 403) throw new Error(TEXTOS_ES.errores.sesionCaducada);
     if (!resp.ok) {
       let msg = `Error ${resp.status}`;
       try {

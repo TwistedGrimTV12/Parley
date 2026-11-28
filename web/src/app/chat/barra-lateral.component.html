@@ -27,6 +27,8 @@
     </select>
   </div>
 
+  <p class="sr-only" role="status" aria-live="polite" data-aviso>{{ servicio.aviso() }}</p>
+
   <div class="barra-cuerpo">
     @if (servicio.error(); as mensaje) {
       <div class="barra-error" role="alert">

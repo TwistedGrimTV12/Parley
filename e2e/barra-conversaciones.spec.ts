@@ -87,6 +87,7 @@ test.describe('Barra lateral de conversaciones (/app/chat)', () => {
     await campo.press('Escape');
     await expect(fila).toContainText(tituloOriginal);
     await expect(fila.getByRole('button', { name: `Renombrar «${tituloOriginal}»` })).toBeFocused();
+    await expect(page.locator('[data-aviso]')).toHaveText('');
 
     await fila.getByRole('button', { name: `Renombrar «${tituloOriginal}»` }).click();
     await campo.fill('Migración en marcha');
@@ -98,6 +99,10 @@ test.describe('Barra lateral de conversaciones (/app/chat)', () => {
     await expect(
       fila.getByRole('button', { name: 'Renombrar «Migración en marcha»' }),
     ).toBeFocused();
+    const aviso = page.locator('[data-aviso]');
+    await expect(aviso).toHaveAttribute('role', 'status');
+    await expect(aviso).toHaveAttribute('aria-live', 'polite');
+    await expect(aviso).toHaveText('Conversación renombrada a «Migración en marcha».');
 
     await page.reload();
     await expect(
@@ -131,6 +136,7 @@ test.describe('Barra lateral de conversaciones (/app/chat)', () => {
     await btnConfirmarMover.click();
     await expect(fila).toContainText('Trabajo');
     await expect(fila.getByRole('button', { name: `Mover «${titulo}»` })).toBeFocused();
+    await expect(page.locator('[data-aviso]')).toHaveText(`«${titulo}» movida a «Trabajo».`);
 
     await fila.getByRole('button', { name: `Mover «${titulo}»` }).click();
     await selectMover.selectOption({ label: 'Nuevo proyecto…' });
@@ -142,6 +148,7 @@ test.describe('Barra lateral de conversaciones (/app/chat)', () => {
 
     await expect(fila).toContainText('Cocina');
     await expect(fila.getByRole('button', { name: `Mover «${titulo}»` })).toBeFocused();
+    await expect(page.locator('[data-aviso]')).toHaveText(`«${titulo}» movida a «Cocina».`);
     const filtro = page.getByLabel('Filtrar por proyecto');
     await expect(filtro.locator('option', { hasText: 'Cocina' })).toHaveCount(1);
 
@@ -156,6 +163,7 @@ test.describe('Barra lateral de conversaciones (/app/chat)', () => {
     await filaRecargada.getByLabel(`Mover «${titulo}» a un proyecto`).selectOption({ label: 'Sin proyecto' });
     await filaRecargada.getByRole('button', { name: `Mover «${titulo}»` }).click();
     await expect(filaRecargada).not.toContainText('Cocina');
+    await expect(page.locator('[data-aviso]')).toHaveText(`«${titulo}» movida a «Sin proyecto».`);
   });
 
   test('exporta a Markdown (.md) y JSON (.json) bajo la CSP real', async ({
@@ -183,6 +191,9 @@ test.describe('Barra lateral de conversaciones (/app/chat)', () => {
     ]);
     await expect(fila.getByRole('button', { name: `Exportar «${titulo}»` })).toBeFocused();
     expect(descargaMd.suggestedFilename()).toMatch(/\.md$/);
+    await expect(page.locator('[data-aviso]')).toHaveText(
+      `Exportada como «${descargaMd.suggestedFilename()}».`,
+    );
     const rutaMd = await descargaMd.path();
     const contenidoMd = fs.readFileSync(rutaMd!, 'utf-8');
     expect(contenidoMd).toContain('# Plan de migración');
@@ -196,6 +207,9 @@ test.describe('Barra lateral de conversaciones (/app/chat)', () => {
     ]);
     await expect(fila.getByRole('button', { name: `Exportar «${titulo}»` })).toBeFocused();
     expect(descargaJson.suggestedFilename()).toMatch(/\.json$/);
+    await expect(page.locator('[data-aviso]')).toHaveText(
+      `Exportada como «${descargaJson.suggestedFilename()}».`,
+    );
     const rutaJson = await descargaJson.path();
     const parsed = JSON.parse(fs.readFileSync(rutaJson!, 'utf-8'));
     expect(parsed.id).toBe('1700000000003');
@@ -223,6 +237,7 @@ test.describe('Barra lateral de conversaciones (/app/chat)', () => {
     await btnConservar.click();
     await expect(filas).toHaveCount(3);
     await expect(fila.getByRole('button', { name: `Borrar «${titulo}»` })).toBeFocused();
+    await expect(page.locator('[data-aviso]')).toHaveText('');
 
     await fila.getByRole('button', { name: `Borrar «${titulo}»` }).click();
     await btnSiBorrar.click();
@@ -232,6 +247,7 @@ test.describe('Barra lateral de conversaciones (/app/chat)', () => {
     await expect(
       page.getByRole('button', { name: `Abrir «${CONVERSACIONES_BASE[1].titulo}»` }),
     ).toBeFocused();
+    await expect(page.locator('[data-aviso]')).toHaveText(`«${titulo}» borrada.`);
 
     await page.reload();
     await expect(filas).toHaveCount(2);
@@ -340,9 +356,35 @@ test.describe('Errores visibles en la fila', () => {
     await fila.getByRole('button', { name: `Sí, borrar «${titulo}»` }).click();
 
     await expect(fila.getByRole('alert')).toHaveText(mensaje409);
+    await expect(page.locator('[data-aviso]')).toHaveText('');
     await expect(fila.getByRole('button', { name: `Abrir «${titulo}»` })).toBeVisible();
     await expect(fila.getByRole('button', { name: `Renombrar «${titulo}»` })).toBeVisible();
     await expect(fila.getByRole('button', { name: `Borrar «${titulo}»` })).toBeFocused();
+  });
+
+  test('muestra el aviso de recarga ante un 403 sin cuerpo', async ({ page, servidor }) => {
+    await page.route('**/renombrar-conversacion', (route) =>
+      route.fulfill({ status: 403, body: '' }),
+    );
+
+    await page.goto(`${servidor.url}/app/chat`);
+    const titulo = 'Plan de migración';
+    const fila = page
+      .getByRole('list', { name: 'Lista de conversaciones' })
+      .getByRole('listitem')
+      .first();
+    await expect(fila).toContainText(titulo);
+
+    await fila.getByRole('button', { name: `Renombrar «${titulo}»` }).click();
+    const campo = fila.getByRole('textbox', { name: `Nuevo nombre de «${titulo}»` });
+    await campo.fill('Otro nombre');
+    await campo.press('Enter');
+
+    await expect(fila.getByRole('alert')).toHaveText(
+      'La sesión con el servidor ya no es válida (¿se reinició?). Recarga la página.',
+    );
+    await expect(page.locator('[data-aviso]')).toHaveText('');
+    await expect(fila.getByRole('button', { name: `Abrir «${titulo}»` })).toBeVisible();
   });
 });
 

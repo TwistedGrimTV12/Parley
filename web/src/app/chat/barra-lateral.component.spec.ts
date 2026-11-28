@@ -17,6 +17,7 @@ describe('BarraLateralComponent', () => {
   let proyectoFiltro: ReturnType<typeof signal<string>>;
   let cargando: ReturnType<typeof signal<boolean>>;
   let error: ReturnType<typeof signal<string | null>>;
+  let aviso: ReturnType<typeof signal<string>>;
 
   function montar(): void {
     const visibles = computed(() => {
@@ -34,7 +35,7 @@ describe('BarraLateralComponent', () => {
         {
           provide: ConversacionesService,
           useValue: {
-            lista, busqueda, proyectoFiltro, cargando, error, visibles, proyectos, haySueltas,
+            lista, busqueda, proyectoFiltro, cargando, error, aviso, visibles, proyectos, haySueltas,
             cargar, elegirFiltro,
             abrir: vi.fn(), renombrar: vi.fn(), mover: vi.fn(), exportar: vi.fn(), borrar: vi.fn(),
           },
@@ -57,6 +58,7 @@ describe('BarraLateralComponent', () => {
     proyectoFiltro = signal('');
     cargando = signal(false);
     error = signal<string | null>(null);
+    aviso = signal('');
   });
 
   it('es un aside «Conversaciones» y llama a cargar() una sola vez al iniciar', () => {
@@ -68,7 +70,7 @@ describe('BarraLateralComponent', () => {
   it('muestra un estado accesible mientras carga', () => {
     cargando.set(true);
     montar();
-    const estado = q('[role="status"]');
+    const estado = q('.barra-cargando[role="status"]');
     expect(estado?.textContent).toContain('Cargando conversaciones…');
   });
 
@@ -90,6 +92,23 @@ describe('BarraLateralComponent', () => {
     fixture.detectChanges();
     expect(busqueda()).toBe('lima');
     expect(filas().length).toBe(1);
+  });
+
+  describe('aviso para lectores de pantalla', () => {
+    it('hay una región role=status educada, siempre presente, aunque vacía', () => {
+      montar();
+      const region = q('[data-aviso]')!;
+      expect(region.getAttribute('role')).toBe('status');
+      expect(region.getAttribute('aria-live')).toBe('polite');
+      expect(region.textContent?.trim()).toBe('');
+    });
+
+    it('muestra el aviso del servicio', () => {
+      montar();
+      aviso.set('«Plan» borrada.');
+      fixture.detectChanges();
+      expect(q('[data-aviso]')!.textContent?.trim()).toBe('«Plan» borrada.');
+    });
   });
 
   describe('filtro de proyecto', () => {
