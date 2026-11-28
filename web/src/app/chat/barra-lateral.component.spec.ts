@@ -26,12 +26,15 @@ describe('BarraLateralComponent', () => {
     const proyectos = computed(() =>
       [...new Set(lista().map((c) => c.proyecto).filter((p) => p !== ''))].sort(),
     );
+    const haySueltas = computed(
+      () => proyectos().length > 0 && lista().some((c) => c.proyecto === ''),
+    );
     TestBed.configureTestingModule({
       providers: [
         {
           provide: ConversacionesService,
           useValue: {
-            lista, busqueda, proyectoFiltro, cargando, error, visibles, proyectos,
+            lista, busqueda, proyectoFiltro, cargando, error, visibles, proyectos, haySueltas,
             cargar, elegirFiltro,
             abrir: vi.fn(), renombrar: vi.fn(), mover: vi.fn(), exportar: vi.fn(), borrar: vi.fn(),
           },

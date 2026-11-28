@@ -52,6 +52,11 @@ export class ConversacionesService {
     ),
   );
 
+  /** «Sin proyecto» solo tiene sentido si hay proyectos y alguna conversación suelta (como en el chat viejo). */
+  readonly haySueltas = computed(
+    () => this.proyectos().length > 0 && this.lista().some((c) => c.proyecto === ''),
+  );
+
   readonly visibles = computed(() => {
     const texto = this.busqueda().toLowerCase();
     const filtro = this.proyectoFiltro();
@@ -68,10 +73,7 @@ export class ConversacionesService {
     try {
       const datos = await this.api.get<{ conversaciones?: Conversacion[] }>('/conversaciones');
       this.lista.set(datos.conversaciones ?? []);
-      const filtro = this.proyectoFiltro();
-      if (filtro !== '' && filtro !== SIN_PROYECTO && !this.proyectos().includes(filtro)) {
-        this.elegirFiltro('');
-      }
+      this.reconciliarFiltro();
     } catch (e) {
       this.error.set(e instanceof Error ? e.message : String(e));
     } finally {
@@ -92,6 +94,7 @@ export class ConversacionesService {
   async mover(id: string, proyecto: string): Promise<void> {
     const r = await this.api.post<{ proyecto: string }>('/mover-conversacion', { id, proyecto });
     this.actualizar(id, { proyecto: r.proyecto });
+    this.reconciliarFiltro();
   }
 
   async exportar(id: string, formato: FormatoExport): Promise<void> {
@@ -109,11 +112,21 @@ export class ConversacionesService {
   async borrar(id: string): Promise<void> {
     await this.api.post('/borrar-conversacion', { id });
     this.lista.update((l) => l.filter((c) => c.id !== id));
+    this.reconciliarFiltro();
   }
 
   abrir(id: string): void {
     escribirSesion(CLAVE_CONVERSACION, id);
-    this.navegador.ir('/');
+    // Con «?chat=1» el chat viejo no redirige al instalador si falta algún CLI.
+    this.navegador.ir('/?chat=1');
+  }
+
+  /** Si el filtro activo ya no tiene opción en el selector (se vació el proyecto), vuelve a «Todos». */
+  private reconciliarFiltro(): void {
+    const filtro = this.proyectoFiltro();
+    if (filtro === '') return;
+    const existe = filtro === SIN_PROYECTO ? this.haySueltas() : this.proyectos().includes(filtro);
+    if (!existe) this.elegirFiltro('');
   }
 
   private actualizar(id: string, cambios: Partial<Conversacion>): void {

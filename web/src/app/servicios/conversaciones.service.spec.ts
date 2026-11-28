@@ -148,8 +148,8 @@ describe('ConversacionesService', () => {
       expect(s.proyectoFiltro()).toBe('');
     });
 
-    it('tras cargar, conserva el centinela «Sin proyecto» y un proyecto existente', async () => {
-      get.mockResolvedValue({ conversaciones: [conv('a', 'Uno', 'Cocina')] });
+    it('tras cargar, conserva el centinela «Sin proyecto» si hay sueltas y un proyecto existente', async () => {
+      get.mockResolvedValue({ conversaciones: [conv('a', 'Uno', 'Cocina'), conv('b', 'Dos')] });
       sessionStorage.setItem('proyecto', SIN_PROYECTO);
       const s = crear();
       await s.cargar();
@@ -157,6 +157,14 @@ describe('ConversacionesService', () => {
       s.proyectoFiltro.set('Cocina');
       await s.cargar();
       expect(s.proyectoFiltro()).toBe('Cocina');
+    });
+
+    it('tras cargar, «Sin proyecto» sin conversaciones sueltas vuelve a «todos»', async () => {
+      get.mockResolvedValue({ conversaciones: [conv('a', 'Uno', 'Cocina')] });
+      sessionStorage.setItem('proyecto', SIN_PROYECTO);
+      const s = crear();
+      await s.cargar();
+      expect(s.proyectoFiltro()).toBe('');
     });
 
     it('elegirFiltro fija el filtro y lo escribe en sessionStorage', () => {
@@ -245,11 +253,82 @@ describe('ConversacionesService', () => {
       expect(descargar).toHaveBeenCalledWith('viejo.json', '{}', 'application/json');
     });
 
-    it('abrir guarda sessionStorage["conv"] y navega a «/»', async () => {
+    it('abrir guarda sessionStorage["conv"] y navega a «/?chat=1» (sin ?chat=1 el chat viejo puede mandar al instalador)', async () => {
       const s = await conUna();
       s.abrir('a');
       expect(sessionStorage.getItem('conv')).toBe('a');
-      expect(ir).toHaveBeenCalledWith('/');
+      expect(ir).toHaveBeenCalledWith('/?chat=1');
+    });
+  });
+
+  describe('filtro que se queda sin opción tras una acción', () => {
+    async function conProyectos(): Promise<ConversacionesService> {
+      get.mockResolvedValue({
+        conversaciones: [
+          conv('a', 'Uno', 'Cocina'),
+          conv('b', 'Dos', 'Mates'),
+          conv('c', 'Tres'),
+        ],
+      });
+      const s = crear();
+      await s.cargar();
+      return s;
+    }
+
+    it('mover la última conversación del proyecto filtrado vuelve a «Todos» y lo persiste', async () => {
+      const s = await conProyectos();
+      s.elegirFiltro('Cocina');
+      post.mockResolvedValue({ proyecto: 'Mates' });
+      await s.mover('a', 'Mates');
+      expect(s.proyectoFiltro()).toBe('');
+      expect(sessionStorage.getItem('proyecto')).toBe('');
+      expect(s.visibles().length).toBe(3);
+    });
+
+    it('borrar la última conversación del proyecto filtrado vuelve a «Todos»', async () => {
+      const s = await conProyectos();
+      s.elegirFiltro('Cocina');
+      post.mockResolvedValue({});
+      await s.borrar('a');
+      expect(s.proyectoFiltro()).toBe('');
+      expect(sessionStorage.getItem('proyecto')).toBe('');
+    });
+
+    it('mover o borrar con más conversaciones en el proyecto conserva el filtro', async () => {
+      get.mockResolvedValue({
+        conversaciones: [conv('a', 'Uno', 'Cocina'), conv('b', 'Dos', 'Cocina')],
+      });
+      const s = crear();
+      await s.cargar();
+      s.elegirFiltro('Cocina');
+      post.mockResolvedValue({});
+      await s.borrar('a');
+      expect(s.proyectoFiltro()).toBe('Cocina');
+    });
+
+    it('mover la última conversación suelta con el filtro «Sin proyecto» vuelve a «Todos»', async () => {
+      const s = await conProyectos();
+      s.elegirFiltro(SIN_PROYECTO);
+      post.mockResolvedValue({ proyecto: 'Mates' });
+      await s.mover('c', 'Mates');
+      expect(s.proyectoFiltro()).toBe('');
+      expect(sessionStorage.getItem('proyecto')).toBe('');
+    });
+
+    it('borrar la última conversación suelta con el filtro «Sin proyecto» vuelve a «Todos»', async () => {
+      const s = await conProyectos();
+      s.elegirFiltro(SIN_PROYECTO);
+      post.mockResolvedValue({});
+      await s.borrar('c');
+      expect(s.proyectoFiltro()).toBe('');
+    });
+
+    it('renombrar nunca toca el filtro', async () => {
+      const s = await conProyectos();
+      s.elegirFiltro('Cocina');
+      post.mockResolvedValue({ titulo: 'Nuevo' });
+      await s.renombrar('a', 'Nuevo');
+      expect(s.proyectoFiltro()).toBe('Cocina');
     });
   });
 });

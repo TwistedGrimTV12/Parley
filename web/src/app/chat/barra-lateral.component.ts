@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, inject } from '@angular/core';
+import { Component, OnInit, inject } from '@angular/core';
 import { TEXTOS_ES } from '../i18n/es';
 import { ConversacionesService, SIN_PROYECTO } from '../servicios/conversaciones.service';
 import { FilaConversacionComponent } from './fila-conversacion.component';
@@ -15,11 +15,7 @@ export class BarraLateralComponent implements OnInit {
   readonly t = TEXTOS_ES.conversaciones;
   readonly SIN_PROYECTO = SIN_PROYECTO;
 
-  /** Como en el chat viejo: «Sin proyecto» solo tiene sentido si hay proyectos y alguna conversación suelta. */
-  readonly haySueltas = computed(
-    () =>
-      this.servicio.proyectos().length > 0 && this.servicio.lista().some((c) => c.proyecto === ''),
-  );
+  readonly haySueltas = this.servicio.haySueltas;
 
   ngOnInit(): void {
     void this.servicio.cargar();

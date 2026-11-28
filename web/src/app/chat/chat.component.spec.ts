@@ -21,6 +21,7 @@ describe('ChatComponent', () => {
             error: signal(null),
             visibles: computed(() => []),
             proyectos: computed(() => []),
+            haySueltas: computed(() => false),
             cargar,
             elegirFiltro: vi.fn(),
           },
