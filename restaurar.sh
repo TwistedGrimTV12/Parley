@@ -29,7 +29,12 @@ echo "== Adjuntos → $TRABAJO/adjuntos"
 mkdir -p "$TRABAJO/adjuntos"
 [ -d "$EXTRAS/chat-ias-trabajo-adjuntos" ] && cp -an "$EXTRAS/chat-ias-trabajo-adjuntos/." "$TRABAJO/adjuntos/"
 
-if [ -f "$EXTRAS/config-supremacychat/deepseek.key" ]; then
+# «config-supremacychat» es el nombre antiguo de la app: se sigue detectando para avisar con paquetes viejos.
+CLAVE_EN_PAQUETE=
+for carpeta in config-parley config-supremacychat; do
+  [ -f "$EXTRAS/$carpeta/deepseek.key" ] && CLAVE_EN_PAQUETE=1
+done
+if [ -n "$CLAVE_EN_PAQUETE" ]; then
   echo "⚠️  Aviso de seguridad: el paquete trae un archivo deepseek.key sin cifrar; no se copiará automáticamente." >&2
   echo "   Configura tu clave manualmente en ~/.config/parley/deepseek.key (chmod 600) y borra la copia del ZIP." >&2
 fi
