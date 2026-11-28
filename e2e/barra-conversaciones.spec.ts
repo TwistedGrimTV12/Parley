@@ -86,6 +86,7 @@ test.describe('Barra lateral de conversaciones (/app/chat)', () => {
     await campo.fill('Cancelado con Esc');
     await campo.press('Escape');
     await expect(fila).toContainText(tituloOriginal);
+    await expect(fila.getByRole('button', { name: `Renombrar «${tituloOriginal}»` })).toBeFocused();
 
     await fila.getByRole('button', { name: `Renombrar «${tituloOriginal}»` }).click();
     await campo.fill('Migración en marcha');
@@ -94,6 +95,9 @@ test.describe('Barra lateral de conversaciones (/app/chat)', () => {
     await expect(
       page.getByRole('button', { name: 'Abrir «Migración en marcha»' }),
     ).toBeVisible();
+    await expect(
+      fila.getByRole('button', { name: 'Renombrar «Migración en marcha»' }),
+    ).toBeFocused();
 
     await page.reload();
     await expect(
@@ -114,18 +118,30 @@ test.describe('Barra lateral de conversaciones (/app/chat)', () => {
       .filter({ hasText: titulo });
 
     await fila.getByRole('button', { name: `Mover «${titulo}»` }).click();
-    await fila.getByLabel(`Mover «${titulo}» a un proyecto`).selectOption('Trabajo');
+    const selectMover = fila.getByLabel(`Mover «${titulo}» a un proyecto`);
+    const btnConfirmarMover = fila.getByRole('button', { name: `Mover «${titulo}»` });
+    await expect(selectMover).toBeFocused();
+    await expect(btnConfirmarMover).toBeDisabled();
+
+    // Recorrer opciones con teclado no ejecuta el movimiento hasta confirmar con el botón
+    await selectMover.press('ArrowDown');
+    await expect(selectMover).toBeVisible();
+
+    await selectMover.selectOption('Trabajo');
+    await btnConfirmarMover.click();
     await expect(fila).toContainText('Trabajo');
+    await expect(fila.getByRole('button', { name: `Mover «${titulo}»` })).toBeFocused();
 
     await fila.getByRole('button', { name: `Mover «${titulo}»` }).click();
-    await fila.getByLabel(`Mover «${titulo}» a un proyecto`).selectOption({ label: 'Nuevo proyecto…' });
+    await selectMover.selectOption({ label: 'Nuevo proyecto…' });
+    await expect(selectMover).toBeFocused();
 
     const campoNuevo = fila.getByRole('textbox', { name: 'Nombre del proyecto nuevo' });
-    await expect(campoNuevo).toBeFocused();
     await campoNuevo.fill('Cocina');
-    await fila.getByRole('button', { name: 'Crear proyecto' }).click();
+    await fila.getByRole('button', { name: `Mover «${titulo}»` }).click();
 
     await expect(fila).toContainText('Cocina');
+    await expect(fila.getByRole('button', { name: `Mover «${titulo}»` })).toBeFocused();
     const filtro = page.getByLabel('Filtrar por proyecto');
     await expect(filtro.locator('option', { hasText: 'Cocina' })).toHaveCount(1);
 
@@ -138,6 +154,7 @@ test.describe('Barra lateral de conversaciones (/app/chat)', () => {
 
     await filaRecargada.getByRole('button', { name: `Mover «${titulo}»` }).click();
     await filaRecargada.getByLabel(`Mover «${titulo}» a un proyecto`).selectOption({ label: 'Sin proyecto' });
+    await filaRecargada.getByRole('button', { name: `Mover «${titulo}»` }).click();
     await expect(filaRecargada).not.toContainText('Cocina');
   });
 
@@ -154,10 +171,17 @@ test.describe('Barra lateral de conversaciones (/app/chat)', () => {
       .filter({ hasText: titulo });
 
     await fila.getByRole('button', { name: `Exportar «${titulo}»` }).click();
+    const selectFormato = fila.getByLabel(`Formato de exportación de «${titulo}»`);
+    const btnConfirmarExportar = fila.getByRole('button', { name: `Exportar «${titulo}»` });
+    await expect(selectFormato).toBeFocused();
+    await expect(btnConfirmarExportar).toBeDisabled();
+
+    await selectFormato.selectOption({ label: 'Markdown (.md)' });
     const [descargaMd] = await Promise.all([
       page.waitForEvent('download'),
-      fila.getByLabel(`Formato de exportación de «${titulo}»`).selectOption({ label: 'Markdown (.md)' }),
+      btnConfirmarExportar.click(),
     ]);
+    await expect(fila.getByRole('button', { name: `Exportar «${titulo}»` })).toBeFocused();
     expect(descargaMd.suggestedFilename()).toMatch(/\.md$/);
     const rutaMd = await descargaMd.path();
     const contenidoMd = fs.readFileSync(rutaMd!, 'utf-8');
@@ -165,10 +189,12 @@ test.describe('Barra lateral de conversaciones (/app/chat)', () => {
     expect(contenidoMd).toContain('Empezamos por la barra lateral de conversaciones.');
 
     await fila.getByRole('button', { name: `Exportar «${titulo}»` }).click();
+    await fila.getByLabel(`Formato de exportación de «${titulo}»`).selectOption({ label: 'JSON (.json)' });
     const [descargaJson] = await Promise.all([
       page.waitForEvent('download'),
-      fila.getByLabel(`Formato de exportación de «${titulo}»`).selectOption({ label: 'JSON (.json)' }),
+      fila.getByRole('button', { name: `Exportar «${titulo}»` }).click(),
     ]);
+    await expect(fila.getByRole('button', { name: `Exportar «${titulo}»` })).toBeFocused();
     expect(descargaJson.suggestedFilename()).toMatch(/\.json$/);
     const rutaJson = await descargaJson.path();
     const parsed = JSON.parse(fs.readFileSync(rutaJson!, 'utf-8'));
@@ -196,16 +222,47 @@ test.describe('Barra lateral de conversaciones (/app/chat)', () => {
 
     await btnConservar.click();
     await expect(filas).toHaveCount(3);
+    await expect(fila.getByRole('button', { name: `Borrar «${titulo}»` })).toBeFocused();
 
     await fila.getByRole('button', { name: `Borrar «${titulo}»` }).click();
     await btnSiBorrar.click();
 
     await expect(filas).toHaveCount(2);
     await expect(page.getByRole('button', { name: `Abrir «${titulo}»` })).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: `Abrir «${CONVERSACIONES_BASE[1].titulo}»` }),
+    ).toBeFocused();
 
     await page.reload();
     await expect(filas).toHaveCount(2);
     await expect(page.getByRole('button', { name: `Abrir «${titulo}»` })).toHaveCount(0);
+  });
+
+  test('restablece el filtro a «Todos los proyectos» al vaciar el proyecto filtrado', async ({
+    page,
+    servidor,
+  }) => {
+    await page.goto(`${servidor.url}/app/chat`);
+
+    const filtro = page.getByLabel('Filtrar por proyecto');
+    const filas = page.getByRole('list', { name: 'Lista de conversaciones' }).getByRole('listitem');
+    const titulo = 'Plan de migración';
+
+    await filtro.selectOption('Parley');
+    await expect(filas).toHaveCount(1);
+
+    const fila = filas.first();
+    await fila.getByRole('button', { name: `Mover «${titulo}»` }).click();
+    await fila.getByLabel(`Mover «${titulo}» a un proyecto`).selectOption('Trabajo');
+    await fila.getByRole('button', { name: `Mover «${titulo}»` }).click();
+
+    await expect(filtro).toHaveValue('');
+    await expect(filas).toHaveCount(3);
+    await expect(filtro.locator('option', { hasText: 'Parley' })).toHaveCount(0);
+
+    await page.reload();
+    await expect(filtro).toHaveValue('');
+    await expect(filas).toHaveCount(3);
   });
 
   test('muestra el indicador «Respondiendo…» cuando una conversación está activa', async ({
@@ -227,19 +284,15 @@ test.describe('Barra lateral de conversaciones (/app/chat)', () => {
     await expect(primera).toContainText('Respondiendo…');
   });
 
-  test('abre una conversación y aterriza en / con su historial cargado', async ({
+  test('abre una conversación y aterriza en /?chat=1 con su historial cargado', async ({
     page,
     servidor,
   }) => {
-    // Marcamos omitir el instalador como haría el usuario al entrar con /?chat=1 (en CI no hay claude/agy)
-    await page.goto(`${servidor.url}/?chat=1`);
-    await expect(page.locator('#chat')).toBeVisible();
-
     await page.goto(`${servidor.url}/app/chat`);
     const titulo = 'Plan de migración';
     await page.getByRole('button', { name: `Abrir «${titulo}»` }).click();
 
-    await page.waitForURL(`${servidor.url}/`);
+    await page.waitForURL(`${servidor.url}/?chat=1`);
     const log = page.getByRole('log', { name: 'Conversación' });
     await expect(log).toContainText('Plan de migración');
     await expect(log).toContainText('Empezamos por la barra lateral de conversaciones.');
@@ -289,6 +342,7 @@ test.describe('Errores visibles en la fila', () => {
     await expect(fila.getByRole('alert')).toHaveText(mensaje409);
     await expect(fila.getByRole('button', { name: `Abrir «${titulo}»` })).toBeVisible();
     await expect(fila.getByRole('button', { name: `Renombrar «${titulo}»` })).toBeVisible();
+    await expect(fila.getByRole('button', { name: `Borrar «${titulo}»` })).toBeFocused();
   });
 });
 
