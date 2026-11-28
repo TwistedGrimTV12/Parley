@@ -190,10 +190,21 @@ function skillsInvocadas(t) {
 }
 
 // Logos oficiales (iconos/ias/, con su origen en ORIGEN.md). Rutas fijas: nunca se arman con datos de fuera.
-const LOGO_IA = { claude: "/iconos/ias/claude.svg", gemini: "/iconos/ias/gemini.svg", deepseek: "/iconos/ias/openrouter.svg" };
+const LOGO_IA = {
+  claude: "/iconos/ias/claude.svg",
+  gemini: "/iconos/ias/gemini.svg",
+  deepseek: "/iconos/ias/openrouter.svg",
+  aistudio: "/iconos/ias/aistudio.svg",
+};
 const logoIA = ia => LOGO_IA[ia] ? `<img class="logo-ia" src="${LOGO_IA[ia]}" alt="" width="16" height="16">` : "";
 const ETIQUETA_ROL = { ejecutor: "Ejecuta", revisor: "Revisa", consejero: "Aconseja", sintesis: "Resume" };
-const AVATAR_DE_AUTOR = { "Tú": "/iconos/ias/tu.svg", Claude: LOGO_IA.claude, Gemini: LOGO_IA.gemini, "OpenRouter free": LOGO_IA.deepseek };
+const AVATAR_DE_AUTOR = {
+  "Tú": "/iconos/ias/tu.svg",
+  Claude: LOGO_IA.claude,
+  Gemini: LOGO_IA.gemini,
+  "OpenRouter free": LOGO_IA.deepseek,
+  "Gemini AI Studio": LOGO_IA.aistudio,
+};
 function crearAvatar(autor, rol) {
   const av = document.createElement("span"); av.className = "avatar";
   const img = document.createElement("img");
@@ -573,13 +584,22 @@ async function post(ruta, datos = {}) {
   return d;
 }
 
-const NOMBRES_IA = { claude: "Claude", gemini: "Gemini", deepseek: "OpenRouter free" };
-const IA_DE_AUTOR = { Claude: "claude", Gemini: "gemini", "OpenRouter free": "deepseek", DeepSeek: "deepseek" };
-const IA_REINTENTABLE = { Claude: "claude", Gemini: "gemini", "OpenRouter free": "deepseek" };
+const TODAS_IAS = ["claude", "gemini", "deepseek", "aistudio"];
+const NOMBRES_IA = { claude: "Claude", gemini: "Gemini", deepseek: "OpenRouter free", aistudio: "Gemini AI Studio" };
+const IA_DE_AUTOR = {
+  Claude: "claude", Gemini: "gemini",
+  "OpenRouter free": "deepseek", DeepSeek: "deepseek",
+  "Gemini AI Studio": "aistudio",
+};
+const IA_REINTENTABLE = {
+  Claude: "claude", Gemini: "gemini",
+  "OpenRouter free": "deepseek",
+  "Gemini AI Studio": "aistudio",
+};
 const PAUSAS_RECONEXION = [800, 1500, 2500, 4000, 6000];
 let rondaCtrl = null;
 let relojRonda = null;
-let tiemposSesion = { claude: 0, gemini: 0, deepseek: 0 };
+let tiemposSesion = { claude: 0, gemini: 0, deepseek: 0, aistudio: 0 };
 let turnoActivo = null;   // { ia, inicio } mientras una IA responde en la conversación actual
 
 function fmtSeg(s) {
@@ -599,7 +619,7 @@ function fmtDuracion(s) {
 }
 
 function normalizarTiempos(obj, historial) {
-  const res = { claude: 0, gemini: 0, deepseek: 0 };
+  const res = { claude: 0, gemini: 0, deepseek: 0, aistudio: 0 };
   if (obj && typeof obj === "object") {
     for (const [k, v] of Object.entries(obj)) {
       const ia = IA_DE_AUTOR[k] || (k in res ? k : null);
@@ -616,15 +636,20 @@ function normalizarTiempos(obj, historial) {
   return res;
 }
 
-function actualizarVisibilidadUsoDeepSeek() {
-  const uso = $("uso-deepseek");
+function actualizarVisibilidadUsoExtra(ia, activo) {
+  const uso = $("uso-" + ia);
   if (!uso) return;
-  const conTiempo = (tiemposSesion.deepseek || 0) > 0 || (turnoActivo && turnoActivo.ia === "deepseek");
-  uso.hidden = !deepseekActivo && !uso.dataset.conUso && !conTiempo;
+  const conTiempo = (tiemposSesion[ia] || 0) > 0 || (turnoActivo && turnoActivo.ia === ia);
+  uso.hidden = !activo && !uso.dataset.conUso && !conTiempo;
+}
+
+function actualizarVisibilidadUsosExtras() {
+  actualizarVisibilidadUsoExtra("deepseek", deepseekActivo);
+  actualizarVisibilidadUsoExtra("aistudio", aistudioActivo);
 }
 
 function pintarTiempos() {
-  for (const ia of ["claude", "gemini", "deepseek"]) {
+  for (const ia of TODAS_IAS) {
     const el = $("tiempo-" + ia);
     if (!el) continue;
     const enVivo = turnoActivo && turnoActivo.ia === ia;
@@ -637,7 +662,7 @@ function pintarTiempos() {
       ? `${NOMBRES_IA[ia]}: respondiendo ahora · tiempo en esta conversación (${fmtSeg(total)})`
       : `${NOMBRES_IA[ia]}: tiempo acumulado respondiendo en esta conversación (${fmtSeg(total)})`;
   }
-  actualizarVisibilidadUsoDeepSeek();
+  actualizarVisibilidadUsosExtras();
 }
 
 function reiniciarTiempos(obj = null, historial = null) {
@@ -815,6 +840,26 @@ async function leerRonda(convId, desde = 0, ias = []) {
       estadoBarra.reintentando = true;
       estadoBarra.estadoTip = ev.motivo || "";
       refrescarBarra();
+    } else if (ev.t === "cola") {
+      // Turno esperando su plaza (tope de procesos o poca RAM). Se quita solo con el primer texto o con «fin».
+      if (ev.motivo === "fin") {
+        // La espera en cola no forma parte del tiempo de respuesta (el servidor también la descuenta).
+        estadoBarra.inicioTurno = Date.now();
+        if (turnoActivo) turnoActivo.inicio = estadoBarra.inicioTurno;
+        pintarTiempos();
+        limpiarReintento();
+      }
+      else {
+        const libre = Number(ev.libre_mb);
+        estadoBarra.estado = ev.motivo === "memoria"
+          ? `⏳ Poca memoria libre${Number.isFinite(libre) ? ` (${(libre / 1024).toFixed(1)} GB)` : ""}: esperando…`
+          : `⏳ En cola: puesto ${ev.posicion || 1} (${ev.activos}/${ev.tope} en marcha)`;
+        estadoBarra.reintentando = true;
+        estadoBarra.estadoTip = ev.motivo === "memoria"
+          ? "Parley espera a que haya memoria libre antes de lanzar la IA (Ajustes → Recursos del equipo)."
+          : "Hay otras IAs trabajando y tu perfil de recursos limita cuántas corren a la vez (Ajustes → Recursos del equipo). Pulsa ⏹ para cancelar.";
+        refrescarBarra();
+      }
     } else if (ev.t === "razonamiento") {
       limpiarReintento();
       if (b) b.agregarRazonamiento(ev.v);
@@ -964,37 +1009,75 @@ async function parar() {
   if (!$("enviar").disabled) $("parar").hidden = true;   // venía de una respuesta de antes de recargar
 }
 
-let deepseekActivo = false, quienTocado = false;
+let deepseekActivo = false, aistudioActivo = false, quienTocado = false;
 $("quien").addEventListener("change", () => { quienTocado = true; });
 try { const m = localStorage.getItem("modo"); if (m && [...$("modo").options].some(o => o.value === m)) $("modo").value = m; } catch {}
 $("modo").addEventListener("change", () => { try { localStorage.setItem("modo", $("modo").value); } catch {} });
-function pintarBotonDeepSeek() {
-  const mr = document.querySelector('.modelo-rapido[data-ia="deepseek"]');
-  if (!mr) return;
-  mr.hidden = false;
-  mr.classList.toggle("inactivo", !deepseekActivo);
-  mr.title = deepseekActivo
-    ? "Ajustar razonamiento de OpenRouter free"
-    : "OmniRoute no responde en http://127.0.0.1:20128 · arráncalo y haz clic para volver a comprobar";
-  const mrDs = $("mr-deepseek");
-  if (mrDs) mrDs.textContent = deepseekActivo ? resumen("deepseek", guardado) : "OpenRouter free · sin conexión";
+function pintarBotonesOmniRoute() {
+  const botonesOmni = [
+    {
+      ia: "deepseek",
+      activo: deepseekActivo,
+      span: "mr-deepseek",
+      tituloActivo: "Ajustar razonamiento de OpenRouter free",
+      tituloInactivo: "OmniRoute no responde en http://127.0.0.1:20128 · arráncalo y haz clic para volver a comprobar",
+      textoInactivo: "OpenRouter free · sin conexión",
+    },
+    {
+      ia: "aistudio",
+      activo: aistudioActivo,
+      span: "mr-aistudio",
+      tituloActivo: "Cambiar modelo de Gemini AI Studio",
+      tituloInactivo: deepseekActivo
+        ? "Falta la API key de Google AI Studio en OmniRoute · haz clic para ver cómo conectarla"
+        : "OmniRoute no responde en http://127.0.0.1:20128 · arráncalo y haz clic para volver a comprobar",
+      textoInactivo: deepseekActivo ? "AI Studio · sin clave" : "AI Studio · sin conexión",
+    },
+  ];
+  for (const cfg of botonesOmni) {
+    const mr = document.querySelector(`.modelo-rapido[data-ia="${cfg.ia}"]`);
+    if (!mr) continue;
+    mr.hidden = false;
+    mr.classList.toggle("inactivo", !cfg.activo);
+    mr.title = cfg.activo ? cfg.tituloActivo : cfg.tituloInactivo;
+    const sp = $(cfg.span);
+    if (sp) sp.textContent = cfg.activo ? resumen(cfg.ia, guardado) : cfg.textoInactivo;
+  }
 }
-function aplicarDeepSeek(activo) {
-  deepseekActivo = !!activo;
+function aplicarEstadoIAs(ds, as) {
+  deepseekActivo = !!ds;
+  aistudioActivo = !!as;
   const sub = $("subtitulo");
-  if (sub) sub.textContent = deepseekActivo ? "Tú + Claude + Gemini + OpenRouter free" : "Tú + Claude + Gemini";
+  if (sub) {
+    const nombres = ["Tú", "Claude", "Gemini", ...(deepseekActivo ? ["OpenRouter free"] : []), ...(aistudioActivo ? ["Gemini AI Studio"] : [])];
+    sub.textContent = nombres.join(" + ");
+  }
   const q = $("quien");
   const opTodos = q.querySelector('option[value="todos"]');
   const opDs = q.querySelector('option[value="deepseek"]');
-  opTodos.hidden = !deepseekActivo; opTodos.disabled = !deepseekActivo;
+  const opAs = q.querySelector('option[value="aistudio"]');
+  const extras = (deepseekActivo ? 1 : 0) + (aistudioActivo ? 1 : 0);
+  opTodos.hidden = extras === 0; opTodos.disabled = extras === 0;
+  opTodos.textContent = extras === 2 ? "Responden los cuatro" : "Responden los tres";
   opDs.hidden = !deepseekActivo; opDs.disabled = !deepseekActivo;
-  q.querySelector('option[value="ambos"]').textContent = deepseekActivo ? "Claude y Gemini" : "Responden los dos";
-  if (deepseekActivo && !quienTocado && q.value === "ambos") q.value = "todos";
-  if (!deepseekActivo && (q.value === "todos" || q.value === "deepseek")) q.value = "ambos";
-  pintarBotonDeepSeek();
-  const aviso = $("ds-sin-clave");
-  if (aviso) aviso.hidden = deepseekActivo;
-  actualizarVisibilidadUsoDeepSeek();
+  if (opAs) { opAs.hidden = !aistudioActivo; opAs.disabled = !aistudioActivo; }
+  q.querySelector('option[value="ambos"]').textContent = extras > 0 ? "Claude y Gemini" : "Responden los dos";
+  if (extras > 0 && !quienTocado && q.value === "ambos") q.value = "todos";
+  if ((extras === 0 && q.value === "todos") || (!deepseekActivo && q.value === "deepseek") || (!aistudioActivo && q.value === "aistudio")) {
+    q.value = "ambos";
+  }
+  document.dispatchEvent(new Event("parley:quien"));   // quien-chips.js vuelve a dibujar los botones
+  pintarBotonesOmniRoute();
+  const avisoDs = $("ds-sin-clave");
+  if (avisoDs) avisoDs.hidden = deepseekActivo;
+  const avisoAs = $("aistudio-sin-clave");
+  if (avisoAs) {
+    avisoAs.hidden = aistudioActivo;
+    avisoAs.innerHTML = deepseekActivo
+      ? 'Falta la API key gratuita de Google AI Studio en OmniRoute (<code>omniroute providers add gemini --credential-stdin</code>).'
+      : 'OmniRoute no responde en <code>http://127.0.0.1:20128</code>. Arranca OmniRoute para usar Gemini AI Studio.';
+  }
+  actualizarVisibilidadUsosExtras();
 }
 
 // ---------- acciones ----------
@@ -1004,7 +1087,13 @@ function bloquear(si, reenviar = true) {
   // terminó la ronda: salen las respuestas guardadas (salvo si el envío acaba de fallar: no reintentar en bucle)
   if (!si && reenviar) setTimeout(() => intentarEnviarGuardadas(), 0);
 }
-function quienes() { const v = $("quien").value; return v === "todos" ? ["claude", "gemini", "deepseek"] : v === "ambos" ? ["claude", "gemini"] : [v]; }
+function iasActivas() {
+  return ["claude", "gemini", ...(deepseekActivo ? ["deepseek"] : []), ...(aistudioActivo ? ["aistudio"] : [])];
+}
+function quienes() {
+  const v = $("quien").value;
+  return v === "todos" ? iasActivas() : v === "ambos" ? ["claude", "gemini"] : [v];
+}
 
 function ajustarAltura() { texto.style.height = "auto"; texto.style.height = Math.min(texto.scrollHeight, 220) + "px"; }
 
@@ -1125,15 +1214,22 @@ async function subir(archivos) {
 
 // ---------- menú "/" (skills y acciones, como en Claude) ----------
 const paleta = $("paleta");
-const elegirQuien = v => () => { $("quien").value = v; };
+const elegirQuien = v => () => { $("quien").value = v; $("quien").dispatchEvent(new Event("change", { bubbles: true })); };
 const ACCIONES = [
   { icono: "📎", nombre: "Adjuntar archivo", desc: "Imágenes, PDF, ZIP, código… (hasta 200 MB cada uno)", hacer: () => $("archivo").click() },
   { icono: "🔁", nombre: "Que conversen entre ellos", desc: "Cada IA opina sobre lo que dijo la otra", hacer: () => $("debatir").click() },
   { icono: logoIA("claude"), nombre: "Responde solo Claude", desc: "", hacer: elegirQuien("claude") },
   { icono: logoIA("gemini"), nombre: "Responde solo Gemini", desc: "", hacer: elegirQuien("gemini") },
-  { icono: logoIA("deepseek"), nombre: "Responde solo OpenRouter free", desc: "Solo texto, no edita archivos", soloDeepSeek: true, hacer: elegirQuien("deepseek") },
+  { icono: logoIA("deepseek"), nombre: "Responde solo OpenRouter free", desc: "Solo texto, no edita archivos", visible: () => deepseekActivo, hacer: elegirQuien("deepseek") },
+  { icono: logoIA("aistudio"), nombre: "Responde solo Gemini AI Studio", desc: "Solo texto, cuota gratuita vía OmniRoute", visible: () => aistudioActivo, hacer: elegirQuien("aistudio") },
   { icono: "👥", nombre: "Responden los dos", desc: "Claude y Gemini", hacer: elegirQuien("ambos") },
-  { icono: "👥", nombre: "Responden los tres", desc: "Claude, Gemini y OpenRouter free", soloDeepSeek: true, hacer: elegirQuien("todos") },
+  {
+    icono: "👥",
+    nombre: () => (deepseekActivo && aistudioActivo ? "Responden los cuatro" : "Responden los tres"),
+    desc: () => ["Claude", "Gemini", ...(deepseekActivo ? ["OpenRouter free"] : []), ...(aistudioActivo ? ["Gemini AI Studio"] : [])].join(", "),
+    visible: () => deepseekActivo || aistudioActivo,
+    hacer: elegirQuien("todos"),
+  },
   { icono: "⚙️", nombre: "Ajustes", desc: "Modelos, tema y permisos", hacer: () => $("ajustes").click() },
   { icono: "🌓", nombre: "Cambiar tema (Auto / Claro / Oscuro)", desc: "Alterna entre modo automático, claro y oscuro", hacer: rotarTema },
   { icono: "🕘", nombre: "Reanudar conversación (resume)", desc: "Elige una conversación anterior y sigue donde la dejaste", hacer: () => abrirHistorial() },
@@ -1159,7 +1255,10 @@ function filtrarPaleta() {
   const porDesc = q ? SKILLS.filter(s => !tiene(s.nombre) && tiene(s.descripcion)) : [];
   // Las acciones solo tienen sentido si el "/" está al inicio del mensaje.
   const acciones = texto.value.slice(0, token.inicio).trim() ? []
-    : ACCIONES.filter(a => (!a.soloDeepSeek || deepseekActivo) && tiene(a.nombre));
+    : ACCIONES
+      .filter(a => !a.visible || a.visible())
+      .map(a => ({ ...a, nombre: typeof a.nombre === "function" ? a.nombre() : a.nombre, desc: typeof a.desc === "function" ? a.desc() : a.desc }))
+      .filter(a => tiene(a.nombre));
   opciones = [
     ...[...porNombre, ...porDesc].map(s => ({ tipo: "skill", icono: "🧩", nombre: s.nombre, desc: s.descripcion, origen: s.origen })),
     ...acciones.map(a => ({ ...a, tipo: "accion" })),
@@ -1281,7 +1380,7 @@ $("debatir").onclick = async () => {
   bloquear(true);
   try {
     const modoDebate = $("modo").value === "consejo" ? "consejo" : "libre";
-    await turnos(deepseekActivo && $("quien").value !== "ambos" ? ["claude", "gemini", "deepseek"] : ["claude", "gemini"], modoDebate);
+    await turnos($("quien").value === "ambos" ? ["claude", "gemini"] : iasActivas(), modoDebate);
   } finally {
     bloquear(false); texto.focus();
   }
@@ -1518,15 +1617,24 @@ document.addEventListener("drop", e => {
 // ajustes
 const CASILLAS = ["claude_puede_editar", "gemini_puede_editar", "acceso_pc", "sin_permisos"];
 const panel = $("panel-ajustes");
-function abrirAjustes() {
+function abrirAjustes(ia) {   // `ia`: si viene de un botón de modelo, resalta la columna de esa IA
   if (panel.hidden && panelHist.hidden) focoAntesDialogo = document.activeElement;
   panelHist.hidden = true;
   cerrarPaleta();
   elegido = structuredClone(guardado);
   panel.hidden = false;
   actualizarInertDialogos();
-  pintarModelos(); cargarModelos(true); refrescarEstado();
+  pintarModelos(); pintarRecursos(); cargarModelos(true); refrescarEstado();
   $("cerrar-ajustes").focus();
+  if (typeof ia === "string") resaltarIA(ia);
+}
+// Marca un momento la columna de la IA cuyo botón de modelo se pulsó, para ver dónde cambiarlo.
+function resaltarIA(ia) {
+  const col = document.querySelector(`.aj-ia.${CSS.escape(ia)}`);
+  if (!col) return;
+  col.scrollIntoView({ block: "nearest", inline: "center" });
+  col.classList.add("enfocada");
+  setTimeout(() => col.classList.remove("enfocada"), 1800);
 }
 function cerrarAjustes() {
   if (panel.hidden) return;
@@ -1536,7 +1644,7 @@ function cerrarAjustes() {
 }
 $("ajustes").onclick = () => panel.hidden ? abrirAjustes() : cerrarAjustes();
 $("cerrar-ajustes").onclick = cerrarAjustes;
-document.querySelectorAll(".modelo-rapido").forEach(b => b.onclick = abrirAjustes);
+document.querySelectorAll(".modelo-rapido").forEach(b => b.onclick = () => abrirAjustes(b.dataset.ia));
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !panel.hidden) cerrarAjustes(); });
 
 // ---------- modelos: tarjetas + esfuerzo/nivel ----------
@@ -1545,6 +1653,8 @@ const ORDEN_NIVEL = Object.keys(NIVELES);
 const RE_NIVEL = /-(low|medium|high|xhigh|max)$/;
 const ESFUERZOS_DS = [["none", "Desactivado"], ["low", "Bajo"], ["high", "Alto"], ["max", "Máximo"]];
 const NIVELES_DS = { none: "sin razonamiento", low: "bajo", high: "alto", max: "máximo" };
+const ESFUERZOS_AS = [["", "Por defecto"], ["none", "Ninguno"], ["minimal", "Mínimo"], ["low", "Bajo"]];
+const NIVELES_AS = { none: "ninguno", minimal: "mínimo", low: "bajo" };
 // Descripciones en español para los alias de Claude (si aparece uno nuevo, se usa la de Claude Code).
 const DESC_ES = {
   default: "El recomendado de tu cuenta",
@@ -1553,8 +1663,8 @@ const DESC_ES = {
   fable: "El más potente, para los retos más difíciles",
   haiku: "El más rápido, para respuestas cortas",
 };
-let LISTA = { claude: [], gemini: [], deepseek: [] };               // lo que manda /modelos
-let guardado = { claude: "", esfuerzo: "", gemini: "", deepseek: "", deepseek_esfuerzo: "" };  // lo que hay en config.json
+let LISTA = { claude: [], gemini: [], deepseek: [], aistudio: [] };               // lo que manda /modelos
+let guardado = { claude: "", esfuerzo: "", gemini: "", deepseek: "", deepseek_esfuerzo: "", aistudio: "", aistudio_esfuerzo: "", recursos: "normal" };  // lo que hay en config.json
 let servidorNuevo = true;   // false si servidor.py es la versión vieja (no conoce el esfuerzo)
 let elegido = { ...guardado };                                    // lo marcado en el panel (aún sin guardar)
 
@@ -1586,6 +1696,19 @@ function tarjeta(cont, { activo, titulo, sub, real, alHacerClic }) {
   if (real) b.querySelector(".t-real").textContent = real;
   b.onclick = alHacerClic;
   cont.append(b);
+}
+
+// Perfil de recursos: lo aplica el servidor (cola de procesos, prioridad baja, límite de hilos y aviso de poca RAM).
+const PERFILES_RECURSOS = [["ligero", "Ligero"], ["normal", "Normal"], ["sin_limites", "Sin límites"]];
+const AYUDA_RECURSOS = {
+  ligero: "Una IA a la vez, prioridad mínima y pocos hilos. Espera si queda poca RAM. Para equipos justos o si trabajas con otras cosas abiertas.",
+  normal: "Hasta 3 IAs a la vez según tus núcleos y prioridad baja. Si hay más turnos, esperan en cola.",
+  sin_limites: "Sin cola ni prioridad baja ni aviso de memoria. Con varias conversaciones o tareas pesadas puede saturar tu equipo.",
+};
+function pintarRecursos() {
+  const actual = PERFILES_RECURSOS.some(([v]) => v === elegido.recursos) ? elegido.recursos : "normal";
+  segmentos($("recursos-perfil"), PERFILES_RECURSOS, actual, v => { elegido.recursos = v; pintarRecursos(); });
+  $("recursos-detalle").textContent = AYUDA_RECURSOS[actual];
 }
 
 function segmentos(cont, opciones, actual, alElegir) {
@@ -1666,28 +1789,47 @@ function pintarModelos() {
   segmentos($("deepseek-esfuerzo"), ESFUERZOS_DS, elegido.deepseek_esfuerzo || "high",
     v => { elegido.deepseek_esfuerzo = v; pintarModelos(); });
 
+  // ----- Gemini AI Studio -----
+  const tas = $("aistudio-tarjetas");
+  tas.innerHTML = "";
+  const actualA = elegido.aistudio || "";
+  tarjeta(tas, {
+    activo: !actualA, titulo: "⭐ Por defecto", sub: "Gemini 3.1 Flash-Lite · 500/día gratis",
+    alHacerClic: () => { elegido.aistudio = ""; $("aistudio_modelo_otro").value = ""; pintarModelos(); },
+  });
+  LISTA.aistudio.forEach(m => tarjeta(tas, {
+    activo: m.id === actualA, titulo: m.nombre, sub: m.desc, real: m.id,
+    alHacerClic: () => { elegido.aistudio = m.id; $("aistudio_modelo_otro").value = ""; pintarModelos(); },
+  }));
+  segmentos($("aistudio-esfuerzo"), ESFUERZOS_AS, elegido.aistudio_esfuerzo || "",
+    v => { elegido.aistudio_esfuerzo = v; pintarModelos(); });
+
   // Si el modelo guardado no está en la lista, se muestra en "Otro".
   const conocidoC = !actualC || LISTA.claude.some(m => m.id === actualC) || !LISTA.claude.length;
   const conocidoG = !elegido.gemini || LISTA.gemini.some(m => m.id === elegido.gemini) || !LISTA.gemini.length;
+  const conocidoA = !actualA || LISTA.aistudio.some(m => m.id === actualA) || !LISTA.aistudio.length;
   if (!conocidoC) $("claude_modelo_otro").value = actualC;
   if (!conocidoG) $("gemini_modelo_otro").value = elegido.gemini;
+  if (!conocidoA) $("aistudio_modelo_otro").value = actualA;
   $("aj-resumen").textContent = textoResumen(leerElegido());
 }
 
 function textoResumen(e) {
   const con = (marca, txt) => txt.startsWith(marca) ? txt : `${marca} ${txt}`;
-  return `Se usará: ${con("Claude", resumen("claude", e))}  ·  ${con("Gemini", resumen("gemini", e))}  ·  ${resumen("deepseek", e)}`;
+  return `Se usará: ${con("Claude", resumen("claude", e))}  ·  ${con("Gemini", resumen("gemini", e))}  ·  ${resumen("deepseek", e)}  ·  AI Studio ${resumen("aistudio", e)}`;
 }
 
 // Lo que se guardará (el campo "Otro" manda si tiene algo escrito).
 function leerElegido() {
-  const oc = $("claude_modelo_otro").value.trim(), og = $("gemini_modelo_otro").value.trim();
+  const oc = $("claude_modelo_otro").value.trim(), og = $("gemini_modelo_otro").value.trim(), oa = $("aistudio_modelo_otro").value.trim();
   return {
     claude: oc || (elegido.claude === "default" ? "" : elegido.claude),
     esfuerzo: elegido.esfuerzo,
     gemini: og || elegido.gemini,
     deepseek: "openrouter/openrouter/free",
     deepseek_esfuerzo: elegido.deepseek_esfuerzo,
+    aistudio: oa || elegido.aistudio,
+    aistudio_esfuerzo: elegido.aistudio_esfuerzo,
   };
 }
 
@@ -1703,6 +1845,12 @@ function resumen(ia, c) {
     const esf = NIVELES_DS[c.deepseek_esfuerzo || "high"] || (c.deepseek_esfuerzo || "alto");
     return `${nombre} · ${esf}`;
   }
+  if (ia === "aistudio") {
+    const m = LISTA.aistudio.find(x => x.id === c.aistudio);
+    const nombre = !c.aistudio ? "3.1 Flash-Lite" : m ? m.nombre.replace(/^Gemini\s+/i, "") : c.aistudio.replace(/^gemini\//, "");
+    const esf = c.aistudio_esfuerzo ? ` · ${NIVELES_AS[c.aistudio_esfuerzo] || c.aistudio_esfuerzo}` : "";
+    return `${nombre}${esf}`;
+  }
   if (!c.gemini) return "por defecto";
   const { base, nivel } = separarGemini(c.gemini), f = familiasGemini().find(x => x.base === base);
   return (f ? f.nombre : base) + (nivel ? ` · ${(NIVELES[nivel] || nivel).toLowerCase()}` : "");
@@ -1713,13 +1861,16 @@ function aplicarGuardado(c, delServidor = true) {
   guardado = {
     claude: c.claude_modelo || "", esfuerzo: c.claude_esfuerzo || "", gemini: c.gemini_modelo || "",
     deepseek: c.deepseek_modelo || "", deepseek_esfuerzo: c.deepseek_esfuerzo || "",
+    recursos: c.recursos || "normal",
+    aistudio: c.aistudio_modelo || "", aistudio_esfuerzo: c.aistudio_esfuerzo || "",
   };
+  document.dispatchEvent(new CustomEvent("parley:config", { detail: c }));   // lo escuchan skills-fijas.js y apariencia.js
   $("mr-claude").textContent = resumen("claude", guardado);
   $("mr-gemini").textContent = resumen("gemini", guardado);
-  pintarBotonDeepSeek();
+  pintarBotonesOmniRoute();
 }
 
-["claude_modelo_otro", "gemini_modelo_otro"].forEach(id => $(id).addEventListener("input", () =>
+["claude_modelo_otro", "gemini_modelo_otro", "aistudio_modelo_otro"].forEach(id => $(id).addEventListener("input", () =>
   $("aj-resumen").textContent = textoResumen(leerElegido())));
 
 $("guardar-ajustes").onclick = async () => {
@@ -1728,7 +1879,8 @@ $("guardar-ajustes").onclick = async () => {
   try {
     c = await post("/config", {
       claude_modelo: e.claude, claude_esfuerzo: e.esfuerzo, gemini_modelo: e.gemini,
-      deepseek_modelo: e.deepseek, deepseek_esfuerzo: e.deepseek_esfuerzo,
+      deepseek_modelo: e.deepseek, deepseek_esfuerzo: e.deepseek_esfuerzo, recursos: elegido.recursos,
+      aistudio_modelo: e.aistudio, aistudio_esfuerzo: e.aistudio_esfuerzo,
       ...Object.fromEntries(CASILLAS.map(id => [id, $(id).checked])),
     });
   } catch (err) {
@@ -1746,10 +1898,12 @@ function cargarModelos(refrescar = false) {
   if (cargandoModelos) return;
   cargandoModelos = true; $("aj-cargando").hidden = false;
   fetch("/modelos" + (refrescar ? "?refrescar=1" : ""), { headers: CLAVE }).then(r => r.json()).then(d => {
-    LISTA = { claude: d.claude || [], gemini: d.gemini || [], deepseek: d.deepseek || [] };
+    LISTA = { claude: d.claude || [], gemini: d.gemini || [], deepseek: d.deepseek || [], aistudio: d.aistudio || [] };
     aplicarGuardado({
       claude_modelo: guardado.claude, claude_esfuerzo: guardado.esfuerzo, gemini_modelo: guardado.gemini,
       deepseek_modelo: guardado.deepseek, deepseek_esfuerzo: guardado.deepseek_esfuerzo,
+      recursos: guardado.recursos,
+      aistudio_modelo: guardado.aistudio, aistudio_esfuerzo: guardado.aistudio_esfuerzo,
     }, false);
     if (!panel.hidden) pintarModelos();
   }).catch(() => {}).finally(() => { cargandoModelos = false; $("aj-cargando").hidden = true; });
@@ -1781,6 +1935,8 @@ function resumenReal(d) {
   REAL.gemini = (propios.length ? propios : cincoH).reduce((m, l) => !m || l.usado > m.usado ? l : m, null)
     || gl.reduce((m, l) => !m || l.usado > m.usado ? l : m, null);
   for (const ia of ["claude", "gemini"]) if (ULTIMO_USO[ia]) pintarUso(ia, ULTIMO_USO[ia]);
+  // Avisos al acercarse al límite de la sesión (5 h) o pasar del 50 % del semanal (ver avisos-uso.js).
+  if (window.AvisosUso) window.AvisosUso.revisar(d, { hasta, toast: mostrarToast, almacen: localStorage, t: window.t });
 }
 function refrescarBarrasReales() {
   return fetch("/cuotas", { headers: CLAVE }).then(r => r.json()).then(resumenReal).catch(() => {});
@@ -1790,7 +1946,7 @@ function pintarUso(ia, u) {
   ULTIMO_USO[ia] = u;
   const caja = $("uso-" + ia);
   if (!caja) return;
-  if (ia === "deepseek" && u.turnos) { caja.dataset.conUso = "1"; caja.hidden = false; }
+  if ((ia === "deepseek" || ia === "aistudio") && u.turnos) { caja.dataset.conUso = "1"; caja.hidden = false; }
   const barra = caja.querySelector("i"), txt = caja.querySelector(".uso-t");
   let pct, tip = `${fmtTok(u.tokens)} tokens en ${u.turnos} respuesta(s) (acumulado, se guarda entre reinicios)`;
   if (ia === "claude" && u.coste) tip += ` · coste ≈ $${u.coste.toFixed(2)}`;
@@ -1824,8 +1980,13 @@ function pintarUso(ia, u) {
 function pintarEstado(d) {
   const ok = v => v ? '<b class="ok">✔</b>' : '<b class="no">✘</b>';
   const dsTip = d.deepseek ? "OmniRoute disponible" : "OmniRoute no responde en http://127.0.0.1:20128";
-  $("estado").innerHTML = `Claude ${ok(d.claude)} · Gemini ${ok(d.gemini)} · OpenRouter free <span title="${dsTip}">${ok(d.deepseek)}</span> · ${SKILLS.length} skills`;
-  aplicarDeepSeek(d.deepseek);
+  const asTip = d.aistudio
+    ? "Gemini AI Studio conectado vía OmniRoute"
+    : d.deepseek
+      ? "Falta la API key de Google AI Studio en OmniRoute"
+      : "OmniRoute no responde en http://127.0.0.1:20128";
+  $("estado").innerHTML = `Claude ${ok(d.claude)} · Gemini ${ok(d.gemini)} · OpenRouter free <span title="${dsTip}">${ok(d.deepseek)}</span> · AI Studio <span title="${asTip}">${ok(d.aistudio)}</span> · ${SKILLS.length} skills`;
+  aplicarEstadoIAs(d.deepseek, d.aistudio);
 }
 function refrescarEstado() {
   return fetch("/estado", { headers: CLAVE }).then(r => r.json()).then(d => { pintarEstado(d); return d; }).catch(() => null);
@@ -1855,7 +2016,7 @@ fetch("/skills", { headers: CLAVE }).then(r => r.json()).then(d => { SKILLS = d.
         .catch(() => {});
     }
     aplicarGuardado(d.config);
-    if (d.uso) { pintarUso("claude", d.uso.claude); pintarUso("gemini", d.uso.gemini); pintarUso("deepseek", d.uso.deepseek); }
+    if (d.uso) TODAS_IAS.forEach(ia => pintarUso(ia, d.uso[ia]));
     pintarTiempos();
     CASILLAS.forEach(id => $(id).checked = !!d.config[id]);
     // Ventana nueva: chat vacío. Recarga: vuelve la conversación que tenía esta ventana.

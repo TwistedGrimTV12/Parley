@@ -1,0 +1,197 @@
+"""Cuidado de los recursos del equipo de quien usa Parley (RAM, CPU, disco, GPU).
+
+Tres perfiles que elige el usuario en Ajustes:
+  - «ligero»      equipos justos o trabajo en paralelo: 1 proceso a la vez, prioridad mínima, pocos hilos.
+  - «normal»      por defecto: hasta 3 procesos según los núcleos, prioridad baja.
+  - «sin_limites» no se toca nada (el comportamiento de antes).
+
+Qué hace cada pieza:
+  - `Cola`: tope de IAs locales (claude/agy) corriendo a la vez. Los turnos que sobran esperan en fila
+    (FIFO), se pueden cancelar con ⏹ y avisan de su posición. El límite se lee en cada vuelta, así que
+    cambiar de perfil se nota al instante.
+  - Memoria: antes de lanzar un proceso se mira la RAM libre (/proc/meminfo, sin dependencias). Si falta,
+    se espera un tiempo acotado y se avisa; nunca se queda colgado para siempre.
+  - `prefijo_prioridad`: antepone `nice` (e `ionice`) al comando. Se hace así y no con `preexec_fn`,
+    que puede bloquearse tras un fork en un servidor con hilos.
+  - `entorno_hilos` y `pauta_para_ia`: lo que lance la IA (ffmpeg, tests, builds, scripts de imagen)
+    hereda topes de hilos y recibe la instrucción de ir secuencial y sin GPU salvo que se pida.
+"""
+
+import itertools
+import os
+import shutil
+import threading
+import time
+from contextlib import contextmanager
+
+PERFIL_DEFECTO = "normal"
+PERFILES_VALIDOS = ("ligero", "normal", "sin_limites")
+ESPERA_MAX_RAM = 120      # segundos que se espera a que haya memoria antes de seguir de todas formas
+SONDEO = 0.25             # cada cuánto se revisa si se canceló, cambió el límite o hay memoria
+
+
+def perfil(nombre):
+    """Valores del perfil (un nombre desconocido cae en «normal»). El tope de procesos de «normal» se
+    calcula con los núcleos del equipo: uno por cada 4, entre 1 y 3. En «sin_limites» todo vale 0 = sin tope."""
+    if nombre not in PERFILES_VALIDOS:
+        nombre = PERFIL_DEFECTO
+    if nombre == "ligero":
+        datos = {"procesos": 1, "ram_min_mb": 3072, "nice": 15, "ionice": ("3", None), "hilos": 2}
+    elif nombre == "sin_limites":
+        datos = {"procesos": 0, "ram_min_mb": 0, "nice": 0, "ionice": None, "hilos": 0}
+    else:
+        nucleos = os.cpu_count() or 1
+        datos = {"procesos": min(3, max(1, nucleos // 4)), "ram_min_mb": 1536, "nice": 10,
+                 "ionice": ("2", "7"), "hilos": 4}
+    datos["nombre"] = nombre
+    return datos
+
+
+# ---------- memoria ----------
+
+def _leer_meminfo():
+    with open("/proc/meminfo", encoding="ascii", errors="replace") as f:
+        return f.read()
+
+
+def memoria_disponible_mb():
+    """RAM disponible en MB (MemAvailable), o None si el sistema no la informa (macOS, Windows…)."""
+    try:
+        for linea in _leer_meminfo().splitlines():
+            if linea.startswith("MemAvailable:"):
+                return int(linea.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+# ---------- prioridad, hilos y pauta para la IA ----------
+
+def prefijo_prioridad(nombre):
+    """Lista a anteponer al comando para bajarle la prioridad de CPU y de disco. [] si no hay nada que hacer."""
+    p = perfil(nombre)
+    prefijo = []
+    if p["ionice"]:
+        ionice = shutil.which("ionice")
+        if ionice:
+            clase, nivel = p["ionice"]
+            prefijo += [ionice, "-c", clase] + (["-n", nivel] if nivel else [])
+    if p["nice"]:
+        nice = shutil.which("nice")
+        if nice:
+            prefijo += [nice, "-n", str(p["nice"])]
+    return prefijo
+
+
+def entorno_hilos(nombre):
+    """Variables que las librerías numéricas, de imagen y de compilación respetan para no usar todos los núcleos."""
+    n = perfil(nombre)["hilos"]
+    if not n:
+        return {}
+    return {clave: str(n) for clave in (
+        "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS",
+        "VECLIB_MAXIMUM_THREADS", "RAYON_NUM_THREADS")}
+
+
+def pauta_para_ia(nombre, libre_mb):
+    """Texto para el prompt de las IAs: cómo trabajar sin saturar el equipo. "" en «sin_limites»."""
+    p = perfil(nombre)
+    if nombre == "sin_limites":
+        return ""
+    hilos = p["hilos"]
+    texto = (
+        "Cuida los recursos del equipo del usuario (RAM, CPU y GPU). Ejecuta los tests de forma secuencial "
+        "(un solo worker, p. ej. Playwright con 1 worker y un único navegador abierto) y la suite completa solo "
+        "al final. Limita los hilos de ffmpeg, compilaciones, builds y scripts de imagen, vídeo u ofimática "
+        f"(p. ej. `-threads {hilos}`, `-j{hilos}`). No uses la GPU salvo que el usuario lo pida. "
+        "No lances subagentes en paralelo y no dejes servidores ni navegadores abiertos al terminar.\n"
+    )
+    if libre_mb is not None and libre_mb < p["ram_min_mb"]:
+        texto += (f"AHORA HAY POCA MEMORIA LIBRE (~{libre_mb} MB): evita procesos pesados (vídeo, imágenes grandes, "
+                  f"navegadores, builds) y, si hace falta uno, avisa al usuario antes de lanzarlo.\n")
+    return texto
+
+
+# ---------- cola de procesos ----------
+
+class Cola:
+    """Tope de procesos simultáneos con fila FIFO. Hilo-seguro y reutilizable."""
+
+    def __init__(self):
+        self._cond = threading.Condition()
+        self._fila = []                 # tickets esperando, en orden de llegada
+        self._tickets = itertools.count()
+        self._activos = 0
+
+    def estado(self):
+        with self._cond:
+            return {"activos": self._activos, "esperando": len(self._fila)}
+
+    def _entrar(self, limite, cancelado, avisar, sondeo):
+        """Espera su turno. True = ya ocupa plaza; False = se canceló (no ocupa nada)."""
+        ticket = next(self._tickets)
+        ultima_pos = None
+        with self._cond:
+            self._fila.append(ticket)
+            try:
+                while True:
+                    if cancelado():
+                        return False
+                    tope = limite()
+                    if tope <= 0 or (self._fila[0] == ticket and self._activos < tope):
+                        self._activos += 1
+                        return True
+                    pos = self._fila.index(ticket) + 1
+                    if pos != ultima_pos:
+                        ultima_pos = pos
+                        avisar("procesos", pos, self._activos, tope)
+                    self._cond.wait(sondeo)
+            finally:
+                self._fila.remove(ticket)
+                self._cond.notify_all()
+
+    def _salir(self):
+        with self._cond:
+            self._activos -= 1
+            self._cond.notify_all()
+
+    @contextmanager
+    def plaza(self, limite, cancelado, avisar, ram_min=lambda: 0, sondeo=SONDEO, espera_max_ram=ESPERA_MAX_RAM):
+        """`with cola.plaza(...) as ok:` → ok False si el usuario canceló mientras esperaba (no ejecutar nada).
+        limite(), cancelado() y ram_min() se consultan en cada vuelta (el perfil puede cambiar en caliente).
+        avisar(motivo, posicion, a, b): «procesos» (posición, activos, tope) o «memoria» (0, libre_mb, mínimo_mb)."""
+        if not self._entrar(limite, cancelado, avisar, sondeo):
+            yield False
+            return
+        try:
+            if not self._esperar_memoria(ram_min, cancelado, avisar, sondeo, espera_max_ram):
+                yield False
+            else:
+                yield True
+        finally:
+            self._salir()
+
+    @staticmethod
+    def _esperar_memoria(ram_min, cancelado, avisar, sondeo, espera_max):
+        """Con la plaza ya tomada (así solo espera uno y los demás siguen en fila). False = cancelado."""
+        minimo = ram_min()
+        if minimo <= 0:
+            return True
+        inicio = time.monotonic()
+        avisado = False
+        while True:
+            libre = memoria_disponible_mb()
+            if libre is None or libre >= minimo:
+                return True
+            if cancelado():
+                return False
+            if time.monotonic() - inicio >= espera_max:
+                return True      # mejor seguir (el usuario ya vio el aviso) que dejar el turno colgado
+            if not avisado:
+                avisado = True
+                avisar("memoria", 0, libre, minimo)
+            time.sleep(sondeo)
+            minimo = ram_min()
+
+
+COLA = Cola()

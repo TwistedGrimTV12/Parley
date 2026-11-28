@@ -48,6 +48,7 @@ header {
   background: var(--cabecera-fondo);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
+  will-change: transform;   /* capa propia: repintar lo de debajo no recalcula el desenfoque */
   border-bottom: 1px solid var(--borde);
   display: flex;
   align-items: center;
@@ -142,6 +143,7 @@ header h1 {
 .uso.claude .uso-punto { background: var(--claude); }
 .uso.gemini .uso-punto { background: var(--gemini); }
 .uso.deepseek .uso-punto { background: var(--deepseek); }
+.uso.aistudio .uso-punto { background: var(--aistudio); }
 
 .uso-barra {
   width: 48px;
@@ -162,6 +164,7 @@ header h1 {
 }
 .uso.claude .uso-barra i { background: var(--claude); }
 .uso.deepseek .uso-barra i { background: var(--deepseek); }
+.uso.aistudio .uso-barra i { background: var(--aistudio); }
 .uso.alto .uso-barra i { background: var(--pregunta); }
 .uso.lleno .uso-barra i { background: var(--error); }
 
@@ -195,6 +198,7 @@ header h1 {
 .uso.claude .uso-tiempo.activo { color: var(--claude); border-color: var(--claude-borde); background: var(--claude-suave); }
 .uso.gemini .uso-tiempo.activo { color: var(--gemini); border-color: var(--gemini-borde); background: var(--gemini-suave); }
 .uso.deepseek .uso-tiempo.activo { color: var(--deepseek); border-color: var(--deepseek-borde); background: var(--deepseek-suave); }
+.uso.aistudio .uso-tiempo.activo { color: var(--aistudio); border-color: var(--aistudio-borde); background: var(--aistudio-suave); }
 
 /* Acciones derechas del header */
 .header-acciones {
@@ -511,7 +515,8 @@ body.zona-soltar #chat {
 /* Participantes IA: limpios, sin franjas laterales gruesas */
 .msg.Claude,
 .msg.Gemini,
-.msg.OpenRouter-free {
+.msg.OpenRouter-free,
+.msg.Gemini-AI-Studio {
   align-self: flex-start;
   width: 100%;
 }
@@ -524,6 +529,9 @@ body.zona-soltar #chat {
 
 .msg.OpenRouter-free .autor { color: var(--deepseek); }
 .msg.OpenRouter-free .avatar { border-color: var(--deepseek-borde); --anillo-color: var(--deepseek); }
+
+.msg.Gemini-AI-Studio .autor { color: var(--aistudio); }
+.msg.Gemini-AI-Studio .avatar { border-color: var(--aistudio-borde); --anillo-color: var(--aistudio); }
 
 .msg.Sistema {
   align-self: center;
@@ -918,6 +926,7 @@ a.archivo:hover { border-color: var(--borde-foco); background: var(--superficie-
 }
 
 .md .tabla {
+  contain: paint;
   overflow-x: auto;
   margin: 0 0 12px;
   border: 1px solid var(--borde);
@@ -936,7 +945,11 @@ a.archivo:hover { border-color: var(--borde-foco); background: var(--superficie-
 .md th:last-child, .md td:last-child { border-right: 0; }
 .md tbody tr:last-child td { border-bottom: 0; }
 .md tbody tr:nth-child(even) { background: var(--superficie-sutil); }
-.md tbody tr:hover { background: var(--superficie-2); }
+/* El resalte al pasar el cursor solo con puntero real. Con `contain: paint` cada tabla se repinta por su cuenta:
+   así el cursor sobre una celda no obliga a recalcular el desenfoque de la cabecera (parpadeo visto en BSPWM; sin verificar). */
+@media (hover: hover) and (pointer: fine) {
+  .md tbody tr:hover { background: var(--superficie-2); }
+}
 .md th {
   background: var(--superficie-2);
   font-weight: 600;
@@ -989,10 +1002,12 @@ a.archivo:hover { border-color: var(--borde-foco); background: var(--superficie-
 .ronda-paso.activo.claude { border-color: var(--claude-borde); background: var(--claude-suave); }
 .ronda-paso.activo.gemini { border-color: var(--gemini-borde); background: var(--gemini-suave); }
 .ronda-paso.activo.deepseek { border-color: var(--deepseek-borde); background: var(--deepseek-suave); }
+.ronda-paso.activo.aistudio { border-color: var(--aistudio-borde); background: var(--aistudio-suave); }
 .ronda-paso.activo .rp-est { animation: pulso-ronda 1.1s ease-in-out infinite; }
 .ronda-paso.activo.claude .rp-est { color: var(--claude); }
 .ronda-paso.activo.gemini .rp-est { color: var(--gemini); }
 .ronda-paso.activo.deepseek .rp-est { color: var(--deepseek); }
+.ronda-paso.activo.aistudio .rp-est { color: var(--aistudio); }
 .rp-crono { font-variant-numeric: tabular-nums; font-weight: 500; opacity: 0.85; font-size: 11px; }
 
 #ronda-estado { font-size: 12px; color: var(--suave); white-space: nowrap; }
@@ -1241,10 +1256,12 @@ footer textarea:focus { outline: none; }
 .mr-punto.claude { background: var(--claude); }
 .mr-punto.gemini { background: var(--gemini); }
 .mr-punto.deepseek { background: var(--deepseek); }
+.mr-punto.aistudio { background: var(--aistudio); }
 
 #barra-modelos .modelo-rapido[data-ia="claude"]:hover { border-color: var(--claude-borde); background: var(--claude-suave); color: var(--texto-fuerte); }
 #barra-modelos .modelo-rapido[data-ia="gemini"]:hover { border-color: var(--gemini-borde); background: var(--gemini-suave); color: var(--texto-fuerte); }
 #barra-modelos .modelo-rapido[data-ia="deepseek"]:hover { border-color: var(--deepseek-borde); background: var(--deepseek-suave); color: var(--texto-fuerte); }
+#barra-modelos .modelo-rapido[data-ia="aistudio"]:hover { border-color: var(--aistudio-borde); background: var(--aistudio-suave); color: var(--texto-fuerte); }
 
 #barra-modelos .modelo-rapido.inactivo {
   opacity: 0.55;
@@ -1475,7 +1492,7 @@ footer textarea:focus { outline: none; }
 
 .aj-columnas {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
   padding: 16px 20px 6px;
 }
@@ -1492,6 +1509,7 @@ footer textarea:focus { outline: none; }
 }
 .aj-ia.gemini { --ia-acento: var(--gemini); --ia-suave: var(--gemini-suave); --ia-borde: var(--gemini-borde); }
 .aj-ia.deepseek { --ia-acento: var(--deepseek); --ia-suave: var(--deepseek-suave); --ia-borde: var(--deepseek-borde); }
+.aj-ia.aistudio { --ia-acento: var(--aistudio); --ia-suave: var(--aistudio-suave); --ia-borde: var(--aistudio-borde); }
 
 .aj-ia h3 {
   margin: 0 0 8px;
@@ -1628,8 +1646,8 @@ footer textarea:focus { outline: none; }
 }
 .aj-info-ds {
   color: var(--suave);
-  background: var(--deepseek-suave);
-  border-color: var(--deepseek-borde);
+  background: var(--ia-suave);
+  border-color: var(--ia-borde);
   margin: 0 0 6px;
 }
 
@@ -1642,6 +1660,7 @@ footer textarea:focus { outline: none; }
 }
 
 .aj-permisos,
+.aj-recursos,
 .aj-apariencia {
   padding: 13px 15px;
   background: var(--fondo);
@@ -1655,6 +1674,7 @@ footer textarea:focus { outline: none; }
   gap: 4px 16px;
 }
 .aj-permisos h3,
+.aj-recursos h3,
 .aj-apariencia h3 {
   grid-column: 1 / -1;
   margin: 0 0 6px;
@@ -1662,7 +1682,9 @@ footer textarea:focus { outline: none; }
   font-weight: 650;
   color: var(--texto-fuerte);
 }
-.aj-apariencia .aj-ayuda { margin: 0 0 10px; }
+.aj-apariencia .aj-ayuda,
+.aj-recursos .aj-ayuda { margin: 0 0 10px; }
+.aj-recursos #recursos-detalle { margin: 10px 0 0; }
 .aj-asistente-fila { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--borde-suave); }
 .aj-asistente-link {
   display: inline-flex;
@@ -2176,3 +2198,73 @@ body.con-panel #toasts {
 .aj-logo img { width: 18px; height: 18px; display: block; }
 .inactivo .logo-ia,
 .ronda-paso.pendiente .logo-ia { filter: grayscale(1); opacity: 0.55; }
+
+
+/* ==========================================================================
+   Mejoras: resaltado de IA en Ajustes, ajustes de apariencia, skills fijas y «quién responde»
+   ========================================================================== */
+
+.aj-ia { transition: box-shadow .25s ease; }
+.aj-ia.enfocada { box-shadow: 0 0 0 2px var(--ia-acento, var(--acento)); }
+
+.aj-apariencia .aj-etiqueta {
+  margin: 12px 0 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--suave);
+}
+
+.aj-skills {
+  padding: 13px 15px;
+  background: var(--fondo);
+  border: 1px solid var(--borde);
+  border-radius: var(--radio-md);
+}
+.aj-skills h3 { margin: 0 0 6px; font-size: 13.5px; font-weight: 650; color: var(--texto-fuerte); }
+.aj-skills .aj-ayuda { margin: 0 0 10px; }
+.skills-fijas-lista:empty { display: none; }
+.skills-fijas-lista { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.skill-fija {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--texto);
+  background: var(--superficie-2);
+  border: 1px solid var(--borde);
+  border-radius: 999px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.skill-fija span { color: var(--suave); }
+.skill-fija:hover { border-color: var(--error-borde); }
+.skill-fija:hover span { color: var(--texto-fuerte); }
+.skills-fijas-barra { display: inline-flex; flex-wrap: wrap; gap: 5px; }
+.skills-fijas-barra[hidden] { display: none; }
+
+.quien-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.quien-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--suave);
+  background: transparent;
+  border: 1px solid var(--borde-suave);
+  border-radius: var(--radio-sm);
+}
+.quien-chip img { display: block; flex: none; }
+.quien-chip:hover { color: var(--texto-fuerte); background: var(--superficie-2); }
+.quien-chip.activo { color: var(--texto-fuerte); font-weight: 600; background: var(--superficie-2); border-color: var(--borde-foco); }
+.quien-chip[data-valor="claude"].activo { background: var(--claude-suave); border-color: var(--claude-borde); }
+.quien-chip[data-valor="gemini"].activo { background: var(--gemini-suave); border-color: var(--gemini-borde); }
+.quien-chip[data-valor="deepseek"].activo { background: var(--deepseek-suave); border-color: var(--deepseek-borde); }
+.quien-chip[data-valor="aistudio"].activo { background: var(--aistudio-suave); border-color: var(--aistudio-borde); }

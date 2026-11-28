@@ -178,4 +178,70 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
     await page.locator('#enviar').click();
     await expect(claude.locator('.opcion.elegida')).toHaveText(/Rama B/);
   });
+
+  test('cuarto agente Gemini AI Studio: selector, ajustes, burbuja, icono y uso', async ({
+    page,
+    servidor,
+  }) => {
+    let configGuardada: Record<string, unknown> | null = null;
+    await page.route('**/estado', async (r) => {
+      const resp = await r.fetch();
+      const d = await resp.json();
+      await r.fulfill({
+        json: {
+          ...d,
+          claude: true,
+          gemini: true,
+          deepseek: true,
+          aistudio: true,
+          uso: {
+            ...d.uso,
+            aistudio: { tokens: 1200, turnos: 2 },
+          },
+        },
+      });
+    });
+    await page.route('**/config', async (r) => {
+      if (r.request().method() === 'POST') {
+        configGuardada = JSON.parse(r.request().postData() || '{}');
+        await r.fulfill({ json: configGuardada });
+      } else {
+        await r.continue();
+      }
+    });
+
+    const resIcono = await page.request.get(`${servidor.url}/iconos/ias/aistudio.svg`);
+    expect(resIcono.status()).toBe(200);
+
+    await page.goto(`${servidor.url}/?chat=1`);
+    await expect(page.locator('#subtitulo')).toHaveText('Tú + Claude + Gemini + OpenRouter free + Gemini AI Studio');
+    await expect(page.locator('#quien')).toHaveValue('todos');
+    await expect(page.locator('#quien option[value="todos"]')).toHaveText('Responden los cuatro');
+    await expect(page.locator('#quien option[value="aistudio"]')).toBeEnabled();
+    await expect(page.locator('#uso-aistudio')).toBeVisible();
+    await expect(page.locator('#uso-aistudio .uso-t')).toHaveText('1 k');
+
+    // Burbuja y avatar de Gemini AI Studio
+    await page.evaluate(() => {
+      // @ts-expect-error
+      burbuja('Gemini AI Studio', 'Respuesta de prueba');
+    });
+    const msg = page.locator('.msg.Gemini-AI-Studio');
+    await expect(msg).toBeVisible();
+    await expect(msg.locator('.avatar img')).toHaveAttribute('src', '/iconos/ias/aistudio.svg');
+
+    // Ajustes: elegir modelo y esfuerzo para AI Studio y guardar
+    await page.locator('.modelo-rapido[data-ia="aistudio"]').click();
+    await expect(page.locator('#panel-ajustes')).toBeVisible();
+    await page.locator('#aistudio-tarjetas .tarjeta', { hasText: 'Gemini 2.5 Flash-Lite' }).click();
+    await page.locator('#aistudio-esfuerzo button[data-nivel="low"]').click();
+    await page.locator('#guardar-ajustes').click();
+
+    await expect.poll(() => configGuardada).not.toBeNull();
+    expect(configGuardada).toMatchObject({
+      aistudio_modelo: 'gemini/gemini-2.5-flash-lite',
+      aistudio_esfuerzo: 'low',
+    });
+    await expect(page.locator('#mr-aistudio')).toContainText('2.5 Flash-Lite · bajo');
+  });
 });

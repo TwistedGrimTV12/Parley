@@ -21,6 +21,7 @@
     <div class="uso claude" id="uso-claude" title="Claude: sin datos todavía"><span class="uso-n"><span class="uso-punto"></span>Claude</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-claude" title="Claude: tiempo acumulado en esta conversación">⏱ 0s</span></div>
     <div class="uso gemini" id="uso-gemini" title="Gemini: sin datos todavía"><span class="uso-n"><span class="uso-punto"></span>Gemini</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-gemini" title="Gemini: tiempo acumulado en esta conversación">⏱ 0s</span></div>
     <div class="uso deepseek" id="uso-deepseek" title="OpenRouter free: sin datos todavía" hidden><span class="uso-n"><span class="uso-punto"></span>OpenRouter</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-deepseek" title="OpenRouter free: tiempo acumulado en esta conversación">⏱ 0s</span></div>
+    <div class="uso aistudio" id="uso-aistudio" title="Gemini AI Studio: sin datos todavía" hidden><span class="uso-n"><span class="uso-punto"></span>AI Studio</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-aistudio" title="Gemini AI Studio: tiempo acumulado en esta conversación">⏱ 0s</span></div>
   </div>
   <div class="header-acciones">
     <div class="tema-selector" id="tema-selector" role="group" aria-label="Tema de color">
@@ -95,6 +96,19 @@
         <div class="segmentos" id="deepseek-esfuerzo"></div>
       </div>
     </section>
+
+    <section class="aj-ia aistudio">
+      <h3><span class="aj-logo"><img src="/iconos/ias/aistudio.svg" alt="" width="20" height="20"></span> Gemini AI Studio <small>(vía OmniRoute · solo texto)</small></h3>
+      <p class="aj-aviso aj-info-ds">Solo texto: opina y razona, pero no lee ni edita archivos. Usa cuota gratuita de Google AI Studio vía OmniRoute.</p>
+      <p class="aj-aviso" id="aistudio-sin-clave" hidden>Falta la API key gratuita de Google AI Studio en OmniRoute (<code>omniroute providers add gemini --credential-stdin</code>).</p>
+      <p class="aj-paso">1. Elige el modelo</p>
+      <div class="tarjetas" id="aistudio-tarjetas"></div>
+      <div id="aistudio-esfuerzo-bloque">
+        <p class="aj-paso">2. Razonamiento <span class="aj-ayuda">opcional: por defecto no se envía; si eliges uno, limita el pensamiento en modelos compatibles</span></p>
+        <div class="segmentos" id="aistudio-esfuerzo"></div>
+      </div>
+      <input id="aistudio_modelo_otro" class="aj-otro" placeholder="¿Otro modelo? Escribe su ID (ej. gemini/gemini-2.5-flash)">
+    </section>
   </div>
 
   <div class="aj-extras">
@@ -106,6 +120,13 @@
       <label class="interruptor peligro"><input type="checkbox" id="sin_permisos"><span></span> ⚠️ Sin restricciones: pueden ejecutar cualquier comando en mi PC</label>
     </section>
 
+    <section class="aj-recursos">
+      <h3>Recursos del equipo</h3>
+      <p class="aj-ayuda">Cuánto cuida Parley tu RAM y tu CPU cuando las IAs trabajan.</p>
+      <div class="segmentos" id="recursos-perfil" role="group" aria-label="Perfil de recursos"></div>
+      <p class="aj-ayuda" id="recursos-detalle" aria-live="polite"></p>
+    </section>
+
     <section class="aj-apariencia">
       <h3>Apariencia</h3>
       <p class="aj-ayuda">Se aplica al instante y se recuerda en este navegador.</p>
@@ -114,9 +135,42 @@
         <button type="button" data-tema-opcion="claro" aria-pressed="false">Claro</button>
         <button type="button" data-tema-opcion="oscuro" aria-pressed="false">Oscuro</button>
       </div>
+      <p class="aj-etiqueta">Ancho del chat</p>
+      <div class="segmentos" id="ancho-ajustes" role="group" aria-label="Ancho del chat">
+        <button type="button" data-valor="estrecho" aria-pressed="false">Estrecho</button>
+        <button type="button" data-valor="normal" aria-pressed="true">Normal</button>
+        <button type="button" data-valor="ancho" aria-pressed="false">Ancho</button>
+        <button type="button" data-valor="completo" aria-pressed="false">Completo</button>
+      </div>
+      <p class="aj-etiqueta">Fuente</p>
+      <div class="segmentos" id="fuente-ajustes" role="group" aria-label="Fuente">
+        <button type="button" data-valor="inter" aria-pressed="true">Inter</button>
+        <button type="button" data-valor="sistema" aria-pressed="false">Sistema</button>
+        <button type="button" data-valor="serif" aria-pressed="false">Serif</button>
+        <button type="button" data-valor="mono" aria-pressed="false">Monoespaciada</button>
+      </div>
+      <p class="aj-etiqueta">Idioma de la interfaz</p>
+      <div class="segmentos" id="idioma-ajustes" role="group" aria-label="Idioma de la interfaz">
+        <button type="button" data-valor="es" aria-pressed="true">Español</button>
+        <button type="button" data-valor="en" aria-pressed="false">English</button>
+      </div>
+      <p class="aj-etiqueta">Las IAs responden en</p>
+      <div class="segmentos" id="idioma-ias-ajustes" role="group" aria-label="Las IAs responden en">
+        <button type="button" data-valor="" aria-pressed="true">Como les escribo</button>
+        <button type="button" data-valor="en" aria-pressed="false">English</button>
+      </div>
       <div class="aj-asistente-fila">
         <a id="aj-asistente" class="aj-asistente-link" href="/app/">Asistente de instalación y diagnóstico →</a>
       </div>
+    </section>
+
+    <section class="aj-skills">
+      <h3>Skills fijas</h3>
+      <p class="aj-ayuda">Se aplican a todos tus mensajes hasta que las quites. Máximo 8.</p>
+      <div id="skills-fijas-lista" class="skills-fijas-lista"></div>
+      <input id="skills-fijas-nueva" class="aj-otro" list="skills-fijas-opciones" autocomplete="off" placeholder="Añadir skill… (escribe para buscar)">
+      <datalist id="skills-fijas-opciones"></datalist>
+      <p class="aj-aviso" id="skills-fijas-error" hidden></p>
     </section>
   </div>
 
@@ -172,7 +226,9 @@
             <option value="claude">Solo Claude</option>
             <option value="gemini">Solo Gemini</option>
             <option value="deepseek" hidden>Solo OpenRouter free</option>
+            <option value="aistudio" hidden>Solo Gemini AI Studio</option>
           </select>
+          <div id="quien-chips" class="quien-chips" role="radiogroup" aria-label="Quién responde"></div>
           <select id="modo" title="Modo de trabajo: cómo se reparten el trabajo las IAs">
             <option value="libre">Modo libre</option>
             <option value="revisar">Ejecutar y revisar</option>
@@ -190,6 +246,8 @@
       <button class="modelo-rapido" type="button" data-ia="claude" title="Cambiar el modelo de Claude"><span class="mr-punto claude"></span>Claude · <span id="mr-claude">por defecto</span> ▾</button>
       <button class="modelo-rapido" type="button" data-ia="gemini" title="Cambiar el modelo de Gemini"><span class="mr-punto gemini"></span>Gemini · <span id="mr-gemini">por defecto</span> ▾</button>
       <button class="modelo-rapido" type="button" data-ia="deepseek" title="Ajustar razonamiento de OpenRouter free"><span class="mr-punto deepseek"></span><span id="mr-deepseek">OpenRouter free</span> ▾</button>
+      <button class="modelo-rapido" type="button" data-ia="aistudio" title="Cambiar modelo de Gemini AI Studio"><span class="mr-punto aistudio"></span><span id="mr-aistudio">AI Studio</span> ▾</button>
+      <span id="skills-fijas-barra" class="skills-fijas-barra" aria-label="Skills fijas (clic para quitar)" hidden></span>
       <span class="pista"><kbd>/</kbd> skills y acciones</span>
     </div>
   </div>
@@ -210,6 +268,11 @@
   <div id="doc-cuerpo"></div>
 </aside>
 <script src="/panel-documentos.js"></script>
+<script src="/i18n.js"></script>
+<script src="/avisos-uso.js"></script>
 <script src="/app.js"></script>
+<script src="/apariencia.js"></script>
+<script src="/skills-fijas.js"></script>
+<script src="/quien-chips.js"></script>
 </body>
 </html>

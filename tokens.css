@@ -60,6 +60,9 @@
   --deepseek: #38d1bd;
   --deepseek-suave: rgba(56, 209, 189, 0.13);
   --deepseek-borde: rgba(56, 209, 189, 0.34);
+  --aistudio: #f5b942;
+  --aistudio-suave: rgba(245, 185, 66, 0.14);
+  --aistudio-borde: rgba(245, 185, 66, 0.36);
 
   /* Tile del avatar: claro fijo en ambos temas para que los logos se vean tal cual */
   --tile-fondo: #f6f1e6;
@@ -152,6 +155,9 @@
     --deepseek: #0f766e;
     --deepseek-suave: rgba(15, 118, 110, 0.09);
     --deepseek-borde: rgba(15, 118, 110, 0.3);
+    --aistudio: #b86200;
+    --aistudio-suave: rgba(184, 98, 0, 0.1);
+    --aistudio-borde: rgba(184, 98, 0, 0.3);
 
     --tile-fondo: #fffdf8;
     --tile-borde: rgba(60, 40, 10, 0.16);
@@ -232,6 +238,9 @@
   --deepseek: #0f766e;
   --deepseek-suave: rgba(15, 118, 110, 0.09);
   --deepseek-borde: rgba(15, 118, 110, 0.3);
+  --aistudio: #b86200;
+  --aistudio-suave: rgba(184, 98, 0, 0.1);
+  --aistudio-borde: rgba(184, 98, 0, 0.3);
 
   --tile-fondo: #fffdf8;
   --tile-borde: rgba(60, 40, 10, 0.16);
@@ -262,3 +271,13 @@
   --seleccion-fondo: rgba(75, 106, 44, 0.22);
   --seleccion-texto: #120e09;
 }
+
+
+/* Ajustes de apariencia elegidos por el usuario (ver apariencia.js y tema-inicial.js).
+   Sin atributo = valores por defecto de :root (ancho 880 px, fuente Inter). */
+:root[data-ancho="estrecho"] { --ancho-col: 720px; }
+:root[data-ancho="ancho"]    { --ancho-col: 1120px; }
+:root[data-ancho="completo"] { --ancho-col: 100%; }
+:root[data-fuente="sistema"] { --fuente: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+:root[data-fuente="serif"]   { --fuente: Georgia, 'Iowan Old Style', 'Times New Roman', serif; }
+:root[data-fuente="mono"]    { --fuente: var(--fuente-mono); }

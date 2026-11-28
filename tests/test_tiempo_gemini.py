@@ -21,8 +21,12 @@ class PresupuestoDeTiempo(unittest.TestCase):
         self.assertIn("subagentes", p)
 
     def test_las_demas_ias_no_cambian(self):
-        self.assertNotIn("subagentes", servidor.armar_prompt("Claude", {}, MSG))
-        self.assertNotIn("subagentes", servidor.armar_prompt("OpenRouter free", {}, MSG))
+        # El bloque propio de Gemini (límite de tiempo + herramientas de subagentes de agy) no llega a las demás.
+        # (La palabra «subagentes» sola ya no sirve: la pauta de recursos también la usa.)
+        for ia in ("Claude", "OpenRouter free"):
+            p = servidor.armar_prompt(ia, {}, MSG)
+            self.assertNotIn("manage_subagents", p)
+            self.assertNotIn("Límite de tiempo", p)
 
 
 class CorteporTiempo(unittest.TestCase):

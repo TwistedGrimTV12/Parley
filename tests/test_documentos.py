@@ -116,6 +116,28 @@ class TestInstantaneaUnidad(unittest.TestCase):
         docs = foto.cerrar()
         self.assertEqual(docs, [])
 
+    def test_arbol_bfs_profundidad_limites_y_enlaces_internos(self):
+        (self.trabajo / "a").mkdir()
+        for i in range(4):
+            (self.trabajo / "a" / f"f{i}.txt").write_text("x", encoding="utf-8")
+        (self.trabajo / "b").mkdir()
+        (self.trabajo / "b" / "uno.txt").write_text("hola", encoding="utf-8")
+        (self.trabajo / "enlace_interno").symlink_to(self.trabajo / "b")
+
+        # En anchura (BFS), con max_nodos=4 entran ambas carpetas del nivel 1 antes de agotar el cupo en a/
+        res = documentos.arbol(self.trabajo, profundidad=2, max_nodos=4)
+        self.assertIsNotNone(res)
+        self.assertTrue(res["truncado"])
+        self.assertEqual(res["total_nodos"], 4)
+        self.assertEqual([n["nombre"] for n in res["nodos"]], ["a", "b"])
+        self.assertEqual(len(res["nodos"][0]["hijos"]), 2)
+        self.assertTrue(res["nodos"][0]["truncado"])
+        self.assertEqual(res["nodos"][1]["hijos"], [])
+        self.assertTrue(res["nodos"][1]["truncado"])
+
+        # Enlace simbólico interno también se rechaza al pedirlo como raíz
+        self.assertIsNone(documentos.arbol(self.trabajo, ruta="enlace_interno"))
+
     def test_protege_adjunto_editado_y_no_pisa_ediciones_repetidas(self):
         adj = self.trabajo / "adjuntos"
         adj.mkdir()
@@ -405,6 +427,75 @@ class TestDocumentosIntegracionServidor(Base):
             self.assertEqual(self.pedir("GET", "/documento?" + q, cabeceras=h)[0], 404, ("/documento", mala))
             self.assertEqual(self.pedir("GET", "/documento/crudo?" + q, cabeceras={"Sec-Fetch-Site": "same-origin"})[0], 404, ("/documento/crudo", mala))
             self.assertEqual(self.pedir("GET", "/documento/descargar?" + q, cabeceras={"Sec-Fetch-Site": "same-origin"})[0], 404, ("/documento/descargar", mala))
+
+    def test_endpoint_arbol_lista_limita_y_protege(self):
+        h = self.propias()
+        (servidor.TRABAJO / "readme.md").write_text("# Hola\n", encoding="utf-8")
+        (servidor.TRABAJO / "src").mkdir()
+        (servidor.TRABAJO / "src" / "app.py").write_text("print(1)\n", encoding="utf-8")
+        (servidor.TRABAJO / "src" / "sub").mkdir()
+        (servidor.TRABAJO / "src" / "sub" / "n3.txt").write_text("nivel 3", encoding="utf-8")
+        (servidor.TRABAJO / "src" / "sub" / "hondo").mkdir()
+        (servidor.TRABAJO / "src" / "sub" / "hondo" / "n4.txt").write_text("nivel 4", encoding="utf-8")
+        (servidor.TRABAJO / "vacia").mkdir()
+        # Ignorados: ocultos, DIRS_IGNORADOS y symlinks
+        (servidor.TRABAJO / ".env").write_text("SECRET=1", encoding="utf-8")
+        (servidor.TRABAJO / ".git").mkdir()
+        (servidor.TRABAJO / ".git" / "config").write_text("x", encoding="utf-8")
+        (servidor.TRABAJO / "node_modules").mkdir()
+        (servidor.TRABAJO / "node_modules" / "pkg.js").write_text("x", encoding="utf-8")
+        fuera = TMP / "carpeta-fuera"
+        fuera.mkdir(exist_ok=True)
+        (fuera / "secreto.txt").write_text("no", encoding="utf-8")
+        (servidor.TRABAJO / "link-dir").symlink_to(fuera)
+
+        # Exige clave, origen y host válidos
+        self.assertEqual(self.pedir("GET", "/documentos/arbol")[0], 403)
+        self.assertEqual(self.pedir("GET", "/documentos/arbol", cabeceras=self.propias(Origin="http://127.0.0.1:9999"))[0], 403)
+
+        # Árbol por defecto (profundidad=3): carpetas primero, archivos con tamaño, hondo marcado truncado
+        st, cuerpo, _ = self.pedir("GET", "/documentos/arbol", cabeceras=h)
+        self.assertEqual(st, 200, cuerpo)
+        datos = json.loads(cuerpo)
+        self.assertEqual(datos["raiz"], "")
+        self.assertTrue(datos["truncado"])
+        nombres = [n["nombre"] for n in datos["nodos"]]
+        self.assertEqual(nombres, ["src", "vacia", "readme.md"])
+
+        src = datos["nodos"][0]
+        self.assertEqual((src["tipo"], src["tamano"], src["truncado"]), ("carpeta", None, False))
+        vacia = datos["nodos"][1]
+        self.assertEqual((vacia["tipo"], vacia["hijos"], vacia["truncado"]), ("carpeta", [], False))
+        readme = datos["nodos"][2]
+        self.assertEqual((readme["tipo"], readme["tamano"]), ("archivo", len("# Hola\n")))
+
+        sub = next(n for n in src["hijos"] if n["nombre"] == "sub")
+        hondo = next(n for n in sub["hijos"] if n["nombre"] == "hondo")
+        self.assertTrue(hondo["truncado"])
+        self.assertEqual(hondo["hijos"], [])
+
+        # Expansión perezosa de una subcarpeta profunda
+        st_sub, c_sub, _ = self.pedir("GET", "/documentos/arbol?ruta=" + quote("src/sub/hondo"), cabeceras=h)
+        self.assertEqual(st_sub, 200)
+        d_sub = json.loads(c_sub)
+        self.assertEqual(d_sub["raiz"], "src/sub/hondo")
+        self.assertFalse(d_sub["truncado"])
+        self.assertEqual(d_sub["nodos"], [{"nombre": "n4.txt", "ruta": "src/sub/hondo/n4.txt", "tipo": "archivo", "tamano": 7}])
+
+        # Límite de max_nodos
+        st_lim, c_lim, _ = self.pedir("GET", "/documentos/arbol?max_nodos=2", cabeceras=h)
+        self.assertEqual(st_lim, 200)
+        d_lim = json.loads(c_lim)
+        self.assertEqual(d_lim["total_nodos"], 2)
+        self.assertTrue(d_lim["truncado"])
+
+        # Parámetros inválidos -> 400
+        self.assertEqual(self.pedir("GET", "/documentos/arbol?profundidad=abc", cabeceras=h)[0], 400)
+
+        # Rutas peligrosas o inexistentes -> 404
+        for mala in ("../", "/etc", ".git", "node_modules", "link-dir", "readme.md", "no-existe"):
+            st_m, _, _ = self.pedir("GET", "/documentos/arbol?" + urlencode({"ruta": mala}), cabeceras=h)
+            self.assertEqual(st_m, 404, mala)
 
 
 if __name__ == "__main__":

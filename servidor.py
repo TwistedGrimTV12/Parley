@@ -16,6 +16,7 @@ Novedades:
 """
 
 import base64
+from contextlib import nullcontext
 from datetime import datetime
 import binascii
 import http.client
@@ -40,6 +41,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 import importar_web  # noqa: E402  (junto a este archivo)
 import documentos  # noqa: E402
+import recursos  # noqa: E402
 import actualizador  # noqa: E402
 import instalador_ias  # noqa: E402
 
@@ -66,9 +68,16 @@ CONFIG_INICIAL = {
     "gemini_puede_editar": True, # True = Gemini crea/edita archivos sin preguntarte
     "deepseek_modelo": "",       # vacío = deepseek-v4-pro
     "deepseek_esfuerzo": "",     # none / low / high / max  (vacío = high; none = sin razonamiento). Solo texto: no edita archivos
+    "aistudio_modelo": "",       # vacío = gemini/gemini-3.1-flash-lite (500 peticiones/día gratis). Solo texto
+    "aistudio_esfuerzo": "",     # vacío = no se envía; none / minimal / low. Solo texto: no edita archivos
     "acceso_pc": False,          # True = las dos IAs ven toda tu carpeta de usuario (~)
     "sin_permisos": False,       # True = ejecutan cualquier comando en tu PC sin preguntar (úsalo con cuidado)
+    "recursos": recursos.PERFIL_DEFECTO,   # ligero / normal / sin_limites: cuánto se cuida la RAM y la CPU (ver recursos.py)
+    "skills_fijas": [],          # nombres de skills activas en todos los mensajes (global, no por conversación)
+    "idioma_ias": "",            # "" = responden en el idioma en que les escribes; "en" = piden responder en inglés
 }
+MAX_SKILLS_FIJAS = 8             # más haría el prompt largo y las skills se pisarían entre sí
+IDIOMAS_IAS = ("", "en")
 
 # Uso acumulado + límites que informa Claude Code (no existen para agy). Se guarda en uso.json para
 # sobrevivir a los reinicios. "tope" de Gemini es solo la referencia de la barra (editable a mano en uso.json).
@@ -76,7 +85,8 @@ ARCHIVO_USO = CARPETA / "uso.json"
 TOPE_GEMINI_DEFECTO = 2_000_000
 USO = {"claude": {"tokens": 0, "turnos": 0, "coste": 0.0, "cinco_h": None, "siete_d": None},
        "gemini": {"tokens": 0, "turnos": 0, "tope": TOPE_GEMINI_DEFECTO},
-       "deepseek": {"tokens": 0, "turnos": 0, "coste": 0.0}}
+       "deepseek": {"tokens": 0, "turnos": 0, "coste": 0.0},
+       "aistudio": {"tokens": 0, "turnos": 0}}      # cuota gratuita: sin coste en dólares
 candado_uso = threading.Lock()
 
 
@@ -151,6 +161,11 @@ migrar_config_vieja()
 # Localmente no pide clave; si existe deepseek.key, se envía igualmente.
 DEEPSEEK_URL = "http://127.0.0.1:20128/v1"
 MODELO_DEEPSEEK = "openrouter/openrouter/free"
+# Gemini AI Studio (proveedor «gemini» de OmniRoute, con una API key gratuita): cuarto colega, también solo texto.
+MODELO_AISTUDIO = "gemini/gemini-3.1-flash-lite"
+NOMBRE_OPENROUTER = "OpenRouter free"
+NOMBRE_AISTUDIO = "Gemini AI Studio"
+SOLO_TEXTO = (NOMBRE_OPENROUTER, NOMBRE_AISTUDIO)     # colegas sin herramientas: no ven archivos ni skills ni imágenes
 SIN_DATOS_DEEPSEEK = 120     # segundos sin recibir ni un byte (ni siquiera «keep-alive») antes de darla por colgada
 CARPETAS_SKILLS = [p for p in (HOME / ".claude" / "skills", HOME / ".claude" / "plugins") if p.exists()]
 
@@ -458,7 +473,7 @@ def refrescar_binarios():
 
 
 def leer_config():
-    config = dict(CONFIG_INICIAL)
+    config = {k: (list(x) if isinstance(x, list) else x) for k, x in CONFIG_INICIAL.items()}   # sin compartir listas
     try:
         config.update(json.loads(ARCHIVO_CONFIG.read_text(encoding="utf-8")))
     except (OSError, ValueError):
@@ -468,6 +483,7 @@ def leer_config():
 
 ESFUERZOS_VALIDOS = ("", "low", "medium", "high", "xhigh", "max")
 ESFUERZOS_DEEPSEEK = ("", "none", "low", "high", "max")
+ESFUERZOS_AISTUDIO = ("", "none", "minimal", "low")
 # IDs de modelo: letras, números y . _ - : / [ ]  (y nunca empiezan por "-", que agy/claude leerían como opción)
 RE_MODELO = re.compile(r"^(?:[\w.:/\[\]][\w.\-:/\[\]]{0,99})?$")
 
@@ -479,6 +495,16 @@ def validar_config(nueva):
     for clave, valor in nueva.items():
         if clave not in CONFIG_INICIAL:
             continue
+        if clave == "skills_fijas":
+            if (not isinstance(valor, list) or not all(isinstance(x, str) for x in valor)
+                    or len(set(valor)) != len(valor)):
+                return "«skills_fijas» tiene que ser una lista de nombres sin repetir."
+            if len(valor) > MAX_SKILLS_FIJAS:
+                return f"Puedes fijar como máximo {MAX_SKILLS_FIJAS} skills."
+            desconocidas = [x for x in valor if x not in SKILLS]
+            if desconocidas:
+                return f"Skill desconocida: {desconocidas[0]!r}."
+            continue
         if isinstance(CONFIG_INICIAL[clave], bool):
             if not isinstance(valor, bool):
                 return f"«{clave}» tiene que ser true o false."
@@ -488,6 +514,12 @@ def validar_config(nueva):
             return f"Esfuerzo desconocido: {valor!r}."
         elif clave == "deepseek_esfuerzo" and valor not in ESFUERZOS_DEEPSEEK:
             return f"Esfuerzo desconocido: {valor!r}."
+        elif clave == "recursos" and valor not in recursos.PERFILES_VALIDOS:
+            return f"Perfil de recursos desconocido: {valor!r}."
+        elif clave == "aistudio_esfuerzo" and valor not in ESFUERZOS_AISTUDIO:
+            return f"Esfuerzo desconocido: {valor!r}."
+        elif clave == "idioma_ias" and valor not in IDIOMAS_IAS:
+            return f"Idioma desconocido: {valor!r}."
         elif clave.endswith("_modelo") and not RE_MODELO.match(valor):
             return f"ID de modelo no válido: {valor!r}."
     return None
@@ -567,12 +599,12 @@ ROLES_SOLO_LECTURA = ("revisor", "consejero", "sintesis")
 
 
 def roles_de_modo(modo, ias):
-    """Un rol por IA (None = sin rol). OpenRouter free no tiene herramientas: nunca es «ejecutor»."""
+    """Un rol por IA (None = sin rol). OpenRouter free y Gemini AI Studio no tienen herramientas: nunca son «ejecutor»."""
     if modo == "revisar":
         if len(ias) < 2:
             return [None] * len(ias)
         roles = ["revisor"] * len(ias)
-        if ias[0] != "deepseek":
+        if ias[0] not in IAS_SOLO_TEXTO:
             roles[0] = "ejecutor"
         else:
             roles[0] = "consejero"
@@ -612,9 +644,9 @@ def texto_de_rol(rol, otros, solo_texto=False):
 
 
 def armar_prompt(quien, config, mensajes, proyecto=None, rol=None):
-    solo_texto = quien == "OpenRouter free"     # sin herramientas: no ve archivos, ni skills, ni imágenes
+    solo_texto = quien in SOLO_TEXTO     # sin herramientas: no ve archivos, ni skills, ni imágenes
     # DeepSeek entra en la conversación solo si hay clave: sin ella, las otras IAs no deben esperar su respuesta.
-    participantes = ["Claude", "Gemini", "OpenRouter free"]   # DeepSeek = slot de OpenRouter free vía OmniRoute
+    participantes = ["Claude", "Gemini", NOMBRE_OPENROUTER, NOMBRE_AISTUDIO]   # los dos últimos van por OmniRoute
     otros = [x for x in participantes if x != quien]
     otro = " y ".join(otros) if len(otros) == 1 else "otra IA del chat"
     lista = ", ".join(participantes[:-1]) + " y " + participantes[-1]
@@ -643,9 +675,19 @@ def armar_prompt(quien, config, mensajes, proyecto=None, rol=None):
         mensajes = list(mensajes)
     # Si el último mensaje del usuario menciona /skills (en cualquier parte), se lo decimos a la IA.
     ultimo = next((m for m in reversed(mensajes) if m["autor"] == "Tú"), None)
-    for elegida in ([] if solo_texto else skills_en(ultimo["texto"] if ultimo else "")):
+    invocadas = [] if solo_texto else skills_en(ultimo["texto"] if ultimo else "")
+    for elegida in invocadas:
         skills += (f"En su último mensaje el usuario invocó la skill \"{elegida['nombre']}\" con /. "
                    f"Úsala para responder: lee primero sus instrucciones en {elegida['ruta']} y síguelas.\n")
+    # Skills fijas: el usuario las dejó activadas para todos sus mensajes (hasta que las apague).
+    if not solo_texto:
+        nombres_invocadas = {s["nombre"] for s in invocadas}
+        for nombre in config.get("skills_fijas") or []:
+            fija = next((s for s in INFO_SKILLS if s["nombre"] == nombre), None)
+            if fija and fija["nombre"] not in nombres_invocadas:
+                skills += (f"El usuario tiene fijada la skill \"{fija['nombre']}\" para todos sus mensajes. "
+                           f"Aplícala a esta respuesta: lee sus instrucciones en {fija['ruta']} y síguelas. "
+                           f"Si claramente no encaja con lo que pide ahora, dilo en una línea y responde sin ella.\n")
     lineas = []
     for m in mensajes:
         if m["texto"].startswith(RESUMEN_COMPACTACION):   # importado de Claude Code: no es tuyo y confunde
@@ -674,11 +716,22 @@ def armar_prompt(quien, config, mensajes, proyecto=None, rol=None):
             "archivos, escríbelos como texto (diff o fragmentos) y que los apliquen Claude o Gemini.\n"
             + (f"Esta conversación es del proyecto «{proyecto}».\n" if proyecto else ""))
     else:
+        pauta = recursos.pauta_para_ia(config.get("recursos"), recursos.memoria_disponible_mb())
         entorno = (f"Trabajan en la carpeta {TRABAJO}: puedes leer, crear y editar archivos ahí.\n"
-                   f"{acceso}{contexto_proyecto(proyecto)}{skills}")
-    nota_deepseek = ("- OpenRouter free (modelo variable) es un colega de solo texto: opina, razona y revisa, pero no tiene herramientas ni "
-                     "puede leer o editar archivos. Si necesita ver algo, pégaselo en tu mensaje; los cambios en "
-                     "archivos los hacen Claude y Gemini.\n" if "OpenRouter free" in otros else "")
+                   f"{acceso}{contexto_proyecto(proyecto)}{skills}{pauta}")
+    if config.get("idioma_ias") == "en":
+        entorno += "Idioma: el usuario prefiere English. Responde en inglés, salvo que te pida expresamente otro idioma.\n"
+    de_texto = [x + (" (modelo variable)" if x == NOMBRE_OPENROUTER else "") for x in otros if x in SOLO_TEXTO]
+    if len(de_texto) == 1:
+        nota_deepseek = (f"- {de_texto[0]} es un colega de solo texto: opina, razona y revisa, pero no tiene herramientas ni "
+                         "puede leer o editar archivos. Si necesita ver algo, pégaselo en tu mensaje; los cambios en "
+                         "archivos los hacen Claude y Gemini.\n")
+    elif de_texto:
+        nota_deepseek = (f"- {' y '.join(de_texto)} son colegas de solo texto: opinan, razonan y revisan, pero no tienen "
+                         "herramientas ni pueden leer o editar archivos. Si necesitan ver algo, pégaselo en tu mensaje; los "
+                         "cambios en archivos los hacen Claude y Gemini.\n")
+    else:
+        nota_deepseek = ""
     return (
         f"Estás en Parley, un chat grupal entre el usuario (\"Tú\"), {lista}. Tú eres {quien}.\n"
         f"{entorno}\n"
@@ -729,7 +782,7 @@ def ajustes_claude_mem():
         return ""
 
 
-def entorno_ias():
+def entorno_ias(config=None):
     """Entorno de claude/agy. Todas las conversaciones trabajan en la misma carpeta y el plugin claude-mem
     (si está instalado) inyecta al arrancar «lo último que se hizo en esta carpeta»: era lo que mezclaba
     temas entre conversaciones (y añadía ~9 000 tokens por mensaje). Se excluye solo para estos procesos;
@@ -738,6 +791,7 @@ def entorno_ias():
     propias = ajustes_claude_mem()
     nuestra = f"{TRABAJO}/**"
     entorno["CLAUDE_MEM_EXCLUDED_PROJECTS"] = f"{propias},{nuestra}" if propias.strip() else nuestra
+    entorno.update(recursos.entorno_hilos((config or leer_config()).get("recursos")))   # tope de hilos según el perfil
     return entorno
 
 
@@ -745,12 +799,15 @@ def correr(comando, entrada, enviar, interpretar_linea, avisos=None, marcha=None
     """Lanza el proceso y va pasando cada línea de salida a interpretar_linea.
     Si se pasa la lista avisos, se le agrega lo que el programa escribió en stderr aunque terminara bien."""
     TRABAJO.mkdir(parents=True, exist_ok=True)
+    config = leer_config()
+    # nice/ionice delante del comando (no preexec_fn: con el servidor multihilo puede bloquearse tras el fork)
+    comando = recursos.prefijo_prioridad(config.get("recursos")) + list(comando)
     with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as errores:
         try:
             proc = subprocess.Popen(
                 comando, stdin=subprocess.PIPE if entrada is not None else subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=errores, text=True, encoding="utf-8",
-                errors="replace", cwd=TRABAJO, bufsize=1, env=entorno_ias(),
+                errors="replace", cwd=TRABAJO, bufsize=1, env=entorno_ias(config),
                 start_new_session=True,   # grupo propio: al parar se cortan también sus comandos
             )
         except OSError as e:
@@ -990,7 +1047,7 @@ def coste_deepseek(modelo, uso, ahora=None):
     return (hit * acierto + (entrada - hit) * fallo + (uso.get("completion_tokens") or 0) * salida) / 1_000_000
 
 
-def error_deepseek(codigo, cuerpo, clave):
+def error_deepseek(codigo, cuerpo, clave, nombre=NOMBRE_OPENROUTER):
     """Texto claro para un error HTTP de la API (y sin la clave, por si el servidor la repitiera)."""
     try:
         detalle = str((json.loads(cuerpo).get("error") or {}).get("message") or "")
@@ -999,13 +1056,18 @@ def error_deepseek(codigo, cuerpo, clave):
     conocidos = {
         401: "OmniRoute rechazó la clave (401). Revisa la clave de OmniRoute (deepseek.key, si la usas) y que siga activa.",
         402: "OpenRouter/OmniRoute dice que no hay saldo (402). Revisa el saldo del proveedor en OmniRoute.",
-        429: "OpenRouter free recibió demasiadas peticiones (429). Espera un momento y reintenta.",
+        429: f"{nombre} recibió demasiadas peticiones (429). Espera un momento y reintenta."
+             + (" Si sigue igual, se agotó la cuota gratuita de hoy." if nombre == NOMBRE_AISTUDIO else ""),
     }
+    if nombre == NOMBRE_AISTUDIO:
+        conocidos[401] = ("OmniRoute o Google AI Studio rechazaron la clave (401). Revisa la clave de OmniRoute y que la API key de "
+                          "AI Studio siga activa (omniroute providers test gemini).")
+        conocidos[402] = "Google AI Studio dice que no hay saldo o cuota (402). Revisa tu API key en aistudio.google.com."
     if codigo in conocidos:
         return conocidos[codigo]
     if codigo >= 500:
-        return f"OpenRouter free está saturado o caído ({codigo}). Reintenta en un rato."
-    return ocultar(f"OpenRouter free devolvió el error {codigo}: {detalle}", clave).strip()[:400]
+        return f"{nombre} está saturado o caído ({codigo}). Reintenta en un rato."
+    return ocultar(f"{nombre} devolvió el error {codigo}: {detalle}", clave).strip()[:400]
 
 
 _estado_omniroute = (0.0, False)
@@ -1028,20 +1090,63 @@ def omniroute_vivo(ttl=5.0):
     return vivo
 
 
+_estado_aistudio = (0.0, False)
+
+
+def aistudio_conectado(ttl=30.0):
+    """¿Tiene OmniRoute un proveedor «gemini» (Google AI Studio) activo? Se pregunta al CLI de OmniRoute
+    (`providers list --json`: no necesita clave y existe en la versión instalada), con caché para no lanzarlo en cada /estado."""
+    global _estado_aistudio
+    hora, conectado = _estado_aistudio
+    ahora = time.monotonic()
+    if hora and ahora - hora < ttl:
+        return conectado
+    conectado = False
+    binario = shutil.which("omniroute") or str(HOME / ".local" / "bin" / "omniroute")
+    try:
+        r = subprocess.run([binario, "providers", "list", "--json"], capture_output=True, text=True, timeout=8)
+        inicio = r.stdout.find("{")      # antes del JSON el CLI escribe una línea «Loaded env…»
+        datos = json.loads(r.stdout[inicio:]) if r.returncode == 0 and inicio >= 0 else {}
+        conectado = any(isinstance(c, dict) and c.get("provider") == "gemini" and c.get("isActive") is not False
+                        for c in datos.get("providers") or [])
+    except (OSError, ValueError, subprocess.SubprocessError, AttributeError):
+        conectado = False
+    _estado_aistudio = (ahora, conectado)
+    return conectado
+
+
 def responder_deepseek(config, enviar, mensajes, marcha=None, proyecto=None, rol=None):
-    """DeepSeek por su API (streaming). Solo texto: no se le dan herramientas. El razonamiento llega aparte
-    (evento «razonamiento»), se guarda en el mensaje y NO se pasa a las otras IAs."""
+    """OpenRouter free (slot «deepseek») vía OmniRoute."""
+    return responder_omniroute("deepseek", config, enviar, mensajes, marcha, proyecto, rol)
+
+
+def responder_aistudio(config, enviar, mensajes, marcha=None, proyecto=None, rol=None):
+    """Gemini AI Studio (proveedor «gemini» de OmniRoute)."""
+    return responder_omniroute("aistudio", config, enviar, mensajes, marcha, proyecto, rol)
+
+
+def responder_omniroute(ia, config, enviar, mensajes, marcha=None, proyecto=None, rol=None):
+    """Un colega de solo texto por OmniRoute (API compatible con OpenAI, streaming): no se le dan herramientas.
+    El razonamiento, si llega, va aparte (evento «razonamiento»), se guarda en el mensaje y NO se pasa a las otras IAs."""
     marcha = marcha if marcha is not None else {}
+    nombre = NOMBRES_IA[ia]
     clave = leer_clave_deepseek()
-    modelo = MODELO_DEEPSEEK            # modelo fijo: el selector se quitó
-    esfuerzo = config.get("deepseek_esfuerzo") or "high"
-    cuerpo = {"model": modelo, "stream": True, "stream_options": {"include_usage": True},
-              "messages": [{"role": "user", "content": armar_prompt("OpenRouter free", config, mensajes, proyecto, rol)}]}
-    if esfuerzo == "none":
-        cuerpo["thinking"] = {"type": "disabled"}
+    cuerpo = {"stream": True, "stream_options": {"include_usage": True}}
+    if ia == "aistudio":
+        modelo = config.get("aistudio_modelo") or MODELO_AISTUDIO
+        esfuerzo = config.get("aistudio_esfuerzo") or ""
+        if esfuerzo:       # Gemini no entiende «thinking» de DeepSeek; vacío = no se manda nada y manda el modelo
+            cuerpo["reasoning_effort"] = esfuerzo
     else:
-        cuerpo["thinking"] = {"type": "enabled"}
-        cuerpo["reasoning_effort"] = esfuerzo
+        modelo = MODELO_DEEPSEEK            # modelo fijo: el selector se quitó
+        esfuerzo = config.get("deepseek_esfuerzo") or "high"
+        if esfuerzo == "none":
+            cuerpo["thinking"] = {"type": "disabled"}
+        else:
+            cuerpo["thinking"] = {"type": "enabled"}
+            cuerpo["reasoning_effort"] = esfuerzo
+    cuerpo["model"] = modelo
+    cuerpo["messages"] = [{"role": "user", "content": armar_prompt(nombre, config, mensajes, proyecto, rol)}]
     url = urlsplit(DEEPSEEK_URL)
     Conexion = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
     conn = Conexion(url.hostname, url.port, timeout=SIN_DATOS_DEEPSEEK)
@@ -1064,7 +1169,7 @@ def responder_deepseek(config, enviar, mensajes, marcha=None, proyecto=None, rol
         conn.request("POST", url.path.rstrip("/") + "/chat/completions", json.dumps(cuerpo), cabeceras)
         resp = conn.getresponse()
         if resp.status != 200:
-            error = error_deepseek(resp.status, resp.read(), clave)
+            error = error_deepseek(resp.status, resp.read(), clave, nombre)
         else:
             for linea in resp:
                 if marcha.get("detenido"):
@@ -1080,7 +1185,7 @@ def responder_deepseek(config, enviar, mensajes, marcha=None, proyecto=None, rol
                 except ValueError:
                     continue
                 if ev.get("error"):
-                    error = ocultar(str((ev["error"] or {}).get("message") or "error de OpenRouter free"), clave)[:400]
+                    error = ocultar(str((ev["error"] or {}).get("message") or f"error de {nombre}"), clave)[:400]
                     break
                 real = ev.get("model") or real
                 for c in ev.get("choices") or []:
@@ -1093,13 +1198,13 @@ def responder_deepseek(config, enviar, mensajes, marcha=None, proyecto=None, rol
                         enviar({"t": "texto", "v": delta["content"]})
                 uso = ev.get("usage")
                 if isinstance(uso, dict):
-                    enviar({"t": "uso", "ia": "deepseek", "uso": sumar_uso(
-                        "deepseek", uso.get("total_tokens") or 0, coste_deepseek(modelo, uso))})
+                    enviar({"t": "uso", "ia": ia, "uso": sumar_uso(
+                        ia, uso.get("total_tokens") or 0, coste_deepseek(modelo, uso) if ia == "deepseek" else 0.0)})
     except socket.timeout:
-        error = "OpenRouter free dejó de enviar datos y se dio por colgada la respuesta. Reintenta."
+        error = f"{nombre} dejó de enviar datos y se dio por colgada la respuesta. Reintenta."
     except ConnectionRefusedError:
         error = (f"OmniRoute no responde en {url.hostname}:{url.port}. Arráncalo (omniroute) y reintenta; "
-                 "sin él, OpenRouter free no puede contestar.")
+                 f"sin él, {nombre} no puede contestar.")
     except (OSError, http.client.HTTPException) as e:
         if not marcha.get("detenido"):      # al parar se cierra la conexión a propósito
             error = ocultar(f"No pude hablar con OmniRoute: {e}", clave)[:300]
@@ -1111,7 +1216,7 @@ def responder_deepseek(config, enviar, mensajes, marcha=None, proyecto=None, rol
     marcha["razonamiento"] = "".join(razon)
     texto = "".join(texto).strip()
     if not texto and not error and not marcha.get("detenido"):
-        error = "OpenRouter free terminó sin escribir respuesta. Pídele que continúe."
+        error = f"{nombre} terminó sin escribir respuesta. Pídele que continúe."
     return texto, error, real
 
 
@@ -1218,9 +1323,16 @@ def imagenes_de(texto):
 
 
 CACHE_MODELOS = 60           # segundos que se reutiliza la lista antes de volver a preguntar
-_modelos = {"claude": (0, []), "gemini": (0, []), "deepseek": (0, [])}   # ia -> (hora, [{"id", "nombre", "desc"}])
+_modelos = {"claude": (0, []), "gemini": (0, []), "deepseek": (0, []), "aistudio": (0, [])}   # ia -> (hora, [{"id", "nombre", "desc"}])
 MODELOS_DEEPSEEK = [
     {"id": MODELO_DEEPSEEK, "nombre": "OpenRouter free", "desc": "Router automático de OpenRouter (modelo variable)"},
+]
+# Modelos de Google AI Studio con cuota gratuita (según los límites de referencia de OmniRoute); los Pro no tienen cuota gratis.
+MODELOS_AISTUDIO = [
+    {"id": MODELO_AISTUDIO, "nombre": "Gemini 3.1 Flash-Lite", "desc": "500 peticiones/día gratis (recomendado)"},
+    {"id": "gemini/gemini-2.5-flash-lite", "nombre": "Gemini 2.5 Flash-Lite", "desc": "Ligero, cuota gratuita amplia"},
+    {"id": "gemini/gemini-2.5-flash", "nombre": "Gemini 2.5 Flash", "desc": "Solo ~20 peticiones/día gratis"},
+    {"id": "gemini/gemini-3-flash-preview", "nombre": "Gemini 3 Flash (preview)", "desc": "Vista previa; la cuota puede variar"},
 ]
 # ---- cuotas reales de Claude y Gemini (panel «Límites de uso») ----
 # Claude: el mismo endpoint que usa Claude Code para /usage. Gemini: «agy -p /quota» (texto tabulado).
@@ -1370,6 +1482,8 @@ def modelos(ia, refrescar=False):
         return lista
     if ia == "deepseek":
         lista = MODELOS_DEEPSEEK            # fijos: listarlos por la API exigiría la clave
+    elif ia == "aistudio":
+        lista = MODELOS_AISTUDIO
     elif ia == "claude":
         lista = (_pedir_modelos_claude() if CLAUDE else []) or RESPALDO_CLAUDE
     else:
@@ -1381,7 +1495,7 @@ def modelos(ia, refrescar=False):
 def todos_los_modelos(refrescar=False):
     """Pide los modelos a las dos IAs a la vez (cada consulta tarda unos segundos)."""
     res = {}
-    hilos = [threading.Thread(target=lambda ia=ia: res.__setitem__(ia, modelos(ia, refrescar))) for ia in ("claude", "gemini", "deepseek")]
+    hilos = [threading.Thread(target=lambda ia=ia: res.__setitem__(ia, modelos(ia, refrescar))) for ia in ("claude", "gemini", "deepseek", "aistudio")]
     for h in hilos:
         h.start()
     for h in hilos:
@@ -1389,8 +1503,9 @@ def todos_los_modelos(refrescar=False):
     return res
 
 
-IAS_VALIDAS = ("claude", "gemini", "deepseek")
-NOMBRES_IA = {"claude": "Claude", "gemini": "Gemini", "deepseek": "OpenRouter free"}
+IAS_VALIDAS = ("claude", "gemini", "deepseek", "aistudio")
+NOMBRES_IA = {"claude": "Claude", "gemini": "Gemini", "deepseek": NOMBRE_OPENROUTER, "aistudio": NOMBRE_AISTUDIO}
+IAS_SOLO_TEXTO = ("deepseek", "aistudio")
 
 
 # Reintentos automáticos: solo ante fallos transitorios (saturación, 429, 5xx, silencio) y solo si la IA aún
@@ -1421,22 +1536,35 @@ def correr_turno(conv, ia, salida, al_guardar=None, rol=None):
 
     enviar = enviar_y_anotar
     inicio_t = time.monotonic()
+    espera_cola = [0.0]     # segundos en la fila de procesos: no cuentan en «segundos» del mensaje
+    avisada = [False]
+
+    def avisar_cola(motivo, posicion, a, b):
+        avisada[0] = True
+        if motivo == "memoria":
+            enviar({"t": "cola", "motivo": "memoria", "libre_mb": a, "minimo_mb": b})
+        else:
+            enviar({"t": "cola", "motivo": "procesos", "posicion": posicion, "activos": a, "tope": b})
     with turno_de(id_):
         marcha = {"proc": None, "detenido": False}
         with candado_proc:
             en_marcha[id_] = marcha
         try:
             config = leer_config()
-            pedido = config.get(f"{ia}_modelo") or (MODELO_DEEPSEEK if quien == "OpenRouter free" else "por defecto")
+            pedido = (config.get("aistudio_modelo") or MODELO_AISTUDIO) if quien == NOMBRE_AISTUDIO else \
+                config.get(f"{ia}_modelo") or (MODELO_DEEPSEEK if quien == NOMBRE_OPENROUTER else "por defecto")
             esfuerzo = ESFUERZOS.get(config.get("claude_esfuerzo", "")) if quien == "Claude" else ""
             extra = f" · esfuerzo {esfuerzo}" if esfuerzo else ""
-            if quien == "OpenRouter free":
+            if quien == NOMBRE_OPENROUTER:
                 razon = config.get("deepseek_esfuerzo") or "high"
                 extra = " · sin razonamiento" if razon == "none" else f" · razonamiento {ESFUERZOS_DS[razon]}"
+            elif quien == NOMBRE_AISTUDIO and config.get("aistudio_esfuerzo"):
+                razon = config["aistudio_esfuerzo"]
+                extra = " · sin razonamiento" if razon == "none" else f" · razonamiento {razon}"
             enviar({"t": "inicio", "modelo": pedido + extra})
             real = None
             try:
-                foto = documentos.Instantanea(TRABAJO) if quien != "OpenRouter free" else None
+                foto = documentos.Instantanea(TRABAJO) if quien not in SOLO_TEXTO else None
             except OSError:
                 foto = None
             if quien == "Claude" and not CLAUDE:
@@ -1444,11 +1572,28 @@ def correr_turno(conv, ia, salida, al_guardar=None, rol=None):
             elif quien == "Gemini" and not AGY:
                 texto, error = "", "No encuentro Antigravity CLI (agy). Revisa que `agy --version` funcione en una terminal."
             else:
-                funcion = {"Claude": responder_claude, "OpenRouter free": responder_deepseek}.get(quien, responder_gemini)
+                funcion = {"Claude": responder_claude, NOMBRE_OPENROUTER: responder_deepseek,
+                           NOMBRE_AISTUDIO: responder_aistudio}.get(quien, responder_gemini)
                 for intento in range(len(ESPERAS_REINTENTO) + 1):
                     contenido[0] = False
                     extra_rol = {"rol": rol} if rol else {}     # solo se pasa con modo: así las IAs de siempre no cambian
-                    texto, error, real = funcion(config, enviar, conv["mensajes"], marcha, conv.get("proyecto"), **extra_rol)
+                    # Solo claude/agy se ponen en fila: OpenRouter free es una petición HTTP ligera.
+                    # La plaza se pide en cada intento (no se retiene mientras se espera el reintento).
+                    llegada = time.monotonic()
+                    fila = (recursos.COLA.plaza(
+                                lambda: recursos.perfil(leer_config().get("recursos"))["procesos"],
+                                lambda: marcha["detenido"], avisar_cola,
+                                ram_min=lambda: recursos.perfil(leer_config().get("recursos"))["ram_min_mb"])
+                            if quien != "OpenRouter free" else nullcontext(True))
+                    with fila as plaza:
+                        espera_cola[0] += time.monotonic() - llegada
+                        if avisada[0]:
+                            avisada[0] = False
+                            enviar({"t": "cola", "motivo": "fin"})    # ya le toca: la interfaz quita el aviso
+                        if not plaza:           # ⏹ mientras esperaba: no se lanza nada
+                            texto, error, real = "", None, None
+                            break
+                        texto, error, real = funcion(config, enviar, conv["mensajes"], marcha, conv.get("proyecto"), **extra_rol)
                     if (not error or texto or contenido[0] or marcha["detenido"] or not es_transitorio(error)
                             or intento >= len(ESPERAS_REINTENTO)):
                         break
@@ -1478,7 +1623,7 @@ def correr_turno(conv, ia, salida, al_guardar=None, rol=None):
         # "✓" = el modelo lo confirmó la propia IA; sin ✓ es solo el que pediste.
         modelo = (f"✓ {real}" if real else pedido) + extra
         imagenes = imagenes_de(texto)
-        segundos = round(time.monotonic() - inicio_t, 1)
+        segundos = round(max(0.0, time.monotonic() - inicio_t - espera_cola[0]), 1)
         mensaje = {"autor": quien, "texto": texto, "chips": chips, "modelo": modelo,
                    "modelo_real": bool(real), "imagenes": imagenes, "segundos": segundos}
         if marcha.get("razonamiento"):
@@ -1613,7 +1758,12 @@ class ErrorPeticion(Exception):
 # CSP: solo scripts y estilos propios (nada en línea ni de fuera) y la página no se puede meter en un marco
 # de otra web (así nadie te engaña para pulsar «Sin restricciones» sin verlo).
 # Logos de las IAs y avatares propios: ruta pública -> archivo en iconos/ias/ (lista cerrada).
-LOGOS_IA = {f"/iconos/ias/{n}.svg": f"{n}.svg" for n in ("claude", "gemini", "openrouter", "tu", "sistema")}
+LOGOS_IA = {f"/iconos/ias/{n}.svg": f"{n}.svg" for n in ("claude", "gemini", "openrouter", "aistudio", "tu", "sistema")}
+
+SCRIPTS_PROPIOS = frozenset({
+    "tema-inicial.js", "app.js", "panel-documentos.js",
+    "avisos-uso.js", "apariencia.js", "skills-fijas.js", "quien-chips.js", "i18n.js",
+})
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
        "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -1716,12 +1866,8 @@ class Manejador(BaseHTTPRequestHandler):
         if ruta in ("/", "/index.html"):
             pagina = (CARPETA / "index.html").read_text(encoding="utf-8").replace("__CHAT_TOKEN__", CLAVE)
             self._archivo(CARPETA / "index.html", pagina.encode("utf-8"))
-        elif ruta == "/tema-inicial.js":
-            self._archivo(CARPETA / "tema-inicial.js")
-        elif ruta == "/app.js":
-            self._archivo(CARPETA / "app.js")
-        elif ruta == "/panel-documentos.js":
-            self._archivo(CARPETA / "panel-documentos.js")
+        elif ruta[1:] in SCRIPTS_PROPIOS:      # lista blanca fija: nunca se arma una ruta con lo que pide el navegador
+            self._archivo(CARPETA / ruta[1:])
         elif ruta == "/icono.svg":
             self._archivo(CARPETA / "iconos" / "chat-ias.svg")
         elif ruta == "/tokens.css":
@@ -1766,15 +1912,16 @@ class Manejador(BaseHTTPRequestHandler):
             p = documentos.ruta_segura(TRABAJO, parse_qs(urlsplit(self.path).query).get("ruta", [""])[0])
             self._descarga(p) if p else self._error(404, "No existe.")
         elif ruta not in ("/estado", "/diagnostico", "/skills", "/modelos", "/conversaciones", "/ronda/eventos",
-                          "/cuotas", "/documento", "/actualizacion"):
+                          "/cuotas", "/documento", "/documentos/arbol", "/actualizacion"):
             self._error(404, "No existe.")
         elif not self._autorizado():
             self._error(403, "Falta la clave de esta sesión. Recarga la página del chat.")
         elif ruta == "/estado":
             # Ya no hay historial «del servidor»: cada ventana pide el de su conversación con /reanudar.
             self._json({"claude": bool(CLAUDE), "gemini": bool(AGY), "deepseek": omniroute_vivo(),
+                        "aistudio": omniroute_vivo() and aistudio_conectado(),
                         "config": leer_config(), "respondiendo": respondiendo(),
-                        "uso": {ia: dict(USO[ia]) for ia in ("claude", "gemini", "deepseek")}})
+                        "uso": {ia: dict(USO[ia]) for ia in ("claude", "gemini", "deepseek", "aistudio")}})
         elif ruta == "/diagnostico":
             refrescar = "refrescar=1" in self.path
             if refrescar:
@@ -1802,6 +1949,15 @@ class Manejador(BaseHTTPRequestHandler):
             q = parse_qs(urlsplit(self.path).query)
             v = documentos.vista(TRABAJO, q.get("ruta", [""])[0], q.get("version", [""])[0], q.get("antes", [""])[0])
             self._json(v) if v else self._error(404, "Ese archivo ya no existe.")
+        elif ruta == "/documentos/arbol":
+            q = parse_qs(urlsplit(self.path).query)
+            try:
+                profundidad = int(q.get("profundidad", [str(documentos.MAX_PROFUNDIDAD_ARBOL)])[0])
+                max_nodos = int(q.get("max_nodos", [str(documentos.MAX_NODOS_ARBOL)])[0])
+            except ValueError:
+                raise ErrorPeticion(400, "«profundidad» y «max_nodos» tienen que ser números.")
+            a = documentos.arbol(TRABAJO, q.get("ruta", [""])[0], profundidad=profundidad, max_nodos=max_nodos)
+            self._json(a) if a is not None else self._error(404, "Esa carpeta ya no existe.")
         elif ruta == "/skills":
             self._json({"skills": [{k: s[k] for k in ("nombre", "descripcion", "origen")} for s in INFO_SKILLS]})
         else:   # /modelos
@@ -2105,7 +2261,7 @@ class Manejador(BaseHTTPRequestHandler):
                 raise ErrorPeticion(400, "Falta la conversación. Escribe un mensaje primero.")
         ias = datos.get("ias")
         if not isinstance(ias, list) or not ias or len(ias) > 6 or not all(i in IAS_VALIDAS for i in ias):
-            raise ErrorPeticion(400, "«ias» tiene que ser una lista de claude, gemini o deepseek.")
+            raise ErrorPeticion(400, "«ias» tiene que ser una lista de claude, gemini, deepseek o aistudio.")
         reintentar = bool(datos.get("reintentar"))
         if reintentar:      # ↻: repite el turno fallido de una IA, sustituyendo su mensaje de error
             with candado:
