@@ -86,3 +86,93 @@ class PermisosEnMemoria(Base):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class AislamientoDeTurnos(Base):
+    """Cada turno de una CLI se lanza con su `ia` y con `solo_lectura` según permisos y rol (A-2)."""
+
+    def _kwargs(self, responder, config, rol=None):
+        with mock.patch.object(servidor, 'correr', return_value=None) as correr:
+            responder(config, lambda _: None, [], rol=rol)
+        return correr.call_args.kwargs
+
+    def test_solo_lectura_segun_permisos_y_rol(self):
+        casos = (
+            (servidor.responder_claude, 'claude', 'claude_puede_editar'),
+            (servidor.responder_gemini, 'gemini', 'gemini_puede_editar'),
+            (servidor.responder_codex, 'codex', 'codex_puede_editar'),
+        )
+        for responder, ia, permiso in casos:
+            base = {**servidor.leer_config(), 'sin_permisos': False}
+            with self.subTest(ia=ia, caso='con permiso de edición'):
+                kw = self._kwargs(responder, {**base, permiso: True})
+                self.assertEqual((kw['ia'], kw['solo_lectura']), (ia, False))
+            with self.subTest(ia=ia, caso='sin permiso de edición'):
+                kw = self._kwargs(responder, {**base, permiso: False})
+                self.assertTrue(kw['solo_lectura'])
+            with self.subTest(ia=ia, caso='revisor aunque pueda editar'):
+                kw = self._kwargs(responder, {**base, permiso: True}, rol='revisor')
+                self.assertTrue(kw['solo_lectura'])
+            with self.subTest(ia=ia, caso='sin_permisos'):
+                kw = self._kwargs(responder, {**base, permiso: False, 'sin_permisos': True})
+                self.assertFalse(kw['solo_lectura'])
+
+    def test_claude_aisla_mcp_hooks_y_configuracion_de_proyecto(self):
+        with mock.patch.object(servidor, 'correr', return_value=None) as correr:
+            servidor.responder_claude(servidor.leer_config(), lambda _: None, [])
+        args = correr.call_args.args[0]
+        self.assertEqual(args[args.index('--setting-sources') + 1], 'user')
+        self.assertIn('--strict-mcp-config', args)
+        self.assertIn('--no-chrome', args)
+        self.assertEqual(json.loads(args[args.index('--settings') + 1]), {'disableAllHooks': True})
+
+    def test_claude_sin_permiso_de_edicion_queda_en_plan_con_disallowed_tools(self):
+        config = {**servidor.leer_config(), 'claude_puede_editar': False, 'sin_permisos': False}
+        with mock.patch.object(servidor, 'correr', return_value=None) as correr:
+            servidor.responder_claude(config, lambda _: None, [])
+        args = correr.call_args.args[0]
+        self.assertEqual(args[args.index('--permission-mode') + 1], 'plan')
+        self.assertIn('--disallowedTools', args)
+        for herramienta in ('Edit', 'Write', 'NotebookEdit', 'Bash', 'PowerShell'):
+            self.assertIn(herramienta, args)
+
+    def test_codex_ignora_config_reglas_hooks_plugins_y_apps_globales(self):
+        with mock.patch.object(servidor, 'correr', return_value=None) as correr:
+            servidor.responder_codex(servidor.leer_config(), lambda _: None, [])
+        args = correr.call_args.args[0]
+        self.assertIn('--ignore-user-config', args)
+        self.assertIn('--ignore-rules', args)
+        desactivados = [args[i + 1] for i, a in enumerate(args) if a == '--disable' and i + 1 < len(args)]
+        self.assertEqual(set(desactivados), {'hooks', 'plugins', 'apps'})
+
+    def test_gemini_limpia_permissions_allow_heredados(self):
+        base = servidor.leer_config()
+        for nombre, cfg, rol in (
+            ('plan por defecto', {**base, 'gemini_puede_editar': False, 'sin_permisos': False}, None),
+            ('edicion normal', {**base, 'gemini_puede_editar': True, 'sin_permisos': False}, None),
+            ('revisor incluso con sin_permisos', {**base, 'sin_permisos': True}, 'revisor'),
+        ):
+            with self.subTest(caso=nombre):
+                with mock.patch.object(servidor, 'correr', return_value=None) as correr:
+                    servidor.responder_gemini(cfg, lambda _: None, [], rol=rol)
+                args = correr.call_args.args[0]
+                self.assertEqual(json.loads(args[args.index('--settings') + 1]), {'permissions': {'allow': []}})
+
+    def test_correr_envuelve_solo_si_se_indica_la_ia(self):
+        with mock.patch.object(servidor.aislamiento, 'envolver_comando', side_effect=lambda c, **k: ['envuelto'] + c) as env:
+            servidor.correr(['true'], None, lambda e: None, lambda l: None)
+            env.assert_not_called()
+            servidor.correr(['true'], None, lambda e: None, lambda l: None, ia='gemini', solo_lectura=True)
+            kw = env.call_args.kwargs
+            self.assertEqual((kw['ia'], kw['solo_lectura'], kw['pc_solo_lectura']), ('gemini', True, False))
+
+    def test_el_entorno_de_las_ias_no_lleva_el_secreto(self):
+        with mock.patch.dict(os.environ, {'CHAT_IAS_SECRETO': 'no-debe-verse'}):
+            self.assertNotIn('CHAT_IAS_SECRETO', servidor.entorno_ias())
+
+    def test_estado_informa_del_aislamiento(self):
+        status, cuerpo, _ = self.pedir('GET', '/estado', None, self.propias())
+        self.assertEqual(status, 200)
+        aisl = json.loads(cuerpo)['aislamiento']
+        self.assertIn(aisl['motor'], ('bwrap', 'ninguno', 'desactivado'))
+        self.assertIn('motivo', aisl)

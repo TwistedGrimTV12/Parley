@@ -23,6 +23,7 @@ sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import documentos  # noqa: E402
+os.environ.setdefault("CHAT_IAS_SIN_AISLAMIENTO", "1")   # las IAs falsas viven en /tmp, que bwrap oculta; el aislamiento real se prueba en test_aislamiento
 import servidor  # noqa: E402
 from test_servidor import Base, PNG, TMP, programa_falso  # noqa: E402
 

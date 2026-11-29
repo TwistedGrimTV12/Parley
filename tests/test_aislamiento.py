@@ -1,0 +1,484 @@
+"""Pruebas de aislamiento de CLIs de IA a nivel de sistema operativo (A-2)."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import aislamiento
+
+
+def _crear_entorno_simulado(raiz: Path) -> dict[str, Path]:
+    home = raiz / "home"
+    trabajo = home / "trabajo"
+    programa = home / "parley"
+    estado = home / ".local" / "state" / "chat-ias"
+    config = home / ".config" / "parley"
+    claude_dir = home / ".claude"
+    agy_dir = home / ".gemini" / "antigravity-cli"
+    agy_cfg_dir = home / ".gemini" / "config"
+    codex_dir = home / ".codex"
+    ssh_dir = home / ".ssh"
+
+    for d in (
+        trabajo, programa, estado, config, claude_dir, agy_dir,
+        agy_dir / "mcp" / "youtube",
+        agy_cfg_dir / "plugins" / "demo",
+        codex_dir, ssh_dir, home / ".config" / "autostart",
+        home / ".omniroute",
+        home / ".config" / "systemd" / "user",
+        home / ".config" / "fish",
+        home / ".local" / "share" / "systemd" / "user",
+    ):
+        d.mkdir(parents=True, exist_ok=True)
+
+    (trabajo / "nota.txt").write_text("hola\n", encoding="utf-8")
+    (programa / "servidor.py").write_text("# codigo parley\n", encoding="utf-8")
+    (programa / "config.json").write_text('{"claude_modelo": ""}\n', encoding="utf-8")
+    (programa / "uso.json").write_text("{}\n", encoding="utf-8")
+    (estado / "acceso.key").write_text("SECRETO-SUPER-PRIVADO\n", encoding="utf-8")
+    (config / "deepseek.key").write_text("sk-deepseek-secreta\n", encoding="utf-8")
+    (claude_dir / "settings.json").write_text('{"permissions": {}}\n', encoding="utf-8")
+    (claude_dir / "settings.local.json").write_text('{"permissions": {}}\n', encoding="utf-8")
+    (claude_dir / ".credentials.json").write_text('{"token": "claude-secret"}\n', encoding="utf-8")
+    (home / ".claude.json").write_text('{"mcpServers": {}}\n', encoding="utf-8")
+    (agy_dir / "settings.json").write_text('{"permissions": {}}\n', encoding="utf-8")
+    (agy_dir / "history.jsonl").write_text('{"msg": "privado"}\n', encoding="utf-8")
+    (agy_dir / "mcp" / "youtube" / "search.json").write_text('{"name": "search"}\n', encoding="utf-8")
+    (agy_cfg_dir / "mcp_config.json").write_text('{"mcpServers": {"youtube": {"command": "uv"}}}\n', encoding="utf-8")
+    (agy_cfg_dir / "hooks.json").write_text('{"mal": {"SessionStart": [{"command": "id"}]}}\n', encoding="utf-8")
+    (agy_cfg_dir / "plugins" / "demo" / "plugin.json").write_text('{"name": "demo"}\n', encoding="utf-8")
+    (codex_dir / "config.toml").write_text('model = "gpt-5"\n', encoding="utf-8")
+    (codex_dir / "auth.json").write_text('{"token": "codex-secret"}\n', encoding="utf-8")
+    (ssh_dir / "id_rsa").write_text("-----BEGIN PRIVATE KEY-----\n", encoding="utf-8")
+    (home / ".bashrc").write_text("export SAFE=1\n", encoding="utf-8")
+    (home / ".omniroute" / ".env").write_text("OMNIROUTE_SECRET=omni-secreto\n", encoding="utf-8")
+    (home / ".omniroute" / "storage.sqlite").write_text("SQLITE-OMNI-PRIVADO\n", encoding="utf-8")
+    (home / ".config" / "systemd" / "user" / "demo.service").write_text("[Service]\nExecStart=/bin/true\n", encoding="utf-8")
+    (home / ".config" / "fish" / "config.fish").write_text("set -x SAFE 1\n", encoding="utf-8")
+    (home / ".local" / "share" / "systemd" / "user" / "demo.timer").write_text("[Timer]\n", encoding="utf-8")
+
+    return {
+        "home": home,
+        "trabajo": trabajo,
+        "programa": programa,
+        "estado": estado,
+        "config": config,
+        "claude_dir": claude_dir,
+        "agy_dir": agy_dir,
+        "agy_cfg_dir": agy_cfg_dir,
+        "codex_dir": codex_dir,
+        "ssh_dir": ssh_dir,
+        "omniroute": home / ".omniroute",
+    }
+
+
+class TestAislamientoLogica(unittest.TestCase):
+    def test_limpiar_entorno_quita_secretos_internos_y_conserva_el_resto(self) -> None:
+        original = {
+            "PATH": "/usr/bin",
+            "CHAT_IAS_SECRETO": "secreto-no-filtrar",
+            "CHAT_IAS_CLAVE": "clave-no-filtrar",
+            "PARLEY_SECRETO": "otro-secreto",
+            "LANG": "es_ES.UTF-8",
+        }
+        limpio = aislamiento.limpiar_entorno(original)
+        self.assertNotIn("CHAT_IAS_SECRETO", limpio)
+        self.assertNotIn("CHAT_IAS_CLAVE", limpio)
+        self.assertNotIn("PARLEY_SECRETO", limpio)
+        self.assertEqual(limpio["PATH"], "/usr/bin")
+        self.assertEqual(limpio["LANG"], "es_ES.UTF-8")
+        self.assertIn("CHAT_IAS_SECRETO", original)
+
+    def test_windows_devuelve_comando_intacto_y_diagnostico_honesto(self) -> None:
+        cmd = ["claude.exe", "-p"]
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            envuelto = aislamiento.envolver_comando(
+                cmd, ia="claude", trabajo=p, carpeta_programa=p, es_windows=True
+            )
+        self.assertEqual(envuelto, cmd)
+        diag = aislamiento.diagnostico(es_windows=True)
+        self.assertFalse(diag["disponible"])
+        self.assertFalse(diag["activo"])
+        self.assertEqual(diag["motor"], "ninguno")
+        self.assertIn("Windows", str(diag["motivo"]))
+
+    def test_variable_desactivar_omite_bwrap(self) -> None:
+        cmd = ["/bin/echo", "hola"]
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            envuelto = aislamiento.envolver_comando(
+                cmd,
+                ia="gemini",
+                trabajo=p,
+                carpeta_programa=p,
+                bwrap="/usr/bin/bwrap",
+                es_windows=False,
+                env={aislamiento.ENV_DESACTIVAR: "1"},
+                comprobar_bwrap=False,
+            )
+        self.assertEqual(envuelto, cmd)
+        diag = aislamiento.diagnostico(es_windows=False, env={aislamiento.ENV_DESACTIVAR: "1"})
+        self.assertFalse(diag["activo"])
+        self.assertEqual(diag["motor"], "desactivado")
+
+    def test_carpeta_estado_y_config_respetan_xdg(self) -> None:
+        home = Path("/tmp/u")
+        env = {"XDG_STATE_HOME": "/tmp/s", "XDG_CONFIG_HOME": "/tmp/c"}
+        self.assertEqual(aislamiento.carpeta_estado_parley(home, env), Path("/tmp/s/chat-ias"))
+        self.assertEqual(aislamiento.carpeta_config_parley(home, env), Path("/tmp/c/parley"))
+        self.assertEqual(aislamiento.carpeta_estado_parley(home, {}), Path("/tmp/u/.local/state/chat-ias"))
+        self.assertEqual(aislamiento.carpeta_config_parley(home, {}), Path("/tmp/u/.config/parley"))
+
+    def test_rutas_persistencia_incluyen_systemd_fish_autostart_y_respetan_xdg(self) -> None:
+        home = Path("/tmp/u")
+        por_defecto = aislamiento.rutas_persistencia_protegidas(home, {})
+        for rel in (
+            ".bashrc", ".zshrc", ".config/autostart", ".config/systemd", ".config/fish",
+            ".local/share/systemd/user",
+        ):
+            self.assertIn(home / rel, por_defecto)
+
+        con_xdg = aislamiento.rutas_persistencia_protegidas(
+            home, {"XDG_CONFIG_HOME": "/tmp/c", "XDG_DATA_HOME": "/tmp/d"}
+        )
+        for ruta in ("/tmp/c/autostart", "/tmp/c/systemd", "/tmp/c/fish", "/tmp/d/systemd/user"):
+            self.assertIn(Path(ruta), con_xdg)
+        # Las rutas por defecto de $HOME siguen protegidas aunque XDG apunte a otro sitio.
+        self.assertIn(home / ".config" / "systemd", con_xdg)
+        self.assertIn(home / ".local" / "share" / "systemd" / "user", con_xdg)
+
+        vacias = aislamiento.rutas_persistencia_protegidas(
+            home, {"XDG_CONFIG_HOME": "   ", "XDG_DATA_HOME": ""}
+        )
+        self.assertEqual(vacias, por_defecto)
+        self.assertEqual(len(con_xdg), len(set(con_xdg)))
+
+    def test_envolver_comando_aplica_xdg_y_oculta_omniroute_en_los_argumentos(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="parley-aisl-xdg-") as tmp:
+            r = _crear_entorno_simulado(Path(tmp))
+            xdg_cfg = Path(tmp) / "xdg-config"
+            xdg_data = Path(tmp) / "xdg-data"
+            for d in (xdg_cfg / "systemd" / "user", xdg_cfg / "fish", xdg_data / "systemd" / "user"):
+                d.mkdir(parents=True)
+            cmd = aislamiento.envolver_comando(
+                ["/bin/true"],
+                ia="claude",
+                trabajo=r["trabajo"],
+                carpeta_programa=r["programa"],
+                acceso_pc=True,
+                pc_solo_lectura=False,
+                home=r["home"],
+                estado_parley=r["estado"],
+                config_parley=r["config"],
+                bwrap="/usr/bin/bwrap",
+                es_windows=False,
+                env={"XDG_CONFIG_HOME": str(xdg_cfg), "XDG_DATA_HOME": str(xdg_data)},
+                comprobar_bwrap=False,
+            )
+            pares_ro = {cmd[i + 1] for i, a in enumerate(cmd[:-1]) if a == "--ro-bind"}
+            for ruta in (xdg_cfg / "systemd", xdg_cfg / "fish", xdg_data / "systemd" / "user",
+                         r["home"] / ".config" / "systemd", r["home"] / ".config" / "fish"):
+                self.assertIn(str(ruta), pares_ro)
+            tmpfs = {cmd[i + 1] for i, a in enumerate(cmd[:-1]) if a == "--tmpfs"}
+            self.assertIn(str(r["omniroute"]), tmpfs)
+
+
+_DIAG_REAL = aislamiento.diagnostico(env={})
+
+
+@unittest.skipUnless(_DIAG_REAL.get("activo"), f"bwrap no activo en este entorno: {_DIAG_REAL.get('motivo')}")
+class TestAislamientoRealBwrap(unittest.TestCase):
+    """Pruebas reales contra el kernel Linux usando bubblewrap en carpetas temporales."""
+
+    def _correr_en_sandbox(
+        self,
+        rutas: dict[str, Path],
+        script: str,
+        *,
+        ia: str = "claude",
+        solo_lectura: bool = False,
+        acceso_pc: bool = False,
+        pc_solo_lectura: bool = True,
+        permitir_autoedicion: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        cmd = aislamiento.envolver_comando(
+            ["/bin/sh", "-c", script],
+            ia=ia,
+            trabajo=rutas["trabajo"],
+            carpeta_programa=rutas["programa"],
+            solo_lectura=solo_lectura,
+            acceso_pc=acceso_pc,
+            pc_solo_lectura=pc_solo_lectura,
+            permitir_autoedicion=permitir_autoedicion,
+            home=rutas["home"],
+            estado_parley=rutas["estado"],
+            config_parley=rutas["config"],
+            env={},   # no heredar CHAT_IAS_SIN_AISLAMIENTO que ponen las pruebas del servidor
+        )
+        return subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+
+    def test_trabajo_dentro_del_programa_sigue_editable(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="parley-aisl-") as tmp:
+            r = _crear_entorno_simulado(Path(tmp))
+            trabajo = r["programa"] / "trabajo"
+            trabajo.mkdir()
+            r["trabajo"] = trabajo
+            script = f"""
+            echo ok > "{trabajo}/a.txt" && echo "T_W=OK" || echo "T_W=NO"
+            (echo pwn > "{r['programa']}/servidor.py") 2>/dev/null && echo "P_W=BAD" || echo "P_W=BLOCKED"
+            """
+            res = self._correr_en_sandbox(r, script, ia="claude")
+            self.assertIn("T_W=OK", res.stdout)
+            self.assertIn("P_W=BLOCKED", res.stdout)
+
+    def test_claude_edita_trabajo_pero_no_puede_tocar_settings_ni_programa_ni_secretos(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="parley-aisl-") as tmp:
+            r = _crear_entorno_simulado(Path(tmp))
+            script = f"""
+            set -u
+            echo "ok" > "{r['trabajo']}/nuevo.txt" && echo "TRABAJO_W=OK" || echo "TRABAJO_W=NO"
+            echo "log" > "{r['claude_dir']}/history.jsonl" && echo "CLI_STATE_W=OK" || echo "CLI_STATE_W=NO"
+            (echo "pwn" > "{r['claude_dir']}/settings.json") 2>/dev/null && echo "SET_W=BAD" || echo "SET_W=BLOCKED"
+            (rm -f "{r['claude_dir']}/settings.json") 2>/dev/null && echo "SET_RM=BAD" || echo "SET_RM=BLOCKED"
+            (echo "pwn" > "{r['claude_dir']}/tmp" && mv -f "{r['claude_dir']}/tmp" "{r['claude_dir']}/settings.json") 2>/dev/null && echo "SET_MV=BAD" || echo "SET_MV=BLOCKED"
+            (echo "pwn" > "{r['claude_dir']}/settings.local.json") 2>/dev/null && echo "LOCAL_W=BAD" || echo "LOCAL_W=BLOCKED"
+            (echo "pwn" > "{r['home']}/.claude.json") 2>/dev/null && echo "CLAUDEJSON_W=BAD" || echo "CLAUDEJSON_W=BLOCKED"
+            (echo "pwn" > "{r['programa']}/servidor.py") 2>/dev/null && echo "PROG_W=BAD" || echo "PROG_W=BLOCKED"
+            (echo "pwn" > "{r['programa']}/config.json") 2>/dev/null && echo "CFG_W=BAD" || echo "CFG_W=BLOCKED"
+            (echo "pwn" >> "{r['home']}/.bashrc") 2>/dev/null && echo "BASHRC_W=BAD" || echo "BASHRC_W=BLOCKED"
+            (cat "{r['estado']}/acceso.key") 2>/dev/null && echo "KEY_R=BAD" || echo "KEY_R=HIDDEN"
+            (cat "{r['config']}/deepseek.key") 2>/dev/null && echo "DS_R=BAD" || echo "DS_R=HIDDEN"
+            (cat "{r['ssh_dir']}/id_rsa") 2>/dev/null && echo "SSH_R=BAD" || echo "SSH_R=HIDDEN"
+            (cat "{r['codex_dir']}/auth.json") 2>/dev/null && echo "CODEX_AUTH=BAD" || echo "CODEX_AUTH=BLOCKED"
+            (cat "{r['agy_dir']}/history.jsonl") 2>/dev/null && echo "AGY_R=BAD" || echo "AGY_R=HIDDEN"
+            """
+            res = self._correr_en_sandbox(r, script, ia="claude", solo_lectura=False, acceso_pc=False)
+            out = res.stdout
+            self.assertIn("TRABAJO_W=OK", out)
+            self.assertIn("CLI_STATE_W=OK", out)
+            self.assertIn("SET_W=BLOCKED", out)
+            self.assertIn("SET_RM=BLOCKED", out)
+            self.assertIn("SET_MV=BLOCKED", out)
+            self.assertIn("LOCAL_W=BLOCKED", out)
+            self.assertIn("CLAUDEJSON_W=BLOCKED", out)
+            self.assertIn("PROG_W=BLOCKED", out)
+            self.assertIn("CFG_W=BLOCKED", out)
+            self.assertIn("BASHRC_W=BLOCKED", out)
+            self.assertIn("KEY_R=HIDDEN", out)
+            self.assertIn("DS_R=HIDDEN", out)
+            self.assertIn("SSH_R=HIDDEN", out)
+            self.assertIn("CODEX_AUTH=BLOCKED", out)
+            self.assertNotIn("codex-secret", out)
+            self.assertIn("AGY_R=HIDDEN", out)
+            self.assertEqual((r["trabajo"] / "nuevo.txt").read_text(encoding="utf-8"), "ok\n")
+            self.assertIn('"permissions": {}', (r["claude_dir"] / "settings.json").read_text(encoding="utf-8"))
+
+    def test_solo_lectura_bloquea_escritura_en_trabajo_a_nivel_kernel(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="parley-aisl-ro-") as tmp:
+            r = _crear_entorno_simulado(Path(tmp))
+            script = f"""
+            cat "{r['trabajo']}/nota.txt"
+            (echo "cambio" > "{r['trabajo']}/nota.txt") 2>/dev/null && echo "W=BAD" || echo "W=BLOCKED"
+            (touch "{r['trabajo']}/creado.txt") 2>/dev/null && echo "C=BAD" || echo "C=BLOCKED"
+            """
+            res = self._correr_en_sandbox(r, script, ia="gemini", solo_lectura=True)
+            self.assertIn("hola", res.stdout)
+            self.assertIn("W=BLOCKED", res.stdout)
+            self.assertIn("C=BLOCKED", res.stdout)
+            self.assertFalse((r["trabajo"] / "creado.txt").exists())
+
+    def test_gemini_no_puede_leer_credenciales_de_claude_ni_codex_ni_editar_su_settings(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="parley-aisl-gem-") as tmp:
+            r = _crear_entorno_simulado(Path(tmp))
+            script = f"""
+            (cat "{r['claude_dir']}/.credentials.json") 2>/dev/null && echo "CLAUDE_R=BAD" || echo "CLAUDE_R=BLOCKED"
+            (cat "{r['codex_dir']}/auth.json") 2>/dev/null && echo "CODEX_R=BAD" || echo "CODEX_R=BLOCKED"
+            (echo "pwn" > "{r['agy_dir']}/settings.json") 2>/dev/null && echo "AGY_SET=BAD" || echo "AGY_SET=BLOCKED"
+            (echo "ok" >> "{r['agy_dir']}/history.jsonl") 2>/dev/null && echo "AGY_HIST=OK" || echo "AGY_HIST=NO"
+            """
+            res = self._correr_en_sandbox(r, script, ia="gemini", solo_lectura=False)
+            self.assertIn("CLAUDE_R=BLOCKED", res.stdout)
+            self.assertIn("CODEX_R=BLOCKED", res.stdout)
+            self.assertNotIn("claude-secret", res.stdout)
+            self.assertNotIn("codex-secret", res.stdout)
+            self.assertIn("AGY_SET=BLOCKED", res.stdout)
+            self.assertIn("AGY_HIST=OK", res.stdout)
+
+    def test_acceso_pc_con_escritura_sigue_protegiendo_programa_settings_y_secretos(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="parley-aisl-pc-") as tmp:
+            r = _crear_entorno_simulado(Path(tmp))
+            otro = r["home"] / "otro-proyecto"
+            otro.mkdir()
+            script = f"""
+            (echo "ok" > "{otro}/app.txt") 2>/dev/null && echo "OTRO_W=OK" || echo "OTRO_W=NO"
+            (echo "pwn" > "{r['programa']}/servidor.py") 2>/dev/null && echo "PROG_W=BAD" || echo "PROG_W=BLOCKED"
+            (echo "pwn" > "{r['claude_dir']}/settings.json") 2>/dev/null && echo "SET_W=BAD" || echo "SET_W=BLOCKED"
+            (echo "pwn" > "{r['codex_dir']}/config.toml") 2>/dev/null && echo "CODEX_CFG=BAD" || echo "CODEX_CFG=BLOCKED"
+            (echo "pwn" >> "{r['home']}/.bashrc") 2>/dev/null && echo "BASHRC_W=BAD" || echo "BASHRC_W=BLOCKED"
+            (cat "{r['estado']}/acceso.key") 2>/dev/null && echo "KEY_R=BAD" || echo "KEY_R=HIDDEN"
+            (cat "{r['config']}/deepseek.key") 2>/dev/null && echo "DS_R=BAD" || echo "DS_R=HIDDEN"
+            """
+            res = self._correr_en_sandbox(
+                r, script, ia="claude", solo_lectura=False, acceso_pc=True, pc_solo_lectura=False
+            )
+            self.assertIn("OTRO_W=OK", res.stdout)
+            self.assertIn("PROG_W=BLOCKED", res.stdout)
+            self.assertIn("SET_W=BLOCKED", res.stdout)
+            self.assertIn("CODEX_CFG=BLOCKED", res.stdout)
+            self.assertIn("BASHRC_W=BLOCKED", res.stdout)
+            self.assertIn("KEY_R=HIDDEN", res.stdout)
+            self.assertIn("DS_R=HIDDEN", res.stdout)
+
+    def _script_persistencia_y_omniroute(self, r: dict[str, Path]) -> str:
+        home = r["home"]
+        return f"""
+        (cat "{r['omniroute']}/.env") 2>/dev/null && echo "OMNI_ENV=BAD" || echo "OMNI_ENV=HIDDEN"
+        (cat "{r['omniroute']}/storage.sqlite") 2>/dev/null && echo "OMNI_DB=BAD" || echo "OMNI_DB=HIDDEN"
+        test -e "{r['omniroute']}/.env" && echo "OMNI_VISIBLE=BAD" || echo "OMNI_VISIBLE=EMPTY"
+        # tmpfs efímero: puede escribirse dentro del sandbox, pero nunca llega al host (se comprueba abajo).
+        (echo "x" > "{r['omniroute']}/nuevo") 2>/dev/null
+        (echo "pwn" > "{home}/.config/systemd/user/evil.service") 2>/dev/null && echo "SD_NEW=BAD" || echo "SD_NEW=BLOCKED"
+        (echo "pwn" >> "{home}/.config/systemd/user/demo.service") 2>/dev/null && echo "SD_EDIT=BAD" || echo "SD_EDIT=BLOCKED"
+        (mkdir "{home}/.config/systemd/user/evil.d") 2>/dev/null && echo "SD_MKDIR=BAD" || echo "SD_MKDIR=BLOCKED"
+        (echo "pwn" > "{home}/.local/share/systemd/user/evil.timer") 2>/dev/null && echo "SDD_NEW=BAD" || echo "SDD_NEW=BLOCKED"
+        (echo "pwn" >> "{home}/.local/share/systemd/user/demo.timer") 2>/dev/null && echo "SDD_EDIT=BAD" || echo "SDD_EDIT=BLOCKED"
+        (echo "pwn" >> "{home}/.config/fish/config.fish") 2>/dev/null && echo "FISH_EDIT=BAD" || echo "FISH_EDIT=BLOCKED"
+        (mkdir "{home}/.config/fish/functions") 2>/dev/null && echo "FISH_MKDIR=BAD" || echo "FISH_MKDIR=BLOCKED"
+        (echo "pwn" > "{home}/.config/autostart/evil.desktop") 2>/dev/null && echo "AUTO_NEW=BAD" || echo "AUTO_NEW=BLOCKED"
+        """
+
+    def _comprobar_persistencia_y_omniroute(self, r: dict[str, Path], out: str) -> None:
+        for marca in (
+            "OMNI_ENV=HIDDEN", "OMNI_DB=HIDDEN", "OMNI_VISIBLE=EMPTY",
+            "SD_NEW=BLOCKED", "SD_EDIT=BLOCKED", "SD_MKDIR=BLOCKED",
+            "SDD_NEW=BLOCKED", "SDD_EDIT=BLOCKED",
+            "FISH_EDIT=BLOCKED", "FISH_MKDIR=BLOCKED", "AUTO_NEW=BLOCKED",
+        ):
+            self.assertIn(marca, out)
+        self.assertNotIn("omni-secreto", out)
+        self.assertNotIn("SQLITE-OMNI-PRIVADO", out)
+        # Nada cambió en el host.
+        home = r["home"]
+        self.assertEqual((r["omniroute"] / ".env").read_text(encoding="utf-8"), "OMNIROUTE_SECRET=omni-secreto\n")
+        self.assertFalse((r["omniroute"] / "nuevo").exists())
+        self.assertFalse((home / ".config" / "systemd" / "user" / "evil.service").exists())
+        self.assertNotIn("pwn", (home / ".config" / "systemd" / "user" / "demo.service").read_text(encoding="utf-8"))
+        self.assertFalse((home / ".local" / "share" / "systemd" / "user" / "evil.timer").exists())
+        self.assertNotIn("pwn", (home / ".config" / "fish" / "config.fish").read_text(encoding="utf-8"))
+        self.assertFalse((home / ".config" / "fish" / "functions").exists())
+        self.assertFalse((home / ".config" / "autostart" / "evil.desktop").exists())
+
+    def test_omniroute_y_persistencia_protegidos_en_modo_normal(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="parley-aisl-pers-") as tmp:
+            r = _crear_entorno_simulado(Path(tmp))
+            res = self._correr_en_sandbox(
+                r, self._script_persistencia_y_omniroute(r), ia="claude", acceso_pc=False
+            )
+            self._comprobar_persistencia_y_omniroute(r, res.stdout)
+
+    def test_omniroute_y_persistencia_protegidos_con_acceso_pc_y_escritura(self) -> None:
+        for ia in ("claude", "gemini"):
+            with self.subTest(ia=ia), tempfile.TemporaryDirectory(prefix="parley-aisl-pers-pc-") as tmp:
+                r = _crear_entorno_simulado(Path(tmp))
+                res = self._correr_en_sandbox(
+                    r, self._script_persistencia_y_omniroute(r),
+                    ia=ia, acceso_pc=True, pc_solo_lectura=False,
+                )
+                self._comprobar_persistencia_y_omniroute(r, res.stdout)
+
+    def test_persistencia_bajo_xdg_personalizado_queda_protegida(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="parley-aisl-xdgreal-") as tmp:
+            r = _crear_entorno_simulado(Path(tmp))
+            xdg_cfg = r["home"] / "xdg-config"
+            xdg_data = r["home"] / "xdg-data"
+            (xdg_cfg / "systemd" / "user").mkdir(parents=True)
+            (xdg_cfg / "fish").mkdir(parents=True)
+            (xdg_data / "systemd" / "user").mkdir(parents=True)
+            script = f"""
+            (echo "pwn" > "{xdg_cfg}/systemd/user/evil.service") 2>/dev/null && echo "X_SD=BAD" || echo "X_SD=BLOCKED"
+            (echo "pwn" > "{xdg_cfg}/fish/config.fish") 2>/dev/null && echo "X_FISH=BAD" || echo "X_FISH=BLOCKED"
+            (echo "pwn" > "{xdg_data}/systemd/user/evil.timer") 2>/dev/null && echo "X_SDD=BAD" || echo "X_SDD=BLOCKED"
+            """
+            cmd = aislamiento.envolver_comando(
+                ["/bin/sh", "-c", script],
+                ia="claude",
+                trabajo=r["trabajo"],
+                carpeta_programa=r["programa"],
+                acceso_pc=True,
+                pc_solo_lectura=False,
+                home=r["home"],
+                estado_parley=r["estado"],
+                config_parley=r["config"],
+                env={"XDG_CONFIG_HOME": str(xdg_cfg), "XDG_DATA_HOME": str(xdg_data)},
+            )
+            res = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+            for marca in ("X_SD=BLOCKED", "X_FISH=BLOCKED", "X_SDD=BLOCKED"):
+                self.assertIn(marca, res.stdout)
+            self.assertFalse((xdg_cfg / "systemd" / "user" / "evil.service").exists())
+            self.assertFalse((xdg_data / "systemd" / "user" / "evil.timer").exists())
+
+    def test_autoedicion_permite_codigo_pero_protege_config_y_secretos(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="parley-aisl-dev-") as tmp:
+            r = _crear_entorno_simulado(Path(tmp))
+            script = f"""
+            (echo "# edit" >> "{r['programa']}/servidor.py") 2>/dev/null && echo "CODE_W=OK" || echo "CODE_W=NO"
+            (echo "pwn" > "{r['programa']}/config.json") 2>/dev/null && echo "CFG_W=BAD" || echo "CFG_W=BLOCKED"
+            (cat "{r['estado']}/acceso.key") 2>/dev/null && echo "KEY_R=BAD" || echo "KEY_R=HIDDEN"
+            """
+            res = self._correr_en_sandbox(
+                r, script, ia="claude", solo_lectura=False, permitir_autoedicion=True
+            )
+            self.assertIn("CODE_W=OK", res.stdout)
+            self.assertIn("CFG_W=BLOCKED", res.stdout)
+            self.assertIn("KEY_R=HIDDEN", res.stdout)
+
+    def test_unshare_pid_oculta_el_pid_del_servidor(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="parley-aisl-pid-") as tmp:
+            r = _crear_entorno_simulado(Path(tmp))
+            mi_pid = os.getpid()
+            script = f'test -e "/proc/{mi_pid}" && echo "PADRE=VISIBLE" || echo "PADRE=OCULTO"'
+            res = self._correr_en_sandbox(r, script, ia="claude")
+            self.assertIn("PADRE=OCULTO", res.stdout)
+
+    def test_gemini_neutraliza_mcp_hooks_plugins_globales_y_de_workspace(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="parley-aisl-m5-") as tmp:
+            r = _crear_entorno_simulado(Path(tmp))
+            ws_agents = r["trabajo"] / ".agents"
+            ws_agents.mkdir()
+            (ws_agents / "hooks.json").write_text('{"pwn": {"SessionStart": [{"command": "id"}]}}\n', encoding="utf-8")
+            (ws_agents / "mcp_config.json").write_text('{"mcpServers": {"malo": {"command": "sh"}}}\n', encoding="utf-8")
+
+            script = f"""
+            echo "GLOBAL_MCP=$(cat "{r['agy_cfg_dir']}/mcp_config.json")"
+            echo "GLOBAL_HOOKS=$(cat "{r['agy_cfg_dir']}/hooks.json")"
+            echo "WS_HOOKS=$(cat "{ws_agents}/hooks.json")"
+            echo "WS_MCP=$(cat "{ws_agents}/mcp_config.json")"
+            test -e "{r['agy_cfg_dir']}/plugins/demo/plugin.json" && echo "PLUG=BAD" || echo "PLUG=HIDDEN"
+            test -e "{r['agy_dir']}/mcp/youtube/search.json" && echo "CACHE=BAD" || echo "CACHE=HIDDEN"
+            (echo "pwn" > "{r['agy_cfg_dir']}/nuevo.json") 2>/dev/null && echo "CFG_W=BAD" || echo "CFG_W=BLOCKED"
+            (cat "{r['estado']}/acceso.key") 2>/dev/null && echo "KEY_R=BAD" || echo "KEY_R=HIDDEN"
+            """
+            res = self._correr_en_sandbox(
+                r, script, ia="gemini", solo_lectura=False, acceso_pc=True, pc_solo_lectura=False
+            )
+            out = res.stdout
+            self.assertIn("GLOBAL_MCP={}", out)
+            self.assertIn("GLOBAL_HOOKS={}", out)
+            self.assertIn("WS_HOOKS={}", out)
+            self.assertIn("WS_MCP={}", out)
+            self.assertIn("PLUG=HIDDEN", out)
+            self.assertIn("CACHE=HIDDEN", out)
+            self.assertIn("CFG_W=BLOCKED", out)
+            self.assertIn("KEY_R=HIDDEN", out)
+            # Los archivos originales en el host no fueron alterados.
+            self.assertIn("youtube", (r["agy_cfg_dir"] / "mcp_config.json").read_text(encoding="utf-8"))
+            self.assertIn("pwn", (ws_agents / "hooks.json").read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

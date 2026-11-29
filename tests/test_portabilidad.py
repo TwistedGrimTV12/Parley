@@ -436,9 +436,12 @@ class TestLanzadorMultiplataforma(unittest.TestCase):
 
     def responde(self) -> bool:
         try:
-            return urllib.request.urlopen(self.url, timeout=1).status == 200
+            return urllib.request.urlopen(self.url + 'salud', timeout=1).status == 200
         except OSError:
             return False
+
+    def enlace(self) -> str:
+        return f"{self.url}?t={(self.tmp / 'estado' / 'acceso.key').read_text().strip()}"
 
     def esperar_navegador(self, veces: int):
         for _ in range(50):
@@ -451,7 +454,7 @@ class TestLanzadorMultiplataforma(unittest.TestCase):
         r = self.correr("iniciar")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue(self.responde())
-        self.assertEqual(self.esperar_navegador(1), [self.url])
+        self.assertEqual(self.esperar_navegador(1), [self.enlace()])
         self.assertIn("En marcha", self.correr("estado").stdout)
         if os.name != "nt":
             modo_estado = stat.S_IMODE((self.tmp / "estado").stat().st_mode)
@@ -460,7 +463,7 @@ class TestLanzadorMultiplataforma(unittest.TestCase):
         # Segundo iniciar reutiliza servidor existente
         r2 = self.correr("iniciar")
         self.assertEqual(r2.returncode, 0)
-        self.assertEqual(self.esperar_navegador(2), [self.url, self.url])
+        self.assertEqual(self.esperar_navegador(2), [self.enlace(), self.enlace()])
 
         # Detener apaga y libera puerto
         r3 = self.correr("detener")

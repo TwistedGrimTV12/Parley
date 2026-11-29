@@ -1,5 +1,66 @@
 # Auditoría de seguridad — Parley (noviembre 2026)
 
+## Actualización de Gemini (2026-11-28): M-5 mitigado (MCP, hooks y configuración heredada de las CLI)
+
+Cambios locales sin commit ni reinicio del servidor activo.
+
+- **Claude (`claude 2.1.332`, `servidor.py:responder_claude`)**:
+  - Se añadieron `--strict-mcp-config`, `--no-chrome` y `--settings '{"disableAllHooks":true}'` junto a `--setting-sources user`.
+  - Comprobado contra `claude` real montando un `settings.json` simulado con `SessionStart` hook, `permissions.allow: ["Bash(*)", "Edit", "Write"]` y MCPs: pasó de 60+ servidores MCP (usuario, plugins y conectores `claude.ai`) y hook ejecutado a **0 servidores MCP** y **0 hooks ejecutados**, conservando las 160 skills del usuario y plugins.
+  - Se cerró además un hueco de solo lectura: cuando el usuario desactiva «Claude puede editar» (`claude_puede_editar=False`, sin rol y sin `sin_permisos`), ahora también recibe `--permission-mode plan --disallowedTools Edit Write NotebookEdit Bash PowerShell`. Comprobado en vivo: `--disallowedTools` vence a `permissions.allow: ["Bash(*)"]` en `settings.json`.
+- **Codex (`codex-cli 0.172.0`, `servidor.py:responder_codex`)**:
+  - Se añadieron `--ignore-user-config`, `--ignore-rules` y `--disable hooks --disable plugins --disable apps`.
+  - Comprobado offline con `bwrap --unshare-net` y un `config.toml` sintácticamente inválido: Codex ignoró `config.toml` sin error de parseo (evitando heredar `mcp_servers`, `approval_policy`, `sandbox_mode` ni proyectos `trusted` que cargarían `.codex/config.toml` del repo) y conservó la lectura de `auth.json`.
+- **Gemini (`agy 1.5.19`, `servidor.py:responder_gemini` + `aislamiento.py`)**:
+  - En `servidor.py`: `--settings '{"permissions":{"allow":[]}}'` en todos los turnos salvo `sin_permisos` fuera de solo lectura, para no heredar reglas `allow` globales.
+  - En `aislamiento.py` (Linux con `bwrap`): se añadió `~/.gemini/config` a `_CONFIGS_CLI_PROTEGIDOS` (solo lectura incluso con `acceso_pc`) y, para `ia="gemini"`, se neutralizan con `{}` en solo lectura `~/.gemini/config/mcp_config.json`, `~/.gemini/config/hooks.json` y los `mcp_config.json`/`hooks.json` de `.agents`/`.agent`/`_agents`/`_agent` en `TRABAJO`, ocultando además `~/.gemini/config/plugins` y `~/.gemini/antigravity-cli/mcp` con `--tmpfs`.
+  - Comprobado en vivo con `agy mcp list` y un turno real de `agy --mode plan`: respondió `SUCCESS` confirmando **0 servidores MCP** (antes heredaba `youtube`).
+- **Qué sigue abierto de M-5**:
+  - En **Windows** (sin `bwrap`), `agy` no ofrece un flag equivalente a `--strict-mcp-config`, por lo que los MCPs/hooks globales de `~/.gemini/config` seguirían heredándose allí. Claude y Codex sí quedan cubiertos en Windows por sus flags de CLI.
+  - En **Claude con edición activa** (`claude_puede_editar=True`), `acceptEdits` mantiene `--setting-sources user` para no perder las skills; si el usuario tenía reglas `permissions.allow` en `~/.claude/settings.json`, esas reglas siguen aplicando en turnos de edición (no en solo lectura, donde `--disallowedTools` las bloquea).
+- **M-5 pasa a cerrado en Linux y mitigado en Windows (salvo MCP/hooks globales de `agy`).**
+
+## Actualización de Claude (2026-11-28): A-1 verificado con agy real y API local protegida (M-1)
+
+Cambios locales sin commit. El servidor en marcha no se ha reiniciado: hasta que se reinicie con el lanzador, sigue sirviendo la página sin enlace.
+
+**A-1: comprobación con `agy` real** (carpetas temporales, comandos inofensivos; se borraron después):
+
+| Modo | Leer | Escribir en la carpeta | Ejecutar comandos | Escribir fuera de la carpeta |
+|---|---|---|---|---|
+| `--mode plan` | **No** (agy intentó leer con `cat` y lo denegó) | **No** | **No** | **No** |
+| sin `--mode` (por defecto) | Sí | Sí | **Sí** | **Sí** (`/tmp/...`) |
+| `--sandbox` | Sí | Sí | **Sí** | **Sí**, y `ls ~/.ssh` se ejecutó |
+
+- `--mode plan` bloquea de verdad: es el único freno real. Consecuencia de producto: en `plan`, Gemini **no puede leer archivos**, solo responde con lo que lleva el prompt. Hay que decírselo al usuario (consejo/revisión de Gemini no ve el disco).
+- `--sandbox` **no aísla nada** en esta versión. No debe usarse como protección ni mostrarse como tal.
+- No hay reglas `permissions.allow` en `~/.gemini/antigravity-cli/settings.json`; si una IA con escritura las añade, `plan` podría dejar de bloquear. Eso es parte de A-2.
+- `bwrap` está disponible en esta máquina: una vía posible para el aislamiento real del sistema operativo en Linux (sin resolver para Windows). Sigue pendiente.
+
+**M-1: API local.** `GET /` ya no entrega la clave de sesión a cualquier petición con un `Host` válido.
+- El lanzador (`parley.py` y `chat-ias.sh`) crea un secreto en `<estado>/acceso.key` (0600, carpeta 0700), lo pasa al servidor por `CHAT_IAS_SECRETO` y abre el navegador en `/?t=<secreto>`.
+- El servidor cambia el secreto por una cookie `parley_<puerto>` (`HttpOnly; SameSite=Strict; Path=/`), cuyo valor es un SHA-256 derivado (el secreto no viaja en ella), y redirige a la misma ruta **sin** `t`. Se evita la redirección abierta (`//sitio`) y la inyección de cabeceras en `Location`.
+- Sin la cookie, todas las rutas GET y POST devuelven 403, salvo `/salud` (para el lanzador: `{"ok": true}`, sin datos). Los POST exigen además `X-Chat-Token`, como antes.
+- **Qué cierra:** otro usuario del equipo, un programa o contenedor sin el enlace, y cualquier `curl` a `127.0.0.1:8765`.
+- **Qué no cierra:** un proceso del **mismo usuario** (incluida una IA con shell) puede leer `acceso.key` o el entorno del servidor. A-2 sigue abierto; la barrera real contra las IAs es el aislamiento del sistema operativo.
+- Sigue pendiente de M-1: OmniRoute (`127.0.0.1:20128`) se usa sin comprobar quién escucha.
+
+Verificación: 372 pruebas de Python (OK, 2 omitidas de Windows) y 40 E2E con un solo worker. Nuevas: `AccesoALaPagina` (10 pruebas) y 2 del lanzador.
+
+## Actualización de A-2: aislamiento del sistema operativo (Linux)
+
+2026-11-28, cambios locales sin commit ni reinicio del servidor activo.
+
+- **Qué hace:** cada turno de Claude, Gemini y Codex corre dentro de bubblewrap (`aislamiento.py`, cableado en `servidor.correr` con `ia=` y `solo_lectura=`). Dentro: el sistema de archivos va en solo lectura; solo se escribe en la carpeta de trabajo (si el turno puede editar) y en el directorio de estado de esa CLI; `acceso.key`, `deepseek.key`, el PID y el log de Parley no existen; el programa, `config.json`, las configuraciones de permisos de las tres CLI y los scripts de arranque del shell no se pueden modificar, borrar ni reemplazar; cada CLI no ve las credenciales de las otras; `--unshare-pid` oculta el proceso del servidor.
+- **`solo_lectura`** sale de los permisos y el rol: revisor/consejero/síntesis, o la IA sin su permiso de edición y sin «Sin restricciones». Con `acceso_pc` la carpeta de usuario se puede editar (es lo que pide el usuario), salvo lo protegido arriba.
+- **Claude** se lanza con `--setting-sources user`: un `.claude/settings.json` o `.mcp.json` escrito en la carpeta de trabajo ya no se aplica en el turno siguiente.
+- **Fuga cerrada:** `CHAT_IAS_SECRETO` se retira del entorno del servidor al arrancar (`os.environ.pop`) y `entorno_ias` filtra las variables internas, así que ninguna CLI lo hereda.
+- **Visible para el usuario:** `/estado` incluye `aislamiento` y el panel de permisos dice si está activo o no, y por qué. El panel y el botón de Gemini avisan de que en modo plan no abre archivos.
+- **Qué no cubre:** Windows (sin bwrap: devuelve el comando intacto y el panel lo dice), Linux sin user namespaces, y el desarrollo de Parley desde Parley (necesita `CHAT_IAS_PERMITIR_AUTOEDICION=1` al arrancar, nunca desde `config.json`). Con `acceso_pc` activo, la IA sigue pudiendo leer el resto de la carpeta de usuario.  M-5 (MCP, hooks y reglas heredadas) se trata en la sección siguiente.
+- **A-2 pasa a mitigado en Linux, abierto en Windows.** Sigue siendo bloqueante de venta para Windows.
+
+Verificación: turno real con `claude` y `agy` dentro del sandbox (respondieron «listo»); Codex llegó al servidor pero devolvió el límite de uso de la cuenta, así que su turno completo no está comprobado. 388 pruebas de Python (OK, 2 omitidas) y 42 E2E con un solo worker. Las pruebas del servidor y los E2E usan IAs falsas en `/tmp`, que bwrap oculta, así que corren con `CHAT_IAS_SIN_AISLAMIENTO=1`; el aislamiento real se prueba en `tests/test_aislamiento.py`.
+
 ## Actualización de Codex: mitigaciones posteriores al incidente de cierre de sesión
 
 2026-11-28, cambios locales sin commit ni reinicio del servidor activo. Esta actualización modifica el estado de A-1 y A-2; la auditoría original de abajo se conserva como evidencia histórica.
@@ -169,7 +230,8 @@ Ninguno demostrado de punta a punta. A-1 y A-2 juntos están a un paso de serlo:
   - El rol de solo lectura de Claude bloquea `Edit`, `Write`, `NotebookEdit` y `Bash` (`servidor.py:886`), pero no las herramientas MCP ni las que el usuario tenga permitidas en `settings.json`.
 - **Escenario**: un cliente avanzado ya tiene permitido `Bash(*)` o un MCP de correo o de pagos. Un «revisor» en modo plan, o cualquier turno normal, puede usarlo sin la confirmación que el cliente creía tener.
 - **Corrección**: lanzar con una configuración propia (`--settings`/`--strict-mcp-config` en Claude, `CODEX_HOME` aislado en Codex) que solo herede la sesión, o como mínimo añadir `mcp__*` a `--disallowedTools` en los roles de solo lectura y documentarlo.
-- **Estado**: PLAUSIBLE (depende de cómo la versión instalada de cada CLI combina sus flags y su configuración; no se ejecutaron).
+- **Estado**: CORREGIDO en Linux y verificado por Claude el 2026-11-28 (ver la actualización de Gemini arriba). En Windows queda abierto solo para `agy` (MCP y hooks globales de `~/.gemini/config`), que no ofrece una bandera equivalente a `--strict-mcp-config`. En Claude con edición activa se conservan las reglas `permissions.allow` del usuario.
+- **Verificación independiente (Claude)**: `claude 2.1.332` con un `CLAUDE_CONFIG_DIR` temporal que traía un hook `SessionStart` y un MCP falso. Sin las banderas: se ejecutó el hook y se cargaron 19 MCP (conectores `claude.ai`). Con `--setting-sources user --strict-mcp-config --no-chrome --settings '{"disableAllHooks":true}'`: 0 MCP y el hook no se ejecutó. `agy mcp list` pasa de listar `youtube` a «No MCP servers configured» dentro de bwrap con el comando real de `envolver_comando`. Codex (`0.172.0`) solo se comprobó offline por Gemini: su límite de uso impidió un turno real.
 
 #### M-6 · Windows y Codex: `--sandbox read-only/workspace-write` depende del sandbox de Codex en Windows nativo
 - **Evidencia**: `servidor.py:1063-1070`. En Linux el sandbox lo impone el sistema; en Windows nativo, el sandbox de Codex se ha documentado como experimental o en evolución.

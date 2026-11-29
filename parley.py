@@ -15,6 +15,7 @@ Variables de entorno (compatibles con chat-ias.sh):
 from __future__ import annotations
 
 import os
+import secrets
 import shutil
 import signal
 import socket
@@ -180,9 +181,29 @@ def pid_vivo(pidf: Path, url: str) -> int | None:
         return None
 
 
-def _responde(url: str) -> bool:
+def _secreto_acceso(estado: Path) -> str:
+    """Secreto del enlace de acceso: se crea una vez, en una carpeta y un archivo privados, y se reutiliza
+    mientras exista, para que abrir Parley con el servidor ya en marcha siga funcionando."""
+    archivo = estado / "acceso.key"
     try:
-        with urllib.request.urlopen(url, timeout=0.6) as resp:
+        actual = archivo.read_text(encoding="utf-8").strip()
+        if len(actual) >= 32:
+            return actual
+    except OSError:
+        pass
+    nuevo = secrets.token_urlsafe(32)
+    _escribir_privado(archivo, nuevo + "\n")
+    return nuevo
+
+
+def _enlace(url: str, secreto: str) -> str:
+    return f"{url}?t={secreto}"
+
+
+def _responde(url: str) -> bool:
+    """El servidor contesta en /salud, que no pide el enlace secreto ni entrega nada."""
+    try:
+        with urllib.request.urlopen(url.rstrip("/") + "/salud", timeout=0.6) as resp:
             return resp.status == 200
     except OSError:
         return False
@@ -256,9 +277,10 @@ def _python_sin_consola() -> str:
     return sys.executable
 
 
-def _entorno_servidor(puerto: int) -> dict[str, str]:
+def _entorno_servidor(puerto: int, secreto: str) -> dict[str, str]:
     env = dict(os.environ)
     env["CHAT_IAS_PUERTO"] = str(puerto)
+    env["CHAT_IAS_SECRETO"] = secreto
     if not procesos.es_windows():
         local_bin = str(Path.home() / ".local" / "bin")
         actual = env.get("PATH", "")
@@ -275,9 +297,10 @@ def iniciar() -> int:
     _carpeta_trabajo().mkdir(parents=True, exist_ok=True)
     pidf = estado / "servidor.pid"
     logf = estado / "servidor.log"
+    secreto = _secreto_acceso(estado)
 
     if pid_vivo(pidf, url):
-        abrir_navegador(url)
+        abrir_navegador(_enlace(url, secreto))
         return 0
 
     try:
@@ -299,7 +322,7 @@ def iniciar() -> int:
             proc = subprocess.Popen(
                 [_python_sin_consola(), str(RAIZ / "servidor.py")],
                 cwd=str(RAIZ),
-                env=_entorno_servidor(puerto),
+                env=_entorno_servidor(puerto, secreto),
                 stdin=subprocess.DEVNULL,
                 stdout=log_handle,
                 stderr=log_handle,
@@ -328,7 +351,7 @@ def iniciar() -> int:
             pass
         return 1
 
-    abrir_navegador(url)
+    abrir_navegador(_enlace(url, secreto))
     return 0
 
 

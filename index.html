@@ -133,6 +133,8 @@
       <label class="interruptor"><input type="checkbox" id="codex_puede_editar"><span></span> Codex puede crear y editar archivos sin preguntarme</label>
       <label class="interruptor"><input type="checkbox" id="acceso_pc"><span></span> Las IAs con herramientas ven toda mi carpeta de usuario</label>
       <label class="interruptor peligro"><input type="checkbox" id="sin_permisos"><span></span> ⚠️ Sin restricciones: pueden ejecutar cualquier comando en mi PC</label>
+      <p class="aj-ayuda" id="aviso-gemini-plan" hidden></p>
+      <p class="aj-ayuda" id="aviso-aislamiento" hidden></p>
     </section>
 
     <section class="aj-recursos">
@@ -262,7 +264,7 @@
     </div>
     <div id="barra-modelos">
       <button class="modelo-rapido" type="button" data-ia="claude" title="Cambiar el modelo de Claude"><span class="mr-punto claude"></span>Claude · <span id="mr-claude">por defecto</span> ▾</button>
-      <button class="modelo-rapido" type="button" data-ia="gemini" title="Cambiar el modelo de Gemini"><span class="mr-punto gemini"></span>Gemini · <span id="mr-gemini">por defecto</span> ▾</button>
+      <button class="modelo-rapido" type="button" data-ia="gemini" title="Cambiar el modelo de Gemini"><span class="mr-punto gemini"></span>Gemini · <span id="mr-gemini">por defecto</span><span id="mr-gemini-plan" hidden> 🔒</span> ▾</button>
       <button class="modelo-rapido" type="button" data-ia="codex" title="Cambiar el modelo de Codex"><span class="mr-punto codex"></span><span id="mr-codex">Codex · por defecto</span> ▾</button>
       <button class="modelo-rapido" type="button" data-ia="deepseek" title="Ajustar razonamiento de OpenRouter free"><span class="mr-punto deepseek"></span><span id="mr-deepseek">OpenRouter free</span> ▾</button>
       <button class="modelo-rapido" type="button" data-ia="aistudio" title="Cambiar modelo de Gemini AI Studio"><span class="mr-punto aistudio"></span><span id="mr-aistudio">AI Studio</span> ▾</button>

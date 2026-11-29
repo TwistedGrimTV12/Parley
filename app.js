@@ -2066,7 +2066,33 @@ function pintarEstado(d) {
       : "OmniRoute no responde en http://127.0.0.1:20128";
   $("estado").innerHTML = `Claude ${ok(d.claude)} · Gemini ${ok(d.gemini)} · Codex <span title="${codexTip}">${ok(d.codex)}</span> · OpenRouter free <span title="${dsTip}">${ok(d.deepseek)}</span> · AI Studio <span title="${asTip}">${ok(d.aistudio)}</span> · ${SKILLS.length} skills`;
   aplicarEstadoIAs(d.codex, d.deepseek, d.aistudio);
+  AISLAMIENTO = d.aislamiento || null;
+  pintarAvisosPermisos();
 }
+// Avisos del panel de permisos: Gemini en modo plan no abre archivos, y qué aislamiento del sistema hay activo.
+let AISLAMIENTO = null;
+function pintarAvisosPermisos() {
+  const enPlan = !$("gemini_puede_editar").checked && !$("sin_permisos").checked;
+  const avisoPlan = $("aviso-gemini-plan");
+  avisoPlan.hidden = !enPlan;
+  avisoPlan.textContent = enPlan
+    ? "🔒 Gemini está en modo plan: solo ve lo que va escrito en el chat. No puede abrir archivos de tu carpeta ni ejecutar nada, así que si le pides que revise un archivo, pégaselo en el mensaje (o activa «Gemini puede editar»)."
+    : "";
+  const marca = $("mr-gemini-plan");
+  marca.hidden = !enPlan;
+  const boton = marca.closest(".modelo-rapido");
+  boton.title = enPlan
+    ? "Cambiar el modelo de Gemini. Modo plan: solo ve lo que va en el chat, no abre archivos."
+    : "Cambiar el modelo de Gemini";
+  const aisl = $("aviso-aislamiento");
+  aisl.hidden = !AISLAMIENTO;
+  if (AISLAMIENTO) {
+    aisl.textContent = AISLAMIENTO.activo
+      ? "🛡️ Aislamiento del sistema activo: aunque una IA ejecute comandos, no puede leer los secretos de Parley ni cambiar el programa ni los permisos de las CLI."
+      : `⚠️ Sin aislamiento del sistema (${AISLAMIENTO.motivo || "no disponible"}). Los permisos de arriba dependen solo del sandbox de cada CLI.`;
+  }
+}
+["gemini_puede_editar", "sin_permisos"].forEach(id => $(id).addEventListener("change", pintarAvisosPermisos));
 function refrescarEstado() {
   return fetch("/estado", { headers: CLAVE }).then(r => r.json()).then(d => { pintarEstado(d); return d; }).catch(() => null);
 }
@@ -2098,6 +2124,7 @@ fetch("/skills", { headers: CLAVE }).then(r => r.json()).then(d => { SKILLS = d.
     if (d.uso) TODAS_IAS.forEach(ia => pintarUso(ia, d.uso[ia]));
     pintarTiempos();
     CASILLAS.forEach(id => $(id).checked = !!d.config[id]);
+    pintarAvisosPermisos();
     // Ventana nueva: chat vacío. Recarga: vuelve la conversación que tenía esta ventana.
     let guardada = null;
     try { guardada = sessionStorage.getItem("conv"); } catch {}

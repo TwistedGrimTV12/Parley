@@ -1,0 +1,116 @@
+name: Windows (pruebas e instalador)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas-windows:
+    name: Pruebas en Windows 11 / Server
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validar sintaxis de scripts PowerShell
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          foreach ($archivo in @("instalar.ps1", "empaquetado/windows/construir.ps1")) {
+            $tokens = $null
+            $errores = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              (Resolve-Path $archivo).Path,
+              [ref]$tokens,
+              [ref]$errores
+            ) | Out-Null
+            if ($errores -and $errores.Count -gt 0) {
+              $errores | ForEach-Object { Write-Error "${archivo}:$($_.Extent.StartLineNumber): $($_.Message)" }
+              exit 1
+            }
+            Write-Host "Sintaxis OK: $archivo"
+          }
+
+      - name: Ejecutar pruebas de Python en Windows
+        run: python -m unittest discover -s tests -v
+
+  empaquetado-windows:
+    name: Construir y verificar instalador .exe
+    needs: pruebas-windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Asegurar Inno Setup 6 (ISCC.exe)
+        shell: pwsh
+        run: |
+          $iscc = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue
+          $rutas = @(
+            (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
+            (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
+          )
+          $encontrado = $iscc -or ($rutas | Where-Object { Test-Path $_ })
+          if (-not $encontrado) {
+            choco install innosetup --no-progress -y
+          }
+
+      - name: Construir staging con Python embebido e instalador .exe
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File empaquetado/windows/construir.ps1 -CompilarInstalador
+
+      - name: Probar instalación y desinstalación silenciosa del .exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = (Get-Content VERSION -Raw).Trim()
+          $exe = Join-Path "empaquetado\windows\salida" "Parley-Setup-$version.exe"
+          $shaFile = "$exe.sha256"
+
+          if (-not (Test-Path $exe)) { throw "Falta $exe" }
+          if (-not (Test-Path $shaFile)) { throw "Falta $shaFile" }
+
+          $esperado = ((Get-Content $shaFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $esperado) { throw "SHA-256 no coincide: $actual != $esperado" }
+
+          # Instalación por usuario en %LOCALAPPDATA%\Programs\Parley
+          $proc = Start-Process -FilePath $exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "El instalador falló con código $($proc.ExitCode)" }
+
+          $dirInst = Join-Path $env:LOCALAPPDATA "Programs\Parley"
+          $cmd = Join-Path $dirInst "parley.cmd"
+          $pyw = Join-Path $dirInst "python\pythonw.exe"
+          $unins = Join-Path $dirInst "unins000.exe"
+
+          foreach ($ruta in @($cmd, $pyw, $unins)) {
+            if (-not (Test-Path $ruta)) { throw "Falta archivo tras instalar: $ruta" }
+          }
+
+          $env:CHAT_IAS_SIN_AVISOS = "1"
+          & $cmd diagnostico
+          if ($LASTEXITCODE -ne 0) { throw "parley.cmd diagnostico falló tras instalar ($LASTEXITCODE)" }
+
+          # Desinstalación limpia
+          $uproc = Start-Process -FilePath $unins -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($uproc.ExitCode -ne 0) { throw "El desinstalador falló con código $($uproc.ExitCode)" }
+          Start-Sleep -Seconds 2
+          if (Test-Path $cmd) { throw "parley.cmd siguió existiendo tras desinstalar" }
+          Write-Host "Instalación, diagnóstico y desinstalación silenciosa verificados OK."
+
+      - name: Subir instalador .exe y SHA-256
+        uses: actions/upload-artifact@v4
+        with:
+          name: parley-windows-installer
+          path: |
+            empaquetado/windows/salida/Parley-Setup-*.exe
+            empaquetado/windows/salida/Parley-Setup-*.exe.sha256
+          retention-days: 14

@@ -35,7 +35,8 @@ pid_vivo() {
 }
 
 responde() {
-  python3 -c "import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=0.5)" "$URL" >/dev/null 2>&1
+  # /salud contesta sin pedir el enlace secreto y sin entregar nada
+  python3 -c "import sys, urllib.request; urllib.request.urlopen(sys.argv[1] + 'salud', timeout=0.5)" "$URL" >/dev/null 2>&1
 }
 
 puerto_ocupado() {
@@ -49,18 +50,30 @@ navegador() {
   done
 }
 
+# Secreto del enlace de acceso: se crea una vez (archivo privado) y se reutiliza mientras exista.
+secreto() {
+  ARCHIVO_SECRETO=$ESTADO/acceso.key
+  if [ -r "$ARCHIVO_SECRETO" ] && [ "$(wc -c <"$ARCHIVO_SECRETO")" -ge 32 ]; then
+    SECRETO=$(cat "$ARCHIVO_SECRETO")
+  else
+    SECRETO=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
+    (umask 077; printf '%s\n' "$SECRETO" >"$ARCHIVO_SECRETO")
+  fi
+}
+
 abrir() {
   n=$(navegador)
-  if [ -z "$n" ]; then avisar "Abre $URL en tu navegador."; return; fi
+  if [ -z "$n" ]; then avisar "Abre $URL?t=$SECRETO en tu navegador."; return; fi
   # Brave y Chromium lo abren como app: ventana propia, sin pestañas ni barra de direcciones.
   case $(basename "$n") in
-    brave* | chromium* | google-chrome* | vivaldi* | microsoft-edge*) setsid "$n" "--app=$URL" >/dev/null 2>&1 </dev/null & ;;
-    *) setsid "$n" "$URL" >/dev/null 2>&1 </dev/null & ;;
+    brave* | chromium* | google-chrome* | vivaldi* | microsoft-edge*) setsid "$n" "--app=$URL?t=$SECRETO" >/dev/null 2>&1 </dev/null & ;;
+    *) setsid "$n" "$URL?t=$SECRETO" >/dev/null 2>&1 </dev/null & ;;
   esac
 }
 
 iniciar() {
-  mkdir -p "$ESTADO"
+  mkdir -p "$ESTADO" && chmod 700 "$ESTADO" 2>/dev/null
+  secreto
   if pid_vivo; then abrir; return 0; fi
   rm -f "$PIDF"
   if puerto_ocupado; then
@@ -69,7 +82,7 @@ iniciar() {
   fi
   cd "$RAIZ" || return 1
   # setsid: grupo de procesos propio, para poder apagar luego el servidor y las IAs que haya lanzado.
-  setsid python3 "$RAIZ/servidor.py" >>"$LOG" 2>&1 </dev/null &
+  CHAT_IAS_SECRETO="$SECRETO" setsid python3 "$RAIZ/servidor.py" >>"$LOG" 2>&1 </dev/null &
   echo $! >"$PIDF"
   i=0
   while [ $i -lt 100 ]; do

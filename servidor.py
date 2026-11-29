@@ -16,6 +16,7 @@ Novedades:
 """
 
 import base64
+import hashlib
 from contextlib import nullcontext
 from datetime import datetime
 import binascii
@@ -37,13 +38,14 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, quote, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
 import importar_web  # noqa: E402  (junto a este archivo)
 import documentos  # noqa: E402
 import procesos  # noqa: E402
 import recursos  # noqa: E402
 import actualizador  # noqa: E402
+import aislamiento  # noqa: E402
 import instalador_ias  # noqa: E402
 
 PUERTO = int(os.environ.get("CHAT_IAS_PUERTO", "8765"))
@@ -60,6 +62,13 @@ MAX_ADJUNTO = 200 * 1024 * 1024   # bytes máximos de un archivo adjunto (llega 
 # Clave nueva en cada arranque. Va dentro de la página y el servidor la exige en cada petición:
 # sin ella, cualquier web abierta en el navegador podría escribir en el chat y lanzar a las IAs.
 CLAVE = secrets.token_urlsafe(32)
+# Secreto de acceso a la página. Quien abre Parley (el lanzador) lo recibe por el entorno y lo lleva en
+# el enlace (/?t=...); el servidor lo cambia por una cookie y quita el secreto de la URL. Sin él, la
+# página con CLAVE no se sirve: otro usuario del equipo o un programa sin el enlace no la obtiene
+# con un simple GET a 127.0.0.1. No protege de un proceso del mismo usuario que lea los archivos
+# del lanzador (ver docs/AUDITORIA-SEGURIDAD-2026-11.md, M-1 y A-2).
+# pop (no get): el secreto no debe quedar en el entorno que heredan las CLI de IA.
+SECRETO_ACCESO = os.environ.pop("CHAT_IAS_SECRETO", None) or secrets.token_urlsafe(32)
 
 CONFIG_INICIAL = {
     "claude_modelo": "",         # vacío = el modelo por defecto de tu cuenta
@@ -832,7 +841,7 @@ def entorno_ias(config=None):
     (si está instalado) inyecta al arrancar «lo último que se hizo en esta carpeta»: era lo que mezclaba
     temas entre conversaciones (y añadía ~9 000 tokens por mensaje). Se excluye solo para estos procesos;
     la configuración global de claude-mem no se toca."""
-    entorno = dict(os.environ)
+    entorno = aislamiento.limpiar_entorno(os.environ)   # sin el secreto de acceso ni otras variables internas
     propias = ajustes_claude_mem()
     nuestra = f"{TRABAJO}/**"
     entorno["CLAUDE_MEM_EXCLUDED_PROJECTS"] = f"{propias},{nuestra}" if propias.strip() else nuestra
@@ -840,9 +849,19 @@ def entorno_ias(config=None):
     return entorno
 
 
-def correr(comando, entrada, enviar, interpretar_linea, avisos=None, marcha=None):
+def aislar(comando, ia, config, solo_lectura):
+    """Envuelve el comando de una CLI de IA en bubblewrap (Linux) para que, aunque la IA tenga shell, no pueda
+    leer los secretos de Parley, cambiar el programa ni las configuraciones de permisos de las CLI (A-2).
+    Sin bwrap (o en Windows) devuelve el comando intacto; /estado informa de qué hay activo."""
+    return aislamiento.envolver_comando(
+        comando, ia=ia, trabajo=TRABAJO, carpeta_programa=CARPETA, solo_lectura=solo_lectura,
+        acceso_pc=bool(config.get("acceso_pc")), pc_solo_lectura=False, home=HOME)
+
+
+def correr(comando, entrada, enviar, interpretar_linea, avisos=None, marcha=None, ia=None, solo_lectura=False):
     """Lanza el proceso y va pasando cada línea de salida a interpretar_linea.
-    Si se pasa la lista avisos, se le agrega lo que el programa escribió en stderr aunque terminara bien."""
+    Si se pasa la lista avisos, se le agrega lo que el programa escribió en stderr aunque terminara bien.
+    Con `ia` ("claude", "gemini", "codex") el proceso corre aislado por el sistema operativo (ver aislar)."""
     TRABAJO.mkdir(parents=True, exist_ok=True)
     config = leer_config()
     perfil_rec = config.get("recursos")
@@ -850,6 +869,8 @@ def correr(comando, entrada, enviar, interpretar_linea, avisos=None, marcha=None
         comando = procesos.resolver_comando_seguro(list(comando))
     except procesos.ErrorComandoInseguro as e:
         return str(e)
+    if ia:
+        comando = aislar(comando, ia, config, solo_lectura)
     # nice/ionice delante del comando en POSIX (no preexec_fn: con hilos puede bloquearse); en Windows, creationflags
     comando = recursos.prefijo_prioridad(perfil_rec) + comando
     extra_popen = procesos.kwargs_subproceso(extra_flags=recursos.creationflags_prioridad(perfil_rec))
@@ -904,20 +925,37 @@ def correr(comando, entrada, enviar, interpretar_linea, avisos=None, marcha=None
     return None
 
 
+CLAUDE_HERRAMIENTAS_SOLO_LECTURA = ("Edit", "Write", "NotebookEdit", "Bash", "PowerShell")
+CLAUDE_AJUSTES_M5 = '{"disableAllHooks":true}'
+GEMINI_AJUSTES_M5 = '{"permissions":{"allow":[]}}'
+
+
 def responder_claude(config, enviar, mensajes, marcha=None, proyecto=None, rol=None, equipo=None):
     comando = [CLAUDE, "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
     if config.get("claude_modelo"):
         comando += ["--model", config["claude_modelo"]]
     if config.get("claude_esfuerzo"):
         comando += ["--effort", config["claude_esfuerzo"]]
-    if rol in ROLES_SOLO_LECTURA:      # revisor / consejo: solo lectura de verdad (ni Edit/Write ni Bash)
-        comando += ["--permission-mode", "plan", "--disallowedTools", "Edit", "Write", "NotebookEdit", "Bash"]
+    solo_lectura = rol in ROLES_SOLO_LECTURA or not (config.get("sin_permisos") or config.get("claude_puede_editar"))
+    if solo_lectura:      # revisor / consejo / edición desactivada: vence incluso a permissions.allow del usuario
+        comando += ["--permission-mode", "plan", "--disallowedTools", *CLAUDE_HERRAMIENTAS_SOLO_LECTURA]
     elif config.get("sin_permisos"):
         comando += ["--dangerously-skip-permissions"]
     elif config.get("claude_puede_editar"):
         comando += ["--permission-mode", "acceptEdits"]
     if config.get("acceso_pc"):
         comando += ["--add-dir", str(HOME)]
+    # A-2 / M-5:
+    # - --setting-sources user: ignora .claude/settings.json y .mcp.json del proyecto, conservando las skills.
+    # - --strict-mcp-config (sin --mcp-config): bloquea TODOS los MCPs (usuario, plugins y conectores claude.ai).
+    # - --no-chrome: evita heredar automatización de Chrome.
+    # - --settings {"disableAllHooks":true}: desactiva hooks de usuario y de plugins.
+    comando += [
+        "--setting-sources", "user",
+        "--strict-mcp-config",
+        "--no-chrome",
+        "--settings", CLAUDE_AJUSTES_M5,
+    ]
 
     estado = {"texto": "", "vio_delta": False, "tras_herramienta": False, "final": None}
 
@@ -979,7 +1017,8 @@ def responder_claude(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
             if ev.get("is_error"):
                 estado["error"] = ev.get("result") or "error desconocido"
 
-    error = correr(comando, armar_prompt("Claude", config, mensajes, proyecto, rol, equipo), enviar, interpretar, marcha=marcha)
+    error = correr(comando, armar_prompt("Claude", config, mensajes, proyecto, rol, equipo), enviar, interpretar, marcha=marcha,
+                   ia="claude", solo_lectura=solo_lectura)
     if not estado["texto"] and estado["final"]:
         agregar(estado["final"])
     return estado["texto"].strip(), error or estado.get("error"), estado.get("modelo_real")
@@ -990,14 +1029,22 @@ def responder_gemini(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
     if config.get("gemini_modelo"):
         comando += ["--model", config["gemini_modelo"]]
     if rol in ROLES_SOLO_LECTURA:
-        comando += ["--mode", "plan"]   # revisor / consejo: solo lectura de verdad
+        comando += ["--mode", "plan", "--settings", GEMINI_AJUSTES_M5]   # revisor / consejo: solo lectura sin allow heredado
     elif config.get("sin_permisos"):
         comando += ["--dangerously-skip-permissions"]
     elif not config.get("gemini_puede_editar"):
-        comando += ["--mode", "plan"]   # solo lectura
-    # Ojo: NO usar "--mode accept-edits". En modo -p agy niega en silencio cualquier comando
-    # ("headless mode cannot prompt") y Gemini termina sin responder. El modo por defecto ya
-    # deja crear/editar archivos y ejecutar comandos.
+        comando += ["--mode", "plan", "--settings", GEMINI_AJUSTES_M5]   # solo lectura sin allow heredado
+    else:
+        comando += ["--settings", GEMINI_AJUSTES_M5]                     # no heredar permissions.allow globales (M-5)
+    # Medido con agy real (2026-11-28, carpeta temporal):
+    #  - "--mode plan": deniega TODA herramienta (comandos, escribir y también leer archivos con
+    #    cat); Gemini solo responde con lo que va en el prompt. Es el único freno real.
+    #  - sin "--mode" (modo por defecto): ejecuta comandos y escribe archivos FUERA de la carpeta
+    #    de trabajo. Por eso solo se usa si el usuario activa «Gemini puede editar».
+    #  - "--sandbox": NO aísla (escribió fuera de la carpeta y ejecutó `ls ~/.ssh`). No usarlo como
+    #    protección ni presentarlo como tal.
+    #  - NO usar "--mode accept-edits": en modo -p agy niega en silencio cualquier comando
+    #    ("headless mode cannot prompt") y Gemini termina sin responder.
     if config.get("acceso_pc"):
         comando += ["--add-dir", str(HOME)]
     # stream-json en entrada y salida: el prompt entra por stdin (evita el límite de 32 KB en Windows)
@@ -1068,7 +1115,9 @@ def responder_gemini(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
                 estado["error"] = r.get("error") or f"agy terminó con estado {r.get('status')}"
 
     avisos = []
-    error = correr(comando, entrada_ndjson, enviar, interpretar, avisos, marcha=marcha)
+    solo_lectura = rol in ROLES_SOLO_LECTURA or not (config.get("sin_permisos") or config.get("gemini_puede_editar"))
+    error = correr(comando, entrada_ndjson, enviar, interpretar, avisos, marcha=marcha,
+                   ia="gemini", solo_lectura=solo_lectura)
     if estado["linea"]:                             # lo que quedó sin salto de línea al final
         (emitir if estado["a_medias"] else procesar_linea)(estado["linea"])
     if not estado["texto"].strip() and estado["final"]:
@@ -1083,7 +1132,15 @@ def responder_gemini(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
 
 def responder_codex(config, enviar, mensajes, marcha=None, proyecto=None, rol=None, equipo=None):
     """Codex CLI (`codex exec --json`): trabaja en TRABAJO con sandbox según permisos y rol."""
-    comando = [CODEX, "exec", "--json", "--ephemeral", "--skip-git-repo-check", "-C", str(TRABAJO)]
+    # M-5: --ignore-user-config ignora ~/.codex/config.toml (MCPs, approval_policy, sandbox_mode y proyectos
+    # trusted que cargarían .codex/config.toml del repo) conservando auth.json; --ignore-rules ignora .rules;
+    # --disable hooks/plugins/apps evita heredar automatizaciones globales o del proyecto.
+    comando = [
+        CODEX, "exec", "--json", "--ephemeral", "--skip-git-repo-check",
+        "--ignore-user-config", "--ignore-rules",
+        "--disable", "hooks", "--disable", "plugins", "--disable", "apps",
+        "-C", str(TRABAJO),
+    ]
     if config.get("codex_modelo"):
         comando += ["-m", config["codex_modelo"]]
     if config.get("codex_esfuerzo"):
@@ -1099,6 +1156,7 @@ def responder_codex(config, enviar, mensajes, marcha=None, proyecto=None, rol=No
     if config.get("acceso_pc") and rol not in ROLES_SOLO_LECTURA:
         comando += ["--add-dir", str(HOME)]
     comando.append("-")
+    solo_lectura = rol in ROLES_SOLO_LECTURA or not (config.get("sin_permisos") or config.get("codex_puede_editar", True))
 
     estado = {"texto": "", "tras_herramienta": False, "error": None, "pasos": set(), "razon": []}
 
@@ -1162,7 +1220,7 @@ def responder_codex(config, enviar, mensajes, marcha=None, proyecto=None, rol=No
 
     avisos = []
     error_proc = correr(comando, armar_prompt("Codex", config, mensajes, proyecto, rol, equipo),
-                        enviar, interpretar, avisos, marcha=marcha)
+                        enviar, interpretar, avisos, marcha=marcha, ia="codex", solo_lectura=solo_lectura)
     if estado["razon"] and marcha is not None:
         marcha["razonamiento"] = "\n\n".join(estado["razon"])
     if error_proc:
@@ -1420,6 +1478,14 @@ def tipo_imagen(datos):
     if datos[:4] == b"RIFF" and datos[8:12] == b"WEBP":
         return ".webp"
     return None
+
+
+def cookie_de_sesion():
+    """(nombre, valor) de la cookie que prueba haber pasado por el enlace del lanzador. El valor deriva
+    del secreto, así que el secreto nunca viaja en ella; el nombre lleva el puerto para que dos
+    Parley en puertos distintos no se pisen la cookie (las cookies no distinguen puertos)."""
+    valor = hashlib.sha256(f"parley-sesion:{SECRETO_ACCESO}".encode("utf-8")).hexdigest()
+    return f"parley_{PUERTO}", valor
 
 
 def ruta_adjunto(nombre):
@@ -2088,6 +2154,33 @@ class Manejador(BaseHTTPRequestHandler):
         que el atacante hace apuntar a 127.0.0.1 para leer el chat desde su web."""
         return self.headers.get("Host", "") in (f"127.0.0.1:{PUERTO}", f"localhost:{PUERTO}")
 
+    def _con_sesion(self):
+        """Trae la cookie que solo da el enlace del lanzador."""
+        nombre, valor = cookie_de_sesion()
+        for trozo in self.headers.get("Cookie", "").split(";"):
+            n, _, v = trozo.strip().partition("=")
+            if n == nombre and secrets.compare_digest(v.encode("utf-8"), valor.encode("utf-8")):
+                return True
+        return False
+
+    def _canjear_secreto(self, ruta, consulta):
+        """Cambia el secreto del enlace por la cookie y redirige a la misma página sin él."""
+        if not secrets.compare_digest(consulta["t"][-1].encode("utf-8"), SECRETO_ACCESO.encode("utf-8")):
+            return self._error(403, "Enlace no válido. Abre Parley desde su icono o con el lanzador.")
+        resto = [(k, v) for k, vs in consulta.items() if k != "t" for v in vs]
+        # Solo rutas del propio servidor: sin «//» (redirección a otro sitio), sin «\\» ni caracteres de
+        # control (inyección de cabeceras). Si algo no cuadra, se vuelve al inicio.
+        if not ruta.startswith("/") or ruta.startswith("//") or any(c in ruta for c in "\\\r\n\x00"):
+            ruta = "/"
+        destino = quote(ruta, safe="/") + ("?" + urlencode(resto) if resto else "")
+        nombre, valor = cookie_de_sesion()
+        self.send_response(302)
+        self.send_header("Location", destino)
+        self.send_header("Set-Cookie", f"{nombre}={valor}; HttpOnly; SameSite=Strict; Path=/")
+        self.send_header("Content-Length", "0")
+        self._cabeceras_seguridad()
+        self.end_headers()
+
     def _autorizado(self):
         """La petición viene de nuestra propia página: trae la clave y, si el navegador dice su origen,
         es el nuestro. Una cabecera propia (X-Chat-Token) además obliga al navegador a pedir permiso
@@ -2127,6 +2220,13 @@ class Manejador(BaseHTTPRequestHandler):
         if not self._host_valido():
             return self._error(403, "Nombre de servidor no permitido.")
         ruta = unquote(self.path.split("?")[0])
+        if ruta == "/salud":      # para el lanzador: dice que hay servidor, sin entregar nada
+            return self._json({"ok": True})
+        consulta = parse_qs(urlsplit(self.path).query)
+        if "t" in consulta:
+            return self._canjear_secreto(ruta, consulta)
+        if not self._con_sesion():
+            return self._error(403, "Abre Parley desde su icono o con el lanzador: esta dirección necesita su enlace.")
         if ruta in ("/", "/index.html"):
             pagina = (CARPETA / "index.html").read_text(encoding="utf-8").replace("__CHAT_TOKEN__", CLAVE)
             self._archivo(CARPETA / "index.html", pagina.encode("utf-8"))
@@ -2186,6 +2286,7 @@ class Manejador(BaseHTTPRequestHandler):
                         "deepseek": omniroute_vivo(),
                         "aistudio": omniroute_vivo() and aistudio_conectado(),
                         "config": leer_config(), "respondiendo": respondiendo(),
+                        "aislamiento": aislamiento.diagnostico(),
                         "uso": {ia: dict(USO[ia]) for ia in ("claude", "gemini", "codex", "deepseek", "aistudio")}})
         elif ruta == "/diagnostico":
             refrescar = "refrescar=1" in self.path
@@ -2301,7 +2402,7 @@ class Manejador(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._host_valido():
             return self._error(403, "Nombre de servidor no permitido.")
-        if not self._autorizado():
+        if not self._con_sesion() or not self._autorizado():
             return self._error(403, "Falta la clave de esta sesión. Recarga la página del chat.")
         ruta = self.path.split("?")[0]
         try:
@@ -2644,7 +2745,7 @@ if __name__ == "__main__":
     print(f"  Antigravity (agy): {'OK - ' + AGY if AGY else 'NO ENCONTRADO'}")
     print(f"  Codex CLI: {'OK - ' + CODEX if CODEX else 'NO ENCONTRADO'}")
     print(f"  Carpeta de trabajo de las IAs: {TRABAJO}")
-    print(f"\nAbre en tu navegador: http://127.0.0.1:{PUERTO}")
+    print(f"\nAbre en tu navegador: http://127.0.0.1:{PUERTO}/?t={SECRETO_ACCESO}")
     cmd_detener = "py parley.py detener" if procesos.es_windows() else "./chat-ias.sh detener"
     print(f"Para apagarlo: {cmd_detener} (o Ctrl + C si lo arrancaste a mano).\n", flush=True)
     signal.signal(signal.SIGTERM, cortar_al_salir)

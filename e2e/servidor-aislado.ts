@@ -1,5 +1,6 @@
 import { test as base, expect } from '@playwright/test';
 import { ChildProcess, spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -26,6 +27,8 @@ export interface ConversacionSeed {
 export interface ServidorAislado {
   url: string;
   puerto: number;
+  /** Cookie que el servidor da a quien llega con el enlace del lanzador (el arnés la pone ya en el navegador). */
+  cookie: { name: string; value: string };
   carpetaTrabajo: string;
   carpetaConversaciones: string;
 }
@@ -164,12 +167,19 @@ export const test = base.extend<{
     const puerto = await puertoLibre();
     const url = `http://127.0.0.1:${puerto}`;
     const logs: string[] = [];
+    const secreto = crypto.randomBytes(24).toString('base64url');
+    const cookie = {
+      name: `parley_${puerto}`,
+      value: crypto.createHash('sha256').update(`parley-sesion:${secreto}`).digest('hex'),
+    };
     const proc = spawn('python3', [path.join(RAIZ_REPO, 'servidor.py')], {
       cwd: RAIZ_REPO,
       env: {
         ...process.env,
         PYTHONUNBUFFERED: '1',
         CHAT_IAS_PUERTO: String(puerto),
+        CHAT_IAS_SECRETO: secreto,
+        CHAT_IAS_SIN_AISLAMIENTO: "1",   // las IAs falsas viven en /tmp, que bwrap oculta
         CHAT_IAS_TRABAJO: carpetaTrabajo,
         CHAT_IAS_CONVERSACIONES: carpetaConversaciones,
       },
@@ -179,15 +189,17 @@ export const test = base.extend<{
     proc.stderr?.on('data', (chunk) => logs.push(chunk.toString()));
 
     try {
-      await esperarServidor(`${url}/app/chat`, proc, () => logs.join(''));
-      await use({ url, puerto, carpetaTrabajo, carpetaConversaciones });
+      await esperarServidor(`${url}/salud`, proc, () => logs.join(''));
+      await use({ url, puerto, cookie, carpetaTrabajo, carpetaConversaciones });
     } finally {
       await detenerProceso(proc);
       fs.rmSync(baseTmp, { recursive: true, force: true });
     }
   },
 
-  page: async ({ page, permitirErroresConsola }, use) => {
+  page: async ({ page, servidor, permitirErroresConsola }, use) => {
+    // Como si el lanzador ya hubiera abierto el enlace secreto: sin esta cookie el servidor no sirve nada.
+    await page.context().addCookies([{ ...servidor.cookie, url: servidor.url, httpOnly: true, sameSite: 'Strict' }]);
     const erroresPagina: string[] = [];
     const erroresConsola: string[] = [];
     const dialogos: string[] = [];

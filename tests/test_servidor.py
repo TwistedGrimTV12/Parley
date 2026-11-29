@@ -24,6 +24,7 @@ os.environ["HOME"] = str(TMP / "home")          # que no lea las skills reales d
 os.environ.pop("CLAUDE_MEM_EXCLUDED_PROJECTS", None)   # el chat real la define: que no contamine las pruebas
 (TMP / "home").mkdir()
 sys.path.insert(0, str(RAIZ))
+os.environ.setdefault("CHAT_IAS_SIN_AISLAMIENTO", "1")   # las IAs falsas viven en /tmp, que bwrap oculta; el aislamiento real se prueba en test_aislamiento
 import servidor  # noqa: E402
 
 PNG = base64.b64decode(
@@ -54,6 +55,7 @@ class Base(unittest.TestCase):
         servidor.CARPETA_TEMPORAL.mkdir(exist_ok=True)
         servidor.ARCHIVO_CONFIG = cls.carpeta / "config.json"
         servidor.ARCHIVO_USO = cls.carpeta / "uso.json"   # que los tests no toquen el uso real
+        servidor.SECRETO_ACCESO = "secreto-de-prueba"
         # agy falso que tarda un poco (para ver que el servidor no se bloquea entero)
         # y apunta en qué carpeta lo lanzaron y con qué prompt.
         servidor.AGY = programa_falso(
@@ -81,10 +83,14 @@ class Base(unittest.TestCase):
         servidor.rondas.clear()
         shutil.rmtree(servidor.carpeta_conversaciones(), ignore_errors=True)
 
-    def pedir(self, metodo, ruta, cuerpo=None, cabeceras=None, crudo=None):
+    def pedir(self, metodo, ruta, cuerpo=None, cabeceras=None, crudo=None, sesion=True):
+        """sesion=False simula a quien llega sin haber pasado por el enlace del lanzador."""
         c = http.client.HTTPConnection("127.0.0.1", self.puerto, timeout=10)
         datos = crudo if crudo is not None else (json.dumps(cuerpo).encode() if cuerpo is not None else None)
         h = {"Host": f"127.0.0.1:{self.puerto}"}
+        if sesion:
+            nombre, valor = servidor.cookie_de_sesion()
+            h["Cookie"] = f"{nombre}={valor}"
         h.update(cabeceras or {})
         c.request(metodo, ruta, body=datos, headers=h)
         r = c.getresponse()
@@ -207,6 +213,78 @@ class PeticionesDeOtrasPaginas(Base):
         self.assertIn("frame-ancestors 'none'", r.getheader("Content-Security-Policy") or "")
 
 
+class AccesoALaPagina(Base):
+    """La clave de sesión viaja en la página: solo quien trae el enlace secreto del lanzador la recibe."""
+
+    def test_sin_sesion_la_pagina_no_entrega_la_clave(self):
+        for ruta in ("/", "/index.html", "/app/", "/app/chat"):
+            estado, cuerpo, _ = self.pedir("GET", ruta, sesion=False)
+            self.assertEqual(estado, 403, ruta)
+            self.assertNotIn(servidor.CLAVE.encode(), cuerpo, ruta)
+            self.assertNotIn(b"chat-token", cuerpo, ruta)
+
+    def test_sin_sesion_tampoco_se_lee_nada_mas(self):
+        for ruta in ("/estado", "/diagnostico", "/conversaciones", "/cuotas", "/documentos/arbol",
+                     "/ronda/eventos", "/adjuntos/x.png", "/app.js", "/estilos.css"):
+            estado, _, _ = self.pedir("GET", ruta, sesion=False)
+            self.assertEqual(estado, 403, ruta)
+
+    def test_un_secreto_equivocado_no_da_sesion(self):
+        estado, _, r = self.pedir("GET", "/?t=otro", sesion=False)
+        self.assertEqual(estado, 403)
+        self.assertIsNone(r.getheader("Set-Cookie"))
+
+    def test_el_secreto_correcto_da_una_cookie_privada_y_quita_el_secreto_de_la_url(self):
+        estado, _, r = self.pedir("GET", "/?t=secreto-de-prueba", sesion=False)
+        self.assertEqual(estado, 302)
+        self.assertEqual(r.getheader("Location"), "/")
+        cookie = r.getheader("Set-Cookie")
+        nombre, valor = servidor.cookie_de_sesion()
+        self.assertTrue(cookie.startswith(f"{nombre}={valor}"), cookie)
+        for atributo in ("HttpOnly", "SameSite=Strict", "Path=/"):
+            self.assertIn(atributo, cookie)
+        self.assertNotIn("secreto-de-prueba", cookie)
+
+    def test_el_secreto_se_quita_y_se_conserva_el_resto_de_la_consulta(self):
+        _, _, r = self.pedir("GET", "/app/chat?x=1&t=secreto-de-prueba&y=2", sesion=False)
+        self.assertEqual(r.getheader("Location"), "/app/chat?x=1&y=2")
+
+    def test_la_redireccion_nunca_sale_del_servidor_ni_inyecta_cabeceras(self):
+        for ruta in ("//ejemplo.com/", "/%0d%0aSet-Cookie:x=1", "/%5cejemplo.com", "/a%00b"):
+            _, _, r = self.pedir("GET", f"{ruta}?t=secreto-de-prueba", sesion=False)
+            destino = r.getheader("Location")
+            self.assertTrue(destino.startswith("/") and not destino.startswith("//"), (ruta, destino))
+            self.assertNotIn("\n", destino)
+            self.assertNotIn("Set-Cookie:x", "".join(f"{k}:{v}" for k, v in r.getheaders()), ruta)
+
+    def test_un_secreto_con_caracteres_raros_se_rechaza_sin_romper(self):
+        estado, _, _ = self.pedir("GET", "/?t=%C3%B1%C3%B1", sesion=False)
+        self.assertEqual(estado, 403)
+        estado, _, _ = self.pedir("GET", "/", cabeceras={"Cookie": f"{servidor.cookie_de_sesion()[0]}=ñ"}, sesion=False)
+        self.assertEqual(estado, 403)
+
+    def test_con_la_cookie_si_se_sirve_la_pagina(self):
+        estado, cuerpo, _ = self.pedir("GET", "/")
+        self.assertEqual(estado, 200)
+        self.assertIn(servidor.CLAVE.encode(), cuerpo)
+
+    def test_la_cookie_de_otro_puerto_no_vale(self):
+        nombre, valor = servidor.cookie_de_sesion()
+        estado, _, _ = self.pedir("GET", "/", cabeceras={"Cookie": f"{nombre}x={valor}"}, sesion=False)
+        self.assertEqual(estado, 403)
+
+    def test_salud_responde_sin_sesion_y_sin_datos(self):
+        estado, cuerpo, _ = self.pedir("GET", "/salud", sesion=False)
+        self.assertEqual(estado, 200)
+        self.assertEqual(json.loads(cuerpo), {"ok": True})
+
+    def test_la_clave_sola_no_basta_para_escribir_sin_sesion(self):
+        h = self.propias()
+        estado, _, _ = self.pedir("POST", "/mensaje", {"texto": "hola"}, h, sesion=False)
+        self.assertEqual(estado, 403)
+        self.assertEqual(servidor.listar_conversaciones(), [])
+
+
 class Configuracion(Base):
     def test_por_defecto_no_ven_toda_la_carpeta_de_usuario(self):
         self.assertFalse(servidor.leer_config()["acceso_pc"])
@@ -284,9 +362,10 @@ class Adjuntos(Base):
 
     def test_una_subida_cortada_no_deja_restos(self):
         clave = self.token()
+        galleta = "{}={}".format(*servidor.cookie_de_sesion())
         s = socket.create_connection(("127.0.0.1", self.puerto))
         s.sendall((f"POST /subir?nombre=a.zip HTTP/1.1\r\nHost: 127.0.0.1:{self.puerto}\r\n"
-                   f"X-Chat-Token: {clave}\r\nContent-Length: 100000\r\n\r\n").encode() + b"x" * 10)
+                   f"Cookie: {galleta}\r\nX-Chat-Token: {clave}\r\nContent-Length: 100000\r\n\r\n").encode() + b"x" * 10)
         s.shutdown(socket.SHUT_WR)
         respuesta = s.recv(1000)
         s.close()
