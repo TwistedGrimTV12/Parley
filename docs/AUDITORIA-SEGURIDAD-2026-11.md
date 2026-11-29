@@ -38,7 +38,7 @@ Cambios locales sin commit. El servidor en marcha no se ha reiniciado: hasta que
 - `bwrap` está disponible en esta máquina: una vía posible para el aislamiento real del sistema operativo en Linux (sin resolver para Windows). Sigue pendiente.
 
 **M-1: API local.** `GET /` ya no entrega la clave de sesión a cualquier petición con un `Host` válido.
-- El lanzador (`parley.py` y `chat-ias.sh`) crea un secreto en `<estado>/acceso.key` (0600, carpeta 0700), lo pasa al servidor por `CHAT_IAS_SECRETO` y abre el navegador en `/?t=<secreto>`.
+- El lanzador (`parley.py` y `chat-ias.sh`) crea un secreto en `<estado>/acceso.key` (0600, carpeta 0700). El servidor lo **lee de ese archivo** (ya no hay variable de entorno, así que tampoco desaparece al reiniciarse tras una actualización). El navegador se abre con un **enlace de un solo uso**, `/?t=<nonce>`: el lanzador escribe `<estado>/enlace-<nonce>` (0600, caduca a los 30 s) y el servidor lo canjea con `os.replace` (atómico: dos canjes a la vez, solo pasa uno), lo borra y da la cookie. El secreto persistente no va a la URL, a `argv` ni al log. Los `enlace-*` sin canjear se barren a los 120 s.
 - El servidor cambia el secreto por una cookie `parley_<puerto>` (`HttpOnly; SameSite=Strict; Path=/`), cuyo valor es un SHA-256 derivado (el secreto no viaja en ella), y redirige a la misma ruta **sin** `t`. Se evita la redirección abierta (`//sitio`) y la inyección de cabeceras en `Location`.
 - Sin la cookie, todas las rutas GET y POST devuelven 403, salvo `/salud` (para el lanzador: `{"ok": true}`, sin datos). Los POST exigen además `X-Chat-Token`, como antes.
 - **Qué cierra:** otro usuario del equipo, un programa o contenedor sin el enlace, y cualquier `curl` a `127.0.0.1:8765`.
@@ -54,7 +54,7 @@ Verificación: 372 pruebas de Python (OK, 2 omitidas de Windows) y 40 E2E con un
 - **Qué hace:** cada turno de Claude, Gemini y Codex corre dentro de bubblewrap (`aislamiento.py`, cableado en `servidor.correr` con `ia=` y `solo_lectura=`). Dentro: el sistema de archivos va en solo lectura; solo se escribe en la carpeta de trabajo (si el turno puede editar) y en el directorio de estado de esa CLI; `acceso.key`, `deepseek.key`, el PID y el log de Parley no existen; el programa, `config.json`, las configuraciones de permisos de las tres CLI y los scripts de arranque del shell no se pueden modificar, borrar ni reemplazar; cada CLI no ve las credenciales de las otras; `--unshare-pid` oculta el proceso del servidor.
 - **`solo_lectura`** sale de los permisos y el rol: revisor/consejero/síntesis, o la IA sin su permiso de edición y sin «Sin restricciones». Con `acceso_pc` la carpeta de usuario se puede editar (es lo que pide el usuario), salvo lo protegido arriba.
 - **Claude** se lanza con `--setting-sources user`: un `.claude/settings.json` o `.mcp.json` escrito en la carpeta de trabajo ya no se aplica en el turno siguiente.
-- **Fuga cerrada:** `CHAT_IAS_SECRETO` se retira del entorno del servidor al arrancar (`os.environ.pop`) y `entorno_ias` filtra las variables internas, así que ninguna CLI lo hereda.
+- **Fuga cerrada:** el secreto ya no viaja por el entorno (se lee de `acceso.key`, oculto dentro del sandbox) y `entorno_ias` filtra además las variables internas antiguas.
 - **Visible para el usuario:** `/estado` incluye `aislamiento` y el panel de permisos dice si está activo o no, y por qué. El panel y el botón de Gemini avisan de que en modo plan no abre archivos.
 - **Qué no cubre:** Windows (sin bwrap: devuelve el comando intacto y el panel lo dice), Linux sin user namespaces, y el desarrollo de Parley desde Parley (necesita `CHAT_IAS_PERMITIR_AUTOEDICION=1` al arrancar, nunca desde `config.json`). Con `acceso_pc` activo, la IA sigue pudiendo leer el resto de la carpeta de usuario.  M-5 (MCP, hooks y reglas heredadas) se trata en la sección siguiente.
 - **A-2 pasa a mitigado en Linux, abierto en Windows.** Sigue siendo bloqueante de venta para Windows.
@@ -315,3 +315,12 @@ Ninguno demostrado de punta a punta. A-1 y A-2 juntos están a un paso de serlo:
 - Pruebas de regresión con CLIs falsas que capturen `argv` por rol y modo (reintento, «Que conversen», `/responder`), además de una matriz de CI Linux + Windows.
 
 No se modificó código. Lo único escrito es este archivo. No se ejecutaron CLIs de IA, servidores ni navegadores. Los archivos temporales de la comprobación (en `/tmp/aud-parley`) se borraron.
+
+
+## Cierre del bloque 1 (2026-11-28)
+
+- **M-1:** secreto en `acceso.key` + enlace de un solo uso (ver arriba). Corrige además que `reiniciar_servidor()` perdía el secreto.
+- **Windows:** no hay sandbox del sistema. Con `acceso_pc` las IAs **no reciben shell** salvo que el usuario active `windows_permitir_shell` (clave de sesión, no persiste). Claude pierde `Bash`/`PowerShell` (`--disallowedTools`, que vence a `--dangerously-skip-permissions`); Gemini queda en modo plan (agy no separa editar de ejecutar); Codex no recibe el bypass total. Las reglas `permissions.deny` de Claude con `acceso_pc` son defensa en profundidad: frenan Read/Edit/Write, **no** `cat`/`type` desde un shell.
+- **Codex:** `--add-dir ~` ya no se pasa en turnos de solo lectura (rol de revisión o `codex_puede_editar=false`).
+- **Linux (bwrap):** `~/.config/environment.d` y `~/.ssh/authorized_keys` (o `~/.ssh` entera si falta, porque no se puede montar sobre un archivo inexistente) quedan en solo lectura con `acceso_pc`. Limitación: una carpeta de persistencia que aún no existe (p. ej. `~/.config/environment.d` si nunca se creó) no puede protegerse con `--ro-bind`.
+- `/estado` incluye `capacidades` por IA (`lee`, `edita`, `ejecuta`, `aislado`, `motivo`) y `aislamiento.es_windows`.

@@ -21,7 +21,7 @@ En Linux usa bubblewrap (`bwrap`) para confinar cada turno de Claude, Gemini (`a
   Linux y en Windows.
 
 En Windows o en entornos sin user namespaces para `bwrap`, no inventa una barrera falsa:
-`diagnostico()` informa con claridad que el aislamiento depende del sandbox de cada CLI.
+`diagnostico()` informa con claridad que en Windows no hay sandbox del sistema.
 """
 
 from __future__ import annotations
@@ -73,6 +73,7 @@ _PERSISTENCIA_XDG_CONFIG = (
     "autostart",
     "systemd",
     "fish",
+    "environment.d",       # variables de entorno de la sesión de systemd (LD_PRELOAD, PATH...)
 )
 
 # Persistencia bajo XDG_DATA_HOME (por defecto ~/.local/share): unidades systemd de usuario.
@@ -165,6 +166,23 @@ def rutas_persistencia_protegidas(home: Path | None = None, env: Mapping[str, st
     return list(dict.fromkeys(rutas))
 
 
+def rutas_ssh_protegidas(home: Path | None = None) -> list[Path]:
+    """Rutas de `~/.ssh` que una IA con `acceso_pc` no puede modificar: `authorized_keys` daría acceso remoto.
+
+    Si el archivo existe se protege él solo. Si no existe, bwrap no puede montar nada sobre una ruta
+    inexistente (y crearla dejaría un archivo vacío en el disco real), así que se protege `~/.ssh` entera:
+    nadie podrá crear `authorized_keys`. Con `acceso_pc=False` `~/.ssh` ya va oculta, no hace falta."""
+    base_home = Path.home() if home is None else Path(home)
+    ssh = base_home / ".ssh"
+    if not ssh.is_dir():
+        return []
+    claves = [ssh / n for n in ("authorized_keys", "authorized_keys2") if os.path.lexists(ssh / n)]
+    if os.path.lexists(ssh / "authorized_keys") and os.path.lexists(ssh / "authorized_keys2"):
+        return claves
+    # Falta alguno de los dos: la única forma de impedir que lo creen es proteger la carpeta.
+    return [ssh]
+
+
 def limpiar_entorno(entorno: Mapping[str, str]) -> dict[str, str]:
     """Devuelve una copia del entorno sin secretos internos del servidor ni del lanzador."""
     limpio = dict(entorno)
@@ -214,13 +232,21 @@ def _probar_bwrap(ruta_bwrap: str) -> tuple[bool, str]:
 
 def diagnostico(*, es_windows: bool | None = None, env: Mapping[str, str] | None = None) -> dict[str, object]:
     """Estado honesto del aislamiento del sistema operativo para /estado y diagnóstico."""
+    datos = _diagnostico(es_windows=es_windows, env=env)
+    datos["es_windows"] = _es_windows(es_windows)
+    return datos
+
+
+def _diagnostico(*, es_windows: bool | None = None, env: Mapping[str, str] | None = None) -> dict[str, object]:
     entorno = os.environ if env is None else env
     if _es_windows(es_windows):
         return {
             "disponible": False,
             "activo": False,
             "motor": "ninguno",
-            "motivo": "En Windows el aislamiento depende del sandbox de cada CLI.",
+            "motivo": ("En Windows no hay sandbox del sistema: solo cuenta el sandbox propio de cada CLI. "
+                       "Las reglas de denegación no frenan un shell, así que con acceso al PC la ejecución "
+                       "de comandos está desactivada salvo que la actives."),
         }
     if entorno.get(ENV_DESACTIVAR) == "1":
         return {
@@ -464,6 +490,9 @@ def envolver_comando(
     #    e) Persistencia (shell, autostart, systemd de usuario, fish) siempre en solo lectura.
     for ruta in rutas_persistencia_protegidas(base_home, entorno):
         _agregar_ro_si_existe(args, ruta)
+    if acceso_pc:       # sin acceso_pc, ~/.ssh ya está oculta (tmpfs)
+        for ruta in rutas_ssh_protegidas(base_home):
+            _agregar_ro_si_existe(args, ruta)
 
     if dir_trabajo.is_dir():
         args += ["--chdir", str(dir_trabajo)]

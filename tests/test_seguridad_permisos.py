@@ -176,3 +176,113 @@ class AislamientoDeTurnos(Base):
         aisl = json.loads(cuerpo)['aislamiento']
         self.assertIn(aisl['motor'], ('bwrap', 'ninguno', 'desactivado'))
         self.assertIn('motivo', aisl)
+
+
+class WindowsSinShell(Base):
+    """Windows no tiene sandbox del sistema: con acceso_pc no se da shell salvo que el usuario lo active."""
+
+    def _config(self, **extra):
+        return {**servidor.leer_config(), 'acceso_pc': True, 'sin_permisos': False,
+                'windows_permitir_shell': False, **extra}
+
+    def _args(self, responder, config, rol=None, windows=True):
+        with mock.patch.object(servidor.procesos, 'es_windows', return_value=windows), \
+             mock.patch.object(servidor, 'correr', return_value=None) as correr:
+            responder(config, lambda _: None, [], rol=rol)
+        return correr.call_args.args[0]
+
+    def test_la_clave_es_de_sesion_y_empieza_desactivada(self):
+        self.assertIn('windows_permitir_shell', servidor.CLAVES_PERMISOS)
+        self.assertFalse(servidor.CONFIG_INICIAL['windows_permitir_shell'])
+
+    def test_shell_bloqueada_solo_en_windows_con_acceso_pc_y_sin_permiso(self):
+        with mock.patch.object(servidor.procesos, 'es_windows', return_value=True):
+            self.assertTrue(servidor.shell_bloqueada_windows(self._config()))
+            self.assertFalse(servidor.shell_bloqueada_windows(self._config(windows_permitir_shell=True)))
+            self.assertFalse(servidor.shell_bloqueada_windows(self._config(acceso_pc=False)))
+        with mock.patch.object(servidor.procesos, 'es_windows', return_value=False):
+            self.assertFalse(servidor.shell_bloqueada_windows(self._config()))
+
+    def test_claude_en_windows_pierde_bash_y_powershell_aunque_tenga_permisos_totales(self):
+        for extra in ({}, {'sin_permisos': True}, {'claude_puede_editar': True}):
+            with self.subTest(extra=extra):
+                args = self._args(servidor.responder_claude, self._config(**extra))
+                bloqueadas = args[args.index('--disallowedTools') + 1:args.index('--disallowedTools') + 3]
+                self.assertEqual(set(bloqueadas), {'Bash', 'PowerShell'})
+
+    def test_claude_en_windows_con_el_permiso_activado_recupera_el_shell(self):
+        args = self._args(servidor.responder_claude, self._config(sin_permisos=True, windows_permitir_shell=True))
+        self.assertNotIn('--disallowedTools', args)
+        self.assertIn('--dangerously-skip-permissions', args)
+
+    def test_claude_en_linux_no_cambia(self):
+        args = self._args(servidor.responder_claude, self._config(sin_permisos=True), windows=False)
+        self.assertNotIn('--disallowedTools', args)
+
+    def test_claude_con_acceso_pc_lleva_reglas_deny_de_secretos_y_arranque(self):
+        ajustes = json.loads(servidor.ajustes_claude(self._config()))
+        deny = ajustes['permissions']['deny']
+        self.assertTrue(ajustes['disableAllHooks'])
+        for regla in ('Read(~/.ssh/**)', 'Read(~/.aws/**)', 'Read(~/.config/parley/**)',
+                      'Edit(~/.bashrc)', 'Edit(~/.ssh/**)', 'Edit(~/.config/environment.d/**)'):
+            self.assertIn(regla, deny)
+        self.assertEqual(json.loads(servidor.ajustes_claude({'acceso_pc': False})), {'disableAllHooks': True})
+
+    def test_gemini_en_windows_con_acceso_pc_queda_en_plan_aunque_pueda_editar(self):
+        for extra in ({'gemini_puede_editar': True}, {'sin_permisos': True}):
+            with self.subTest(extra=extra):
+                args = self._args(servidor.responder_gemini, self._config(**extra))
+                self.assertEqual(args[args.index('--mode') + 1], 'plan')
+                self.assertNotIn('--dangerously-skip-permissions', args)
+
+    def test_gemini_en_windows_con_el_permiso_activado_puede_editar(self):
+        args = self._args(servidor.responder_gemini,
+                          self._config(gemini_puede_editar=True, windows_permitir_shell=True))
+        self.assertNotIn('--mode', args)
+
+    def test_codex_en_windows_no_recibe_el_bypass_total_sin_el_permiso(self):
+        args = self._args(servidor.responder_codex, self._config(sin_permisos=True))
+        self.assertNotIn('--dangerously-bypass-approvals-and-sandbox', args)
+        self.assertEqual(args[args.index('--sandbox') + 1], 'workspace-write')
+        args = self._args(servidor.responder_codex, self._config(sin_permisos=True, windows_permitir_shell=True))
+        self.assertIn('--dangerously-bypass-approvals-and-sandbox', args)
+
+    def test_codex_solo_lectura_no_recibe_add_dir_de_home(self):
+        for rol, extra in ((None, {'codex_puede_editar': False}), ('revisor', {'codex_puede_editar': True})):
+            with self.subTest(rol=rol):
+                args = self._args(servidor.responder_codex, self._config(**extra), rol=rol, windows=False)
+                self.assertNotIn('--add-dir', args)
+        args = self._args(servidor.responder_codex, self._config(codex_puede_editar=True), windows=False)
+        self.assertIn('--add-dir', args)
+
+    def test_capacidades_en_windows_dicen_la_verdad(self):
+        diag = {'activo': False, 'es_windows': True}
+        with mock.patch.object(servidor.procesos, 'es_windows', return_value=True):
+            claude = servidor.capacidades('claude', self._config(sin_permisos=True), diag)
+            self.assertEqual((claude['lee'], claude['edita'], claude['ejecuta'], claude['aislado']),
+                             (True, True, False, False))
+            self.assertIn('Windows', claude['motivo'])
+            self.assertIn('Shell desactivada', claude['motivo'])
+            gemini = servidor.capacidades('gemini', self._config(gemini_puede_editar=True), diag)
+            self.assertEqual((gemini['lee'], gemini['edita'], gemini['ejecuta']), (False, False, False))
+            libre = servidor.capacidades('claude', self._config(sin_permisos=True, windows_permitir_shell=True), diag)
+            self.assertTrue(libre['ejecuta'])
+            self.assertFalse(libre['aislado'])
+            texto = servidor.capacidades('deepseek', self._config(sin_permisos=True), diag)
+            self.assertEqual((texto['lee'], texto['edita'], texto['ejecuta']), (False, False, False))
+
+    def test_capacidades_en_linux_con_bwrap_marcan_aislado(self):
+        diag = {'activo': True, 'es_windows': False}
+        with mock.patch.object(servidor.procesos, 'es_windows', return_value=False):
+            for ia in ('claude', 'gemini', 'codex'):
+                self.assertTrue(servidor.capacidades(ia, self._config(sin_permisos=True), diag)['aislado'], ia)
+
+    def test_estado_incluye_capacidades_de_todas_las_ias(self):
+        status, cuerpo, _ = self.pedir('GET', '/estado', None, self.propias())
+        self.assertEqual(status, 200)
+        cuerpo = json.loads(cuerpo)
+        caps = cuerpo['capacidades']
+        self.assertEqual(set(caps), {'claude', 'gemini', 'codex', 'deepseek', 'aistudio'})
+        for cap in caps.values():
+            self.assertEqual(set(cap), {'lee', 'edita', 'ejecuta', 'aislado', 'motivo'})
+        self.assertIn('es_windows', cuerpo['aislamiento'])

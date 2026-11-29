@@ -4,6 +4,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import socket
 import stat
 import subprocess
@@ -57,13 +58,29 @@ class Lanzador(unittest.TestCase):
     def secreto(self):
         return (self.tmp / "estado" / "acceso.key").read_text().strip()
 
-    def enlace(self):
-        return f"{self.url}?t={self.secreto()}"
+    def enlace_unico(self):
+        """Un enlace de un solo uso nuevo, como el que el lanzador le pasa al navegador."""
+        import sys
+        sys.path.insert(0, str(RAIZ))
+        import servidor
+        return f"{self.url}?t={servidor.crear_enlace_unico(self.tmp / 'estado')}"
+
+    def comprobar_enlaces(self, abiertos):
+        """Cada enlace abierto es `<url>?t=<nonce>` (sin el secreto persistente) y el servidor aún lo reconoce."""
+        patron = re.compile(r"^(--app=)?" + re.escape(self.url) + r"\?t=([A-Za-z0-9_-]{16,64})$")
+        nonces = []
+        for a in abiertos:
+            m = patron.match(a)
+            self.assertIsNotNone(m, a)
+            self.assertNotIn(self.secreto(), a)
+            nonces.append(m.group(2))
+        self.assertEqual(len(set(nonces)), len(nonces), "cada apertura trae un enlace distinto")
+        return nonces
 
     def pagina(self):
-        """La página de inicio, pedida con el enlace secreto (y la cookie que da), como la abre el navegador."""
+        """La página de inicio, pedida con un enlace de un solo uso (y la cookie que da), como la abre el navegador."""
         abridor = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
-        return abridor.open(self.enlace(), timeout=2).read().decode()
+        return abridor.open(self.enlace_unico(), timeout=2).read().decode()
 
     def pid(self):
         return int((self.tmp / "estado" / "servidor.pid").read_text())
@@ -79,7 +96,7 @@ class Lanzador(unittest.TestCase):
         r = self.correr("iniciar")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue(self.responde())
-        self.assertEqual(self.esperar_navegador(1), [self.enlace()])
+        self.comprobar_enlaces(self.esperar_navegador(1))
         self.assertIn("En marcha", self.correr("estado").stdout)
         self.assertTrue((self.tmp / "trabajo").is_dir(), "crea la carpeta de trabajo")
 
@@ -108,7 +125,10 @@ class Lanzador(unittest.TestCase):
         brave.chmod(0o755)
         self.env["CHAT_IAS_NAVEGADOR"] = str(brave)
         self.correr("iniciar")
-        self.assertEqual(self.esperar_navegador(1), [f"--app={self.enlace()}"])
+        abiertos = self.esperar_navegador(1)
+        self.assertEqual(len(abiertos), 1)
+        self.assertTrue(abiertos[0].startswith("--app="))
+        self.comprobar_enlaces(abiertos)
 
     def test_iniciar_dos_veces_no_arranca_otro_servidor(self):
         self.correr("iniciar")
@@ -116,7 +136,7 @@ class Lanzador(unittest.TestCase):
         r = self.correr("iniciar")
         self.assertEqual(r.returncode, 0)
         self.assertEqual(self.pid(), primero)
-        self.assertEqual(self.esperar_navegador(2), [self.enlace(), self.enlace()])
+        self.comprobar_enlaces(self.esperar_navegador(2))
 
     def test_detener_apaga_y_libera_el_puerto(self):
         self.correr("iniciar")

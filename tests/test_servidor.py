@@ -56,6 +56,7 @@ class Base(unittest.TestCase):
         servidor.ARCHIVO_CONFIG = cls.carpeta / "config.json"
         servidor.ARCHIVO_USO = cls.carpeta / "uso.json"   # que los tests no toquen el uso real
         servidor.SECRETO_ACCESO = "secreto-de-prueba"
+        servidor.ESTADO = TMP / "estado"      # los enlaces de un solo uso viven aquí, no en el estado real
         # agy falso que tarda un poco (para ver que el servidor no se bloquea entero)
         # y apunta en qué carpeta lo lanzaron y con qué prompt.
         servidor.AGY = programa_falso(
@@ -235,7 +236,7 @@ class AccesoALaPagina(Base):
         self.assertIsNone(r.getheader("Set-Cookie"))
 
     def test_el_secreto_correcto_da_una_cookie_privada_y_quita_el_secreto_de_la_url(self):
-        estado, _, r = self.pedir("GET", "/?t=secreto-de-prueba", sesion=False)
+        estado, _, r = self.pedir("GET", f"/?t={servidor.crear_enlace_unico()}", sesion=False)
         self.assertEqual(estado, 302)
         self.assertEqual(r.getheader("Location"), "/")
         cookie = r.getheader("Set-Cookie")
@@ -246,16 +247,76 @@ class AccesoALaPagina(Base):
         self.assertNotIn("secreto-de-prueba", cookie)
 
     def test_el_secreto_se_quita_y_se_conserva_el_resto_de_la_consulta(self):
-        _, _, r = self.pedir("GET", "/app/chat?x=1&t=secreto-de-prueba&y=2", sesion=False)
+        _, _, r = self.pedir("GET", f"/app/chat?x=1&t={servidor.crear_enlace_unico()}&y=2", sesion=False)
         self.assertEqual(r.getheader("Location"), "/app/chat?x=1&y=2")
 
     def test_la_redireccion_nunca_sale_del_servidor_ni_inyecta_cabeceras(self):
         for ruta in ("//ejemplo.com/", "/%0d%0aSet-Cookie:x=1", "/%5cejemplo.com", "/a%00b"):
-            _, _, r = self.pedir("GET", f"{ruta}?t=secreto-de-prueba", sesion=False)
+            _, _, r = self.pedir("GET", f"{ruta}?t={servidor.crear_enlace_unico()}", sesion=False)
             destino = r.getheader("Location")
             self.assertTrue(destino.startswith("/") and not destino.startswith("//"), (ruta, destino))
             self.assertNotIn("\n", destino)
             self.assertNotIn("Set-Cookie:x", "".join(f"{k}:{v}" for k, v in r.getheaders()), ruta)
+
+    def test_el_secreto_persistente_ya_no_vale_en_la_url(self):
+        estado, _, r = self.pedir("GET", "/?t=secreto-de-prueba", sesion=False)
+        self.assertEqual(estado, 403)
+        self.assertIsNone(r.getheader("Set-Cookie"))
+
+    def test_el_enlace_vale_una_sola_vez(self):
+        nonce = servidor.crear_enlace_unico()
+        self.assertEqual(self.pedir("GET", f"/?t={nonce}", sesion=False)[0], 302)
+        self.assertEqual(self.pedir("GET", f"/?t={nonce}", sesion=False)[0], 403)
+        self.assertFalse((servidor.ESTADO / f"enlace-{nonce}").exists())
+
+    def test_un_enlace_caducado_no_da_sesion_y_se_gasta(self):
+        nonce = servidor.crear_enlace_unico()
+        (servidor.ESTADO / f"enlace-{nonce}").write_text(f"{int(time.time()) - 1}\n")
+        self.assertEqual(self.pedir("GET", f"/?t={nonce}", sesion=False)[0], 403)
+        self.assertFalse((servidor.ESTADO / f"enlace-{nonce}").exists())
+
+    def test_un_enlace_con_formato_roto_se_rechaza(self):
+        nonce = servidor.crear_enlace_unico()
+        (servidor.ESTADO / f"enlace-{nonce}").write_text("no-es-una-hora\n")
+        self.assertEqual(self.pedir("GET", f"/?t={nonce}", sesion=False)[0], 403)
+
+    def test_el_enlace_no_se_puede_usar_para_salir_de_la_carpeta(self):
+        (servidor.ESTADO.parent / "enlace-fuera").write_text(f"{int(time.time()) + 30}\n")
+        for t in ("../enlace-fuera", "..%2Fenlace-fuera", "%2e%2e/x", "a" * 200):
+            self.assertEqual(self.pedir("GET", f"/?t={t}", sesion=False)[0], 403, t)
+        self.assertTrue((servidor.ESTADO.parent / "enlace-fuera").exists())
+
+    def test_dos_canjes_a_la_vez_solo_dejan_pasar_a_uno(self):
+        for _ in range(5):
+            nonce = servidor.crear_enlace_unico()
+            resultados = []
+            hilos = [threading.Thread(target=lambda: resultados.append(servidor.canjear_enlace_unico(nonce)))
+                     for _ in range(8)]
+            [h.start() for h in hilos]
+            [h.join() for h in hilos]
+            self.assertEqual(resultados.count(True), 1)
+
+    def test_los_enlaces_viejos_sin_canjear_se_barren(self):
+        viejo = servidor.crear_enlace_unico()
+        antiguo = time.time() - servidor.NONCE_BARRIDO - 5
+        os.utime(servidor.ESTADO / f"enlace-{viejo}", (antiguo, antiguo))
+        fresco = servidor.crear_enlace_unico()
+        servidor.barrer_enlaces()
+        self.assertFalse((servidor.ESTADO / f"enlace-{viejo}").exists())
+        self.assertTrue((servidor.ESTADO / f"enlace-{fresco}").exists())
+
+    def test_el_enlace_se_crea_privado(self):
+        nonce = servidor.crear_enlace_unico()
+        self.assertEqual(stat.S_IMODE((servidor.ESTADO / f"enlace-{nonce}").stat().st_mode), 0o600)
+
+    def test_el_secreto_se_lee_de_acceso_key_y_no_del_entorno(self):
+        carpeta = TMP / "estado-secreto"
+        carpeta.mkdir(exist_ok=True)
+        (carpeta / "acceso.key").write_text("x" * 40 + "\n")
+        self.assertEqual(servidor.leer_secreto_acceso(carpeta), "x" * 40)
+        (carpeta / "acceso.key").write_text("corto\n")
+        self.assertIsNone(servidor.leer_secreto_acceso(carpeta))
+        self.assertIsNone(servidor.leer_secreto_acceso(TMP / "no-existe"))
 
     def test_un_secreto_con_caracteres_raros_se_rechaza_sin_romper(self):
         estado, _, _ = self.pedir("GET", "/?t=%C3%B1%C3%B1", sesion=False)

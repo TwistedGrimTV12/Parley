@@ -62,13 +62,110 @@ MAX_ADJUNTO = 200 * 1024 * 1024   # bytes máximos de un archivo adjunto (llega 
 # Clave nueva en cada arranque. Va dentro de la página y el servidor la exige en cada petición:
 # sin ella, cualquier web abierta en el navegador podría escribir en el chat y lanzar a las IAs.
 CLAVE = secrets.token_urlsafe(32)
-# Secreto de acceso a la página. Quien abre Parley (el lanzador) lo recibe por el entorno y lo lleva en
-# el enlace (/?t=...); el servidor lo cambia por una cookie y quita el secreto de la URL. Sin él, la
-# página con CLAVE no se sirve: otro usuario del equipo o un programa sin el enlace no la obtiene
-# con un simple GET a 127.0.0.1. No protege de un proceso del mismo usuario que lea los archivos
-# del lanzador (ver docs/AUDITORIA-SEGURIDAD-2026-11.md, M-1 y A-2).
-# pop (no get): el secreto no debe quedar en el entorno que heredan las CLI de IA.
-SECRETO_ACCESO = os.environ.pop("CHAT_IAS_SECRETO", None) or secrets.token_urlsafe(32)
+# Secreto de acceso a la página. Vive en <estado>/acceso.key (0600, carpeta 0700): el servidor lo lee de
+# ahí al arrancar (y al reiniciarse tras una actualización), así que ya no viaja por el entorno ni por
+# la línea de comandos. El navegador no lleva el secreto en la URL: el lanzador crea un enlace de un solo
+# uso (<estado>/enlace-<nonce>, caduca en 30 s) y el servidor lo cambia por una cookie derivada del
+# secreto. No protege de un proceso del mismo usuario fuera del sandbox que lea acceso.key (ver
+# docs/AUDITORIA-SEGURIDAD-2026-11.md, M-1 y A-2).
+NONCE_VIDA = 30            # segundos que vale un enlace de un solo uso
+NONCE_BARRIDO = 120        # los enlace-* más viejos que esto se borran siempre
+RE_NONCE = re.compile(r"[A-Za-z0-9_-]{16,64}")
+
+
+def carpeta_estado():
+    """Misma carpeta que usan los lanzadores (parley.py y chat-ias.sh) para acceso.key, el pid y el log."""
+    custom = os.environ.get("CHAT_IAS_ESTADO")
+    if custom:
+        return Path(custom).expanduser()
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA") or str(Path.home())
+        return Path(base) / "Parley" / "estado"
+    xdg = os.environ.get("XDG_STATE_HOME")
+    return (Path(xdg).expanduser() if xdg else Path.home() / ".local" / "state") / "chat-ias"
+
+
+ESTADO = carpeta_estado()
+
+
+def _escribir_privado(ruta, texto, exclusivo=False):
+    banderas = os.O_WRONLY | os.O_CREAT | (os.O_EXCL if exclusivo else os.O_TRUNC)
+    fd = os.open(str(ruta), banderas, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(texto)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def leer_secreto_acceso(estado=None):
+    """El secreto guardado en acceso.key, o None si falta o es demasiado corto."""
+    try:
+        valor = ((estado or ESTADO) / "acceso.key").read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return valor if len(valor) >= 32 else None
+
+
+def asegurar_secreto_acceso():
+    """Deja acceso.key en disco: si el servidor lo arrancó alguien a mano y aún no existe, lo crea."""
+    ESTADO.mkdir(parents=True, exist_ok=True)
+    if os.name != "nt":
+        os.chmod(ESTADO, 0o700)
+    if leer_secreto_acceso() != SECRETO_ACCESO:
+        _escribir_privado(ESTADO / "acceso.key", SECRETO_ACCESO + "\n")
+
+
+def crear_enlace_unico(estado=None):
+    """Crea un enlace de un solo uso (archivo privado con su caducidad) y devuelve el nonce."""
+    carpeta = estado or ESTADO
+    carpeta.mkdir(parents=True, exist_ok=True)
+    nonce = secrets.token_urlsafe(24)
+    _escribir_privado(carpeta / f"enlace-{nonce}", f"{int(time.time()) + NONCE_VIDA}\n", exclusivo=True)
+    return nonce
+
+
+def barrer_enlaces(estado=None):
+    """Borra los enlace-* viejos que quedaron sin canjear (el lanzador murió, el navegador no abrió...)."""
+    carpeta = estado or ESTADO
+    limite = time.time() - NONCE_BARRIDO
+    try:
+        candidatos = list(carpeta.glob("enlace-*"))
+    except OSError:
+        return
+    for archivo in candidatos:
+        try:
+            if archivo.stat().st_mtime < limite:
+                archivo.unlink()
+        except OSError:
+            pass
+
+
+def canjear_enlace_unico(nonce, estado=None):
+    """True si `nonce` era un enlace vigente. Se gasta aunque haya caducado; si dos peticiones lo intentan
+    a la vez, `os.replace` solo deja pasar a una."""
+    if not RE_NONCE.fullmatch(nonce or ""):
+        return False
+    carpeta = estado or ESTADO
+    barrer_enlaces(carpeta)
+    origen = carpeta / f"enlace-{nonce}"
+    propio = carpeta / f"canjeado-{secrets.token_hex(8)}"
+    try:
+        os.replace(origen, propio)
+    except OSError:
+        return False
+    try:
+        caduca = int(propio.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        caduca = 0
+    finally:
+        try:
+            propio.unlink()
+        except OSError:
+            pass
+    return time.time() <= caduca
+
+
+SECRETO_ACCESO = leer_secreto_acceso() or secrets.token_urlsafe(32)
 
 CONFIG_INICIAL = {
     "claude_modelo": "",         # vacío = el modelo por defecto de tu cuenta
@@ -85,6 +182,7 @@ CONFIG_INICIAL = {
     "aistudio_esfuerzo": "",     # vacío = no se envía; none / minimal / low. Solo texto: no edita archivos
     "acceso_pc": False,          # True = las IAs con herramientas ven toda tu carpeta de usuario (~)
     "sin_permisos": False,       # True = ejecutan cualquier comando en tu PC sin preguntar (úsalo con cuidado)
+    "windows_permitir_shell": False,   # solo Windows: con acceso_pc, las IAs NO ejecutan comandos salvo que lo actives (no hay sandbox del sistema)
     "recursos": recursos.PERFIL_DEFECTO,   # ligero / normal / sin_limites: cuánto se cuida la RAM y la CPU (ver recursos.py)
     "skills_fijas": [],          # nombres de skills activas en todos los mensajes (global, no por conversación)
     "idioma_ias": "",            # "" = responden en el idioma en que les escribes; "en" = piden responder en inglés
@@ -96,7 +194,8 @@ IDIOMAS_IAS = ("", "en")
 # de la sesión pueden cambiarlos. Esto evita escaladas editando config.json;
 # no aísla procesos que ya tengan acceso amplio al programa o a la API local.
 CLAVES_PERMISOS = frozenset(("claude_puede_editar", "gemini_puede_editar",
-                            "codex_puede_editar", "acceso_pc", "sin_permisos"))
+                            "codex_puede_editar", "acceso_pc", "sin_permisos",
+                            "windows_permitir_shell"))
 PERMISOS_SESION = {k: CONFIG_INICIAL[k] for k in CLAVES_PERMISOS}
 
 # Uso acumulado + límites que informa Claude Code (no existen para agy ni codex). Se guarda en uso.json para
@@ -926,7 +1025,83 @@ def correr(comando, entrada, enviar, interpretar_linea, avisos=None, marcha=None
 
 
 CLAUDE_HERRAMIENTAS_SOLO_LECTURA = ("Edit", "Write", "NotebookEdit", "Bash", "PowerShell")
+CLAUDE_HERRAMIENTAS_SHELL = ("Bash", "PowerShell")
 CLAUDE_AJUSTES_M5 = '{"disableAllHooks":true}'
+
+# Reglas `deny` de Claude para cuando ve toda tu carpeta (acceso_pc). Frenan sus herramientas Read/Edit/Write
+# sobre secretos y archivos de arranque; NO frenan `cat`/`type` desde una herramienta de shell. En Windows,
+# donde no hay sandbox del sistema, lo que cierra el hueco es no darle shell (ver shell_bloqueada_windows).
+_DENY_LECTURA_HOME = (".ssh", ".gnupg", ".aws", ".kube", ".config/parley", ".omniroute")
+_DENY_ESCRITURA_ARCHIVOS_HOME = (".bashrc", ".bash_profile", ".profile", ".zshrc", ".zprofile")
+_DENY_ESCRITURA_CARPETAS_HOME = (".ssh", ".config/autostart", ".config/systemd", ".config/fish",
+                                 ".config/environment.d")
+
+
+def shell_bloqueada_windows(config):
+    """En Windows no hay sandbox del sistema: con acceso_pc las IAs no reciben shell a menos que el usuario
+    lo active expresamente (windows_permitir_shell). Fuera de Windows el aislamiento lo da bubblewrap."""
+    return bool(procesos.es_windows() and config.get("acceso_pc") and not config.get("windows_permitir_shell"))
+
+
+def _relativa_a_home(ruta):
+    try:
+        return Path(ruta).resolve().relative_to(HOME.resolve()).as_posix()
+    except (OSError, ValueError):
+        return None
+
+
+def ajustes_claude(config):
+    """JSON de --settings para Claude: sin hooks y, con acceso_pc, con reglas deny sobre secretos y arranque."""
+    ajustes = {"disableAllHooks": True}
+    if config.get("acceso_pc"):
+        secretos = list(_DENY_LECTURA_HOME)
+        estado = _relativa_a_home(ESTADO)
+        if estado:
+            secretos.append(estado)
+        deny = [f"Read(~/{r}/**)" for r in secretos]
+        deny += [f"Edit(~/{r})" for r in _DENY_ESCRITURA_ARCHIVOS_HOME]
+        deny += [f"Edit(~/{r}/**)" for r in _DENY_ESCRITURA_CARPETAS_HOME]
+        ajustes["permissions"] = {"deny": deny}
+    return json.dumps(ajustes, separators=(",", ":"))
+
+
+def capacidades(ia, config, diag=None):
+    """Qué puede hacer de verdad cada IA con la configuración actual: {lee, edita, ejecuta, aislado, motivo}.
+    Es la única fuente de verdad: la interfaz solo lo pinta. Describe un turno normal (sin rol de solo lectura)."""
+    diag = diag if diag is not None else aislamiento.diagnostico()
+    sandbox_so = bool(diag.get("activo"))
+    bloqueada = shell_bloqueada_windows(config)
+    sin = bool(config.get("sin_permisos"))
+    if ia in ("deepseek", "aistudio"):
+        return {"lee": False, "edita": False, "ejecuta": False, "aislado": True,
+                "motivo": "Solo texto: no tiene herramientas, no toca archivos ni ejecuta nada."}
+    if ia == "claude":
+        edita = sin or bool(config.get("claude_puede_editar"))
+        ejecuta = sin and not bloqueada
+        lee, aislado_cli = True, False
+        motivo = ("Puede leer; " + ("edita y " if edita else "no edita; ") +
+                  ("ejecuta comandos (permisos totales)." if ejecuta else "no ejecuta comandos."))
+    elif ia == "gemini":
+        edita = ejecuta = (sin or bool(config.get("gemini_puede_editar"))) and not bloqueada
+        lee, aislado_cli = edita, False
+        motivo = ("Con permiso de edición también ejecuta comandos (agy no los separa)." if edita
+                  else "Modo plan: sin herramientas, solo responde con lo que va en el prompt.")
+    elif ia == "codex":
+        edita = sin or bool(config.get("codex_puede_editar", True))
+        ejecuta = lee = True
+        aislado_cli = not (sin and not bloqueada)     # su sandbox propio, salvo en «permisos totales»
+        motivo = ("Edita dentro de su sandbox propio." if edita and aislado_cli else
+                  "Sin sandbox: permisos totales." if not aislado_cli else "Solo lectura (sandbox propio).")
+    else:
+        return {"lee": False, "edita": False, "ejecuta": False, "aislado": False, "motivo": "IA desconocida."}
+    aislado = sandbox_so or aislado_cli
+    if procesos.es_windows() and not sandbox_so and ia != "codex":
+        motivo += " Windows: no hay sandbox del sistema; las reglas de denegación no frenan un shell."
+    if bloqueada and ia in ("claude", "gemini"):
+        motivo += " Shell desactivada (Windows con acceso al PC): actívala en Ajustes si aceptas el riesgo."
+    elif sandbox_so:
+        motivo += " Aislada con bubblewrap."
+    return {"lee": lee, "edita": edita, "ejecuta": ejecuta, "aislado": aislado, "motivo": motivo}
 GEMINI_AJUSTES_M5 = '{"permissions":{"allow":[]}}'
 
 
@@ -943,6 +1118,8 @@ def responder_claude(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
         comando += ["--dangerously-skip-permissions"]
     elif config.get("claude_puede_editar"):
         comando += ["--permission-mode", "acceptEdits"]
+    if not solo_lectura and shell_bloqueada_windows(config):
+        comando += ["--disallowedTools", *CLAUDE_HERRAMIENTAS_SHELL]   # gana también a --dangerously-skip-permissions
     if config.get("acceso_pc"):
         comando += ["--add-dir", str(HOME)]
     # A-2 / M-5:
@@ -954,7 +1131,7 @@ def responder_claude(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
         "--setting-sources", "user",
         "--strict-mcp-config",
         "--no-chrome",
-        "--settings", CLAUDE_AJUSTES_M5,
+        "--settings", ajustes_claude(config),
     ]
 
     estado = {"texto": "", "vio_delta": False, "tras_herramienta": False, "final": None}
@@ -1030,6 +1207,10 @@ def responder_gemini(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
         comando += ["--model", config["gemini_modelo"]]
     if rol in ROLES_SOLO_LECTURA:
         comando += ["--mode", "plan", "--settings", GEMINI_AJUSTES_M5]   # revisor / consejo: solo lectura sin allow heredado
+    elif shell_bloqueada_windows(config):
+        # agy no deja separar «editar» de «ejecutar»: sin sandbox del sistema, la única forma de no darle
+        # shell es el modo plan (sin herramientas).
+        comando += ["--mode", "plan", "--settings", GEMINI_AJUSTES_M5]
     elif config.get("sin_permisos"):
         comando += ["--dangerously-skip-permissions"]
     elif not config.get("gemini_puede_editar"):
@@ -1115,7 +1296,8 @@ def responder_gemini(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
                 estado["error"] = r.get("error") or f"agy terminó con estado {r.get('status')}"
 
     avisos = []
-    solo_lectura = rol in ROLES_SOLO_LECTURA or not (config.get("sin_permisos") or config.get("gemini_puede_editar"))
+    solo_lectura = (rol in ROLES_SOLO_LECTURA or shell_bloqueada_windows(config)
+                    or not (config.get("sin_permisos") or config.get("gemini_puede_editar")))
     error = correr(comando, entrada_ndjson, enviar, interpretar, avisos, marcha=marcha,
                    ia="gemini", solo_lectura=solo_lectura)
     if estado["linea"]:                             # lo que quedó sin salto de línea al final
@@ -1145,18 +1327,18 @@ def responder_codex(config, enviar, mensajes, marcha=None, proyecto=None, rol=No
         comando += ["-m", config["codex_modelo"]]
     if config.get("codex_esfuerzo"):
         comando += ["-c", f"model_reasoning_effort={json.dumps(config['codex_esfuerzo'])}"]
-    if rol in ROLES_SOLO_LECTURA:
+    # «bypass»: sin sandbox de Codex. En Windows con acceso_pc no se concede salvo que el usuario lo active.
+    bypass = bool(config.get("sin_permisos")) and not shell_bloqueada_windows(config)
+    solo_lectura = rol in ROLES_SOLO_LECTURA or not (bypass or config.get("codex_puede_editar", True))
+    if solo_lectura:
         comando += ["--sandbox", "read-only"]
-    elif config.get("sin_permisos"):
+    elif bypass:
         comando += ["--dangerously-bypass-approvals-and-sandbox"]
-    elif config.get("codex_puede_editar", True):
-        comando += ["--sandbox", "workspace-write"]
     else:
-        comando += ["--sandbox", "read-only"]
-    if config.get("acceso_pc") and rol not in ROLES_SOLO_LECTURA:
+        comando += ["--sandbox", "workspace-write"]
+    if config.get("acceso_pc") and not solo_lectura:    # --add-dir da escritura: nunca en un turno de solo lectura
         comando += ["--add-dir", str(HOME)]
     comando.append("-")
-    solo_lectura = rol in ROLES_SOLO_LECTURA or not (config.get("sin_permisos") or config.get("codex_puede_editar", True))
 
     estado = {"texto": "", "tras_herramienta": False, "error": None, "pasos": set(), "razon": []}
 
@@ -2165,8 +2347,8 @@ class Manejador(BaseHTTPRequestHandler):
 
     def _canjear_secreto(self, ruta, consulta):
         """Cambia el secreto del enlace por la cookie y redirige a la misma página sin él."""
-        if not secrets.compare_digest(consulta["t"][-1].encode("utf-8"), SECRETO_ACCESO.encode("utf-8")):
-            return self._error(403, "Enlace no válido. Abre Parley desde su icono o con el lanzador.")
+        if not canjear_enlace_unico(consulta["t"][-1]):
+            return self._error(403, "Enlace no válido o caducado. Abre Parley desde su icono o con el lanzador.")
         resto = [(k, v) for k, vs in consulta.items() if k != "t" for v in vs]
         # Solo rutas del propio servidor: sin «//» (redirección a otro sitio), sin «\\» ni caracteres de
         # control (inyección de cabeceras). Si algo no cuadra, se vuelve al inicio.
@@ -2282,11 +2464,14 @@ class Manejador(BaseHTTPRequestHandler):
             self._error(403, "Falta la clave de esta sesión. Recarga la página del chat.")
         elif ruta == "/estado":
             # Ya no hay historial «del servidor»: cada ventana pide el de su conversación con /reanudar.
+            config_actual, diag_aisl = leer_config(), aislamiento.diagnostico()
             self._json({"claude": bool(CLAUDE), "gemini": bool(AGY), "codex": bool(CODEX),
                         "deepseek": omniroute_vivo(),
                         "aistudio": omniroute_vivo() and aistudio_conectado(),
-                        "config": leer_config(), "respondiendo": respondiendo(),
-                        "aislamiento": aislamiento.diagnostico(),
+                        "config": config_actual, "respondiendo": respondiendo(),
+                        "aislamiento": diag_aisl,
+                        "capacidades": {ia: capacidades(ia, config_actual, diag_aisl)
+                                        for ia in ("claude", "gemini", "codex", "deepseek", "aistudio")},
                         "uso": {ia: dict(USO[ia]) for ia in ("claude", "gemini", "codex", "deepseek", "aistudio")}})
         elif ruta == "/diagnostico":
             refrescar = "refrescar=1" in self.path
@@ -2745,7 +2930,10 @@ if __name__ == "__main__":
     print(f"  Antigravity (agy): {'OK - ' + AGY if AGY else 'NO ENCONTRADO'}")
     print(f"  Codex CLI: {'OK - ' + CODEX if CODEX else 'NO ENCONTRADO'}")
     print(f"  Carpeta de trabajo de las IAs: {TRABAJO}")
-    print(f"\nAbre en tu navegador: http://127.0.0.1:{PUERTO}/?t={SECRETO_ACCESO}")
+    asegurar_secreto_acceso()
+    barrer_enlaces()
+    print(f"\nAbre en tu navegador (el enlace vale una vez y caduca en {NONCE_VIDA} s):"
+          f" http://127.0.0.1:{PUERTO}/?t={crear_enlace_unico()}")
     cmd_detener = "py parley.py detener" if procesos.es_windows() else "./chat-ias.sh detener"
     print(f"Para apagarlo: {cmd_detener} (o Ctrl + C si lo arrancaste a mano).\n", flush=True)
     signal.signal(signal.SIGTERM, cortar_al_salir)

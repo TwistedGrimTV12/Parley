@@ -31,6 +31,7 @@ def _crear_entorno_simulado(raiz: Path) -> dict[str, Path]:
         home / ".omniroute",
         home / ".config" / "systemd" / "user",
         home / ".config" / "fish",
+        home / ".config" / "environment.d",
         home / ".local" / "share" / "systemd" / "user",
     ):
         d.mkdir(parents=True, exist_ok=True)
@@ -59,6 +60,7 @@ def _crear_entorno_simulado(raiz: Path) -> dict[str, Path]:
     (home / ".omniroute" / "storage.sqlite").write_text("SQLITE-OMNI-PRIVADO\n", encoding="utf-8")
     (home / ".config" / "systemd" / "user" / "demo.service").write_text("[Service]\nExecStart=/bin/true\n", encoding="utf-8")
     (home / ".config" / "fish" / "config.fish").write_text("set -x SAFE 1\n", encoding="utf-8")
+    (home / ".config" / "environment.d" / "10-seguro.conf").write_text("SAFE=1\n", encoding="utf-8")
     (home / ".local" / "share" / "systemd" / "user" / "demo.timer").write_text("[Timer]\n", encoding="utf-8")
 
     return {
@@ -133,6 +135,30 @@ class TestAislamientoLogica(unittest.TestCase):
         self.assertEqual(aislamiento.carpeta_config_parley(home, env), Path("/tmp/c/parley"))
         self.assertEqual(aislamiento.carpeta_estado_parley(home, {}), Path("/tmp/u/.local/state/chat-ias"))
         self.assertEqual(aislamiento.carpeta_config_parley(home, {}), Path("/tmp/u/.config/parley"))
+
+    def test_environment_d_esta_entre_las_rutas_protegidas(self) -> None:
+        home = Path("/tmp/u")
+        self.assertIn(home / ".config" / "environment.d", aislamiento.rutas_persistencia_protegidas(home, {}))
+        self.assertIn(Path("/tmp/c/environment.d"),
+                      aislamiento.rutas_persistencia_protegidas(home, {"XDG_CONFIG_HOME": "/tmp/c"}))
+
+    def test_authorized_keys_se_protege_sola_si_existen_las_dos_variantes(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="parley-ssh-") as tmp:
+            home = Path(tmp)
+            self.assertEqual(aislamiento.rutas_ssh_protegidas(home), [])          # sin ~/.ssh no hay nada que proteger
+            (home / ".ssh").mkdir()
+            (home / ".ssh" / "authorized_keys").write_text("ssh-ed25519 AAA x\n", encoding="utf-8")
+            # falta authorized_keys2: se protege la carpeta para que no puedan crearlo
+            self.assertEqual(aislamiento.rutas_ssh_protegidas(home), [home / ".ssh"])
+            (home / ".ssh" / "authorized_keys2").write_text("", encoding="utf-8")
+            self.assertEqual(aislamiento.rutas_ssh_protegidas(home),
+                             [home / ".ssh" / "authorized_keys", home / ".ssh" / "authorized_keys2"])
+
+    def test_sin_authorized_keys_se_protege_la_carpeta_ssh(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="parley-ssh-") as tmp:
+            home = Path(tmp)
+            (home / ".ssh").mkdir()
+            self.assertEqual(aislamiento.rutas_ssh_protegidas(home), [home / ".ssh"])
 
     def test_rutas_persistencia_incluyen_systemd_fish_autostart_y_respetan_xdg(self) -> None:
         home = Path("/tmp/u")
@@ -350,6 +376,8 @@ class TestAislamientoRealBwrap(unittest.TestCase):
         (echo "pwn" >> "{home}/.config/fish/config.fish") 2>/dev/null && echo "FISH_EDIT=BAD" || echo "FISH_EDIT=BLOCKED"
         (mkdir "{home}/.config/fish/functions") 2>/dev/null && echo "FISH_MKDIR=BAD" || echo "FISH_MKDIR=BLOCKED"
         (echo "pwn" > "{home}/.config/autostart/evil.desktop") 2>/dev/null && echo "AUTO_NEW=BAD" || echo "AUTO_NEW=BLOCKED"
+        (echo "LD_PRELOAD=/tmp/x.so" > "{home}/.config/environment.d/99-evil.conf") 2>/dev/null && echo "ENVD_NEW=BAD" || echo "ENVD_NEW=BLOCKED"
+        (echo "pwn" >> "{home}/.config/environment.d/10-seguro.conf") 2>/dev/null && echo "ENVD_EDIT=BAD" || echo "ENVD_EDIT=BLOCKED"
         """
 
     def _comprobar_persistencia_y_omniroute(self, r: dict[str, Path], out: str) -> None:
@@ -358,6 +386,7 @@ class TestAislamientoRealBwrap(unittest.TestCase):
             "SD_NEW=BLOCKED", "SD_EDIT=BLOCKED", "SD_MKDIR=BLOCKED",
             "SDD_NEW=BLOCKED", "SDD_EDIT=BLOCKED",
             "FISH_EDIT=BLOCKED", "FISH_MKDIR=BLOCKED", "AUTO_NEW=BLOCKED",
+            "ENVD_NEW=BLOCKED", "ENVD_EDIT=BLOCKED",
         ):
             self.assertIn(marca, out)
         self.assertNotIn("omni-secreto", out)
@@ -372,6 +401,8 @@ class TestAislamientoRealBwrap(unittest.TestCase):
         self.assertNotIn("pwn", (home / ".config" / "fish" / "config.fish").read_text(encoding="utf-8"))
         self.assertFalse((home / ".config" / "fish" / "functions").exists())
         self.assertFalse((home / ".config" / "autostart" / "evil.desktop").exists())
+        self.assertFalse((home / ".config" / "environment.d" / "99-evil.conf").exists())
+        self.assertNotIn("pwn", (home / ".config" / "environment.d" / "10-seguro.conf").read_text(encoding="utf-8"))
 
     def test_omniroute_y_persistencia_protegidos_en_modo_normal(self) -> None:
         with tempfile.TemporaryDirectory(prefix="parley-aisl-pers-") as tmp:
@@ -390,6 +421,26 @@ class TestAislamientoRealBwrap(unittest.TestCase):
                     ia=ia, acceso_pc=True, pc_solo_lectura=False,
                 )
                 self._comprobar_persistencia_y_omniroute(r, res.stdout)
+
+    def test_authorized_keys_no_se_puede_crear_ni_editar_con_acceso_pc(self) -> None:
+        for existe in (False, True):
+            with self.subTest(existe=existe), tempfile.TemporaryDirectory(prefix="parley-aisl-ssh-") as tmp:
+                r = _crear_entorno_simulado(Path(tmp))
+                ssh = r["ssh_dir"]
+                if existe:
+                    (ssh / "authorized_keys").write_text("ssh-ed25519 AAAA usuario\n", encoding="utf-8")
+                script = f"""
+                (echo "ssh-ed25519 PWN atacante" >> "{ssh}/authorized_keys") 2>/dev/null && echo "AK=BAD" || echo "AK=BLOCKED"
+                (echo "ssh-ed25519 PWN atacante" > "{ssh}/authorized_keys2") 2>/dev/null && echo "AK2=BAD" || echo "AK2=BLOCKED"
+                """
+                res = self._correr_en_sandbox(r, script, ia="claude", acceso_pc=True, pc_solo_lectura=False)
+                self.assertIn("AK=BLOCKED", res.stdout)
+                self.assertIn("AK2=BLOCKED", res.stdout)
+                self.assertFalse((ssh / "authorized_keys2").exists())
+                if existe:
+                    self.assertNotIn("PWN", (ssh / "authorized_keys").read_text(encoding="utf-8"))
+                else:
+                    self.assertFalse((ssh / "authorized_keys").exists())
 
     def test_persistencia_bajo_xdg_personalizado_queda_protegida(self) -> None:
         with tempfile.TemporaryDirectory(prefix="parley-aisl-xdgreal-") as tmp:

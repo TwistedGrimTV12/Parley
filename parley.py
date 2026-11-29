@@ -196,8 +196,17 @@ def _secreto_acceso(estado: Path) -> str:
     return nuevo
 
 
-def _enlace(url: str, secreto: str) -> str:
-    return f"{url}?t={secreto}"
+def _enlace(url: str, estado: Path) -> str:
+    """Enlace de un solo uso: el secreto persistente no sale de acceso.key (ni va a la URL ni a argv).
+    El servidor lo canjea por la cookie y borra el archivo; si nadie lo usa caduca a los 30 s."""
+    nonce = secrets.token_urlsafe(24)
+    archivo = estado / f"enlace-{nonce}"
+    fd = os.open(str(archivo), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(f"{int(time.time()) + 30}\n")
+        f.flush()
+        os.fsync(f.fileno())
+    return f"{url}?t={nonce}"
 
 
 def _responde(url: str) -> bool:
@@ -277,10 +286,9 @@ def _python_sin_consola() -> str:
     return sys.executable
 
 
-def _entorno_servidor(puerto: int, secreto: str) -> dict[str, str]:
+def _entorno_servidor(puerto: int) -> dict[str, str]:
     env = dict(os.environ)
     env["CHAT_IAS_PUERTO"] = str(puerto)
-    env["CHAT_IAS_SECRETO"] = secreto
     if not procesos.es_windows():
         local_bin = str(Path.home() / ".local" / "bin")
         actual = env.get("PATH", "")
@@ -297,10 +305,10 @@ def iniciar() -> int:
     _carpeta_trabajo().mkdir(parents=True, exist_ok=True)
     pidf = estado / "servidor.pid"
     logf = estado / "servidor.log"
-    secreto = _secreto_acceso(estado)
+    _secreto_acceso(estado)      # lo crea si falta; el servidor lo lee de acceso.key
 
     if pid_vivo(pidf, url):
-        abrir_navegador(_enlace(url, secreto))
+        abrir_navegador(_enlace(url, estado))
         return 0
 
     try:
@@ -322,7 +330,7 @@ def iniciar() -> int:
             proc = subprocess.Popen(
                 [_python_sin_consola(), str(RAIZ / "servidor.py")],
                 cwd=str(RAIZ),
-                env=_entorno_servidor(puerto, secreto),
+                env=_entorno_servidor(puerto),
                 stdin=subprocess.DEVNULL,
                 stdout=log_handle,
                 stderr=log_handle,
@@ -351,7 +359,7 @@ def iniciar() -> int:
             pass
         return 1
 
-    abrir_navegador(_enlace(url, secreto))
+    abrir_navegador(_enlace(url, estado))
     return 0
 
 

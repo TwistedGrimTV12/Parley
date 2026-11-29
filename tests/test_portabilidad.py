@@ -440,8 +440,15 @@ class TestLanzadorMultiplataforma(unittest.TestCase):
         except OSError:
             return False
 
-    def enlace(self) -> str:
-        return f"{self.url}?t={(self.tmp / 'estado' / 'acceso.key').read_text().strip()}"
+    def comprobar_enlaces(self, abiertos) -> None:
+        """Cada enlace abierto lleva un nonce de un solo uso, nunca el secreto de acceso.key."""
+        secreto = (self.tmp / 'estado' / 'acceso.key').read_text().strip()
+        nonces = []
+        for a in abiertos:
+            self.assertTrue(a.startswith(f"{self.url}?t="), a)
+            self.assertNotIn(secreto, a)
+            nonces.append(a.split("?t=", 1)[1])
+        self.assertEqual(len(set(nonces)), len(nonces))
 
     def esperar_navegador(self, veces: int):
         for _ in range(50):
@@ -454,7 +461,7 @@ class TestLanzadorMultiplataforma(unittest.TestCase):
         r = self.correr("iniciar")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue(self.responde())
-        self.assertEqual(self.esperar_navegador(1), [self.enlace()])
+        self.comprobar_enlaces(self.esperar_navegador(1))
         self.assertIn("En marcha", self.correr("estado").stdout)
         if os.name != "nt":
             modo_estado = stat.S_IMODE((self.tmp / "estado").stat().st_mode)
@@ -463,7 +470,7 @@ class TestLanzadorMultiplataforma(unittest.TestCase):
         # Segundo iniciar reutiliza servidor existente
         r2 = self.correr("iniciar")
         self.assertEqual(r2.returncode, 0)
-        self.assertEqual(self.esperar_navegador(2), [self.enlace(), self.enlace()])
+        self.comprobar_enlaces(self.esperar_navegador(2))
 
         # Detener apaga y libera puerto
         r3 = self.correr("detener")

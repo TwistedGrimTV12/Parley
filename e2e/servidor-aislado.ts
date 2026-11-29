@@ -168,6 +168,10 @@ export const test = base.extend<{
     const url = `http://127.0.0.1:${puerto}`;
     const logs: string[] = [];
     const secreto = crypto.randomBytes(24).toString('base64url');
+    // El servidor lee el secreto de <estado>/acceso.key (ya no del entorno).
+    const carpetaEstado = path.join(baseTmp, 'estado');
+    fs.mkdirSync(carpetaEstado, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(carpetaEstado, 'acceso.key'), `${secreto}\n`, { mode: 0o600 });
     const cookie = {
       name: `parley_${puerto}`,
       value: crypto.createHash('sha256').update(`parley-sesion:${secreto}`).digest('hex'),
@@ -178,7 +182,7 @@ export const test = base.extend<{
         ...process.env,
         PYTHONUNBUFFERED: '1',
         CHAT_IAS_PUERTO: String(puerto),
-        CHAT_IAS_SECRETO: secreto,
+        CHAT_IAS_ESTADO: carpetaEstado,
         CHAT_IAS_SIN_AISLAMIENTO: "1",   // las IAs falsas viven en /tmp, que bwrap oculta
         CHAT_IAS_TRABAJO: carpetaTrabajo,
         CHAT_IAS_CONVERSACIONES: carpetaConversaciones,
