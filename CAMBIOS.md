@@ -187,3 +187,10 @@ El id interno `deepseek` se mantiene (conversaciones guardadas y API); en pantal
 - Avatares: logo oficial de cada IA sobre un tile claro fijo (`iconos/ias/`, ruta con lista blanca `LOGOS_IA` en `servidor.py`; origen en `ORIGEN.md`). Los emojis de IA desaparecen de burbujas, menú «/», pasos de la ronda y Ajustes.
 - Anillo de rol que se distingue sin color: continuo grueso (Ejecuta), discontinuo (Revisa), doble (Aconseja), punteado (Resume), más la etiqueta de texto. Estados: respondiendo (latido, solo sin `prefers-reduced-motion`), error y IA inactiva (logo en gris).
 
+
+
+## Bloque 1: aviso de capacidades por IA y shell de Claude sin permisos totales
+- Interfaz: el aviso de permisos muestra qué puede hacer cada IA (lee, edita, ejecuta) según `capacidades()`; pruebas E2E en `e2e/permisos-aviso.spec.ts`.
+- **Cambio de comportamiento (Claude):** sin «permisos totales», Claude ya no ejecuta comandos aunque tu `~/.claude/settings.json` tenga reglas `allow` de shell (p. ej. `Bash(git:*)`). Antes `--setting-sources user` las heredaba y Claude ejecutaba mientras `capacidades()` decía `ejecuta=False`. Ahora el argv lleva siempre `--disallowedTools Bash PowerShell`; con permisos totales todo sigue como antes.
+- Pruebas: test de contrato `test_capacidades_de_claude_coinciden_con_su_argv_sobre_el_shell`; la suite ya no depende del orden de importación (`servidor.HOME` aislado en `test_servidor.py`) y `test_codex.py` refleja que `--add-dir` no se usa en solo lectura.
+- Pendiente: el mismo test de contrato para Gemini y Codex, y comprobar vías de ejecución por MCP (Claude ya usa `--strict-mcp-config`).

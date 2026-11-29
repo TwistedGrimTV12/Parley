@@ -1648,13 +1648,17 @@ document.addEventListener("drop", e => {
 });
 
 // ajustes
-const CASILLAS = ["claude_puede_editar", "gemini_puede_editar", "codex_puede_editar", "acceso_pc", "sin_permisos"];
+const CASILLAS = ["claude_puede_editar", "gemini_puede_editar", "codex_puede_editar", "acceso_pc", "sin_permisos", "windows_permitir_shell"];
 const panel = $("panel-ajustes");
 function abrirAjustes(ia) {   // `ia`: si viene de un botón de modelo, resalta la columna de esa IA
   if (panel.hidden && panelHist.hidden) focoAntesDialogo = document.activeElement;
   panelHist.hidden = true;
   cerrarPaleta();
   elegido = structuredClone(guardado);
+  if (PERMISOS_GUARDADOS) {
+    CASILLAS.forEach(id => { if ($(id)) $(id).checked = !!PERMISOS_GUARDADOS[id]; });
+    pintarAvisosPermisos();
+  }
   panel.hidden = false;
   actualizarInertDialogos();
   pintarModelos(); pintarRecursos(); cargarModelos(true); refrescarEstado();
@@ -1962,6 +1966,8 @@ $("guardar-ajustes").onclick = async () => {
     return;
   }
   aplicarGuardado(c);
+  sincronizarCasillasPermisos(c);
+  await refrescarEstado();
   const b = $("guardar-ajustes"); b.textContent = "✓ Guardado";
   setTimeout(() => { b.textContent = "Guardar"; cerrarAjustes(); }, 600);
 };
@@ -2067,16 +2073,51 @@ function pintarEstado(d) {
   $("estado").innerHTML = `Claude ${ok(d.claude)} · Gemini ${ok(d.gemini)} · Codex <span title="${codexTip}">${ok(d.codex)}</span> · OpenRouter free <span title="${dsTip}">${ok(d.deepseek)}</span> · AI Studio <span title="${asTip}">${ok(d.aistudio)}</span> · ${SKILLS.length} skills`;
   aplicarEstadoIAs(d.codex, d.deepseek, d.aistudio);
   AISLAMIENTO = d.aislamiento || null;
+  CAPACIDADES = d.capacidades || null;
+  if (d.config && !PERMISOS_GUARDADOS) {
+    PERMISOS_GUARDADOS = Object.fromEntries(CASILLAS.map(id => [id, !!d.config[id]]));
+  }
   pintarAvisosPermisos();
+  pintarCapacidades();
 }
-// Avisos del panel de permisos: Gemini en modo plan no abre archivos, y qué aislamiento del sistema hay activo.
+// Avisos del panel de permisos: Gemini en modo plan no abre archivos, aislamiento del sistema y capacidades reales.
 let AISLAMIENTO = null;
+let CAPACIDADES = null;
+let PERMISOS_GUARDADOS = null;
+const IAS_CAPACIDADES = [
+  ["claude", "Claude"],
+  ["gemini", "Gemini"],
+  ["codex", "Codex"],
+  ["deepseek", "OpenRouter free"],
+  ["aistudio", "Gemini AI Studio"],
+];
+function hayPermisosSinGuardar() {
+  if (!PERMISOS_GUARDADOS) return false;
+  return CASILLAS.some(id => Boolean($(id)?.checked) !== Boolean(PERMISOS_GUARDADOS[id]));
+}
+function sincronizarCasillasPermisos(cfg) {
+  if (!cfg) return;
+  PERMISOS_GUARDADOS = Object.fromEntries(CASILLAS.map(id => [id, !!cfg[id]]));
+  CASILLAS.forEach(id => { if ($(id)) $(id).checked = !!cfg[id]; });
+}
 function pintarAvisosPermisos() {
-  const enPlan = !$("gemini_puede_editar").checked && !$("sin_permisos").checked;
+  const esWindows = Boolean(AISLAMIENTO && AISLAMIENTO.es_windows);
+  const filaWin = $("fila-windows-shell");
+  if (filaWin) filaWin.hidden = !esWindows;
+  const sinGuardar = hayPermisosSinGuardar();
+  const bloqueadaWin = esWindows && $("acceso_pc").checked && !$("windows_permitir_shell").checked;
+  let enPlan;
+  if (!sinGuardar && CAPACIDADES && CAPACIDADES.gemini) {
+    enPlan = !CAPACIDADES.gemini.lee && !CAPACIDADES.gemini.edita && !CAPACIDADES.gemini.ejecuta;
+  } else {
+    enPlan = bloqueadaWin || (!$("gemini_puede_editar").checked && !$("sin_permisos").checked);
+  }
   const avisoPlan = $("aviso-gemini-plan");
   avisoPlan.hidden = !enPlan;
   avisoPlan.textContent = enPlan
-    ? "🔒 Gemini está en modo plan: solo ve lo que va escrito en el chat. No puede abrir archivos de tu carpeta ni ejecutar nada, así que si le pides que revise un archivo, pégaselo en el mensaje (o activa «Gemini puede editar»)."
+    ? (bloqueadaWin && ($("gemini_puede_editar").checked || $("sin_permisos").checked)
+      ? "🔒 Gemini queda en modo plan en Windows con acceso al PC (sin sandbox del sistema). No puede abrir archivos ni ejecutar comandos salvo que actives el permiso de comandos en Windows."
+      : "🔒 Gemini está en modo plan: solo ve lo que va escrito en el chat. No puede abrir archivos de tu carpeta ni ejecutar nada, así que si le pides que revise un archivo, pégaselo en el mensaje (o activa «Gemini puede editar»).")
     : "";
   const marca = $("mr-gemini-plan");
   marca.hidden = !enPlan;
@@ -2089,10 +2130,78 @@ function pintarAvisosPermisos() {
   if (AISLAMIENTO) {
     aisl.textContent = AISLAMIENTO.activo
       ? "🛡️ Aislamiento del sistema activo: aunque una IA ejecute comandos, no puede leer los secretos de Parley ni cambiar el programa ni los permisos de las CLI."
-      : `⚠️ Sin aislamiento del sistema (${AISLAMIENTO.motivo || "no disponible"}). Los permisos de arriba dependen solo del sandbox de cada CLI.`;
+      : esWindows
+        ? `⚠️ Sin aislamiento del sistema: ${AISLAMIENTO.motivo || "En Windows no hay sandbox del sistema."}`
+        : `⚠️ Sin aislamiento del sistema (${AISLAMIENTO.motivo || "no disponible"}). Los permisos de arriba dependen solo del sandbox de cada CLI.`;
+  }
+  const pend = $("capacidades-pendiente");
+  if (pend) pend.hidden = !sinGuardar;
+}
+function chipCap(texto, clase) {
+  const s = document.createElement("span");
+  s.className = "cap-chip " + clase;
+  s.textContent = texto;
+  return s;
+}
+function pintarCapacidades() {
+  const bloque = $("bloque-capacidades"), lista = $("lista-capacidades");
+  if (!bloque || !lista) return;
+  if (!CAPACIDADES) { bloque.hidden = true; return; }
+  bloque.hidden = false;
+  lista.innerHTML = "";
+  for (const [ia, nombre] of IAS_CAPACIDADES) {
+    const cap = CAPACIDADES[ia];
+    if (!cap) continue;
+    const fila = document.createElement("div");
+    fila.className = "cap-fila";
+    fila.setAttribute("role", "listitem");
+    fila.dataset.ia = ia;
+    fila.title = cap.motivo || "";
+
+    const cab = document.createElement("div");
+    cab.className = "cap-fila-cab";
+
+    const ident = document.createElement("span");
+    ident.className = "cap-ia";
+    const punto = document.createElement("span");
+    punto.className = `mr-punto ${ia}`;
+    const nom = document.createElement("strong");
+    nom.className = "cap-nombre";
+    nom.textContent = nombre;
+    ident.append(punto, nom);
+
+    const chips = document.createElement("div");
+    chips.className = "cap-chips";
+    chips.append(
+      chipCap(cap.lee ? "✓ Lee" : "— Lee", cap.lee ? "ok" : "no"),
+      chipCap(cap.edita ? "✓ Edita" : "— Edita", cap.edita ? "ok" : "no"),
+    );
+    if (cap.ejecuta) {
+      chips.append(chipCap(cap.aislado ? "✓ Comandos" : "⚠️ Comandos", cap.aislado ? "ok" : "peligro"));
+    } else if (/shell desactivada/i.test(cap.motivo || "")) {
+      chips.append(chipCap("🔒 Comandos", "bloqueada"));
+    } else {
+      chips.append(chipCap("— Comandos", "no"));
+    }
+    if (ia === "deepseek" || ia === "aistudio") {
+      chips.append(chipCap("Solo texto", "solo-texto"));
+    } else if (cap.aislado) {
+      chips.append(chipCap("🛡️ Aislada", "aislado"));
+    } else if (cap.ejecuta || cap.edita) {
+      chips.append(chipCap("⚠️ Sin sandbox", "peligro"));
+    } else {
+      chips.append(chipCap("Sin sandbox", "aviso"));
+    }
+
+    cab.append(ident, chips);
+    const motivo = document.createElement("p");
+    motivo.className = "cap-motivo";
+    motivo.textContent = cap.motivo || "";
+    fila.append(cab, motivo);
+    lista.append(fila);
   }
 }
-["gemini_puede_editar", "sin_permisos"].forEach(id => $(id).addEventListener("change", pintarAvisosPermisos));
+CASILLAS.forEach(id => $(id)?.addEventListener("change", pintarAvisosPermisos));
 function refrescarEstado() {
   return fetch("/estado", { headers: CLAVE }).then(r => r.json()).then(d => { pintarEstado(d); return d; }).catch(() => null);
 }
@@ -2123,7 +2232,7 @@ fetch("/skills", { headers: CLAVE }).then(r => r.json()).then(d => { SKILLS = d.
     aplicarGuardado(d.config);
     if (d.uso) TODAS_IAS.forEach(ia => pintarUso(ia, d.uso[ia]));
     pintarTiempos();
-    CASILLAS.forEach(id => $(id).checked = !!d.config[id]);
+    sincronizarCasillasPermisos(d.config);
     pintarAvisosPermisos();
     // Ventana nueva: chat vacío. Recarga: vuelve la conversación que tenía esta ventana.
     let guardada = null;

@@ -133,8 +133,16 @@
       <label class="interruptor"><input type="checkbox" id="codex_puede_editar"><span></span> Codex puede crear y editar archivos sin preguntarme</label>
       <label class="interruptor"><input type="checkbox" id="acceso_pc"><span></span> Las IAs con herramientas ven toda mi carpeta de usuario</label>
       <label class="interruptor peligro"><input type="checkbox" id="sin_permisos"><span></span> ⚠️ Sin restricciones: pueden ejecutar cualquier comando en mi PC</label>
+      <label class="interruptor peligro" id="fila-windows-shell" hidden title="En Windows no hay sandbox del sistema. Si activas esto junto con acceso al PC, las IAs podrán ejecutar comandos en tu equipo sin aislamiento."><input type="checkbox" id="windows_permitir_shell"><span></span> ⚠️ Windows sin sandbox: permitir ejecutar comandos con acceso al PC</label>
       <p class="aj-ayuda" id="aviso-gemini-plan" hidden></p>
       <p class="aj-ayuda" id="aviso-aislamiento" hidden></p>
+      <div class="aj-capacidades" id="bloque-capacidades" hidden>
+        <div class="aj-cap-cab">
+          <span class="aj-cap-titulo">Qué puede hacer cada IA ahora</span>
+          <span class="aj-cap-pendiente" id="capacidades-pendiente" hidden>Cambios sin guardar — pulsa Guardar para actualizar</span>
+        </div>
+        <div class="aj-cap-lista" id="lista-capacidades" role="list"></div>
+      </div>
     </section>
 
     <section class="aj-recursos">

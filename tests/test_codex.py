@@ -85,6 +85,12 @@ class RespuestaCodex(BaseCodex):
         self.responder(h, self.nueva(h, "lee"), "codex")
         args = (TMP / "codex-args.txt").read_text(encoding="utf-8").splitlines()
         self.assertEqual(args[args.index("--sandbox") + 1], "read-only")
+        self.assertNotIn("--add-dir", args)
+
+        self.pedir("POST", "/config", {"codex_puede_editar": True, "sin_permisos": False, "acceso_pc": True}, h)
+        self.responder(h, self.nueva(h, "edita-pc"), "codex")
+        args = (TMP / "codex-args.txt").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(args[args.index("--sandbox") + 1], "workspace-write")
         self.assertIn("--add-dir", args)
         self.assertEqual(args[args.index("--add-dir") + 1], str(servidor.HOME))
 

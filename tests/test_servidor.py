@@ -17,6 +17,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 RAIZ = Path(__file__).resolve().parent.parent
 TMP = Path(tempfile.mkdtemp(prefix="chat-ias-pruebas-"))
@@ -26,6 +27,7 @@ os.environ.pop("CLAUDE_MEM_EXCLUDED_PROJECTS", None)   # el chat real la define:
 sys.path.insert(0, str(RAIZ))
 os.environ.setdefault("CHAT_IAS_SIN_AISLAMIENTO", "1")   # las IAs falsas viven en /tmp, que bwrap oculta; el aislamiento real se prueba en test_aislamiento
 import servidor  # noqa: E402
+servidor.HOME = TMP / "home"
 
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=")
@@ -49,6 +51,8 @@ class Base(unittest.TestCase):
         (cls.carpeta / "iconos").mkdir(exist_ok=True)
         shutil.copy(RAIZ / "iconos" / "chat-ias.svg", cls.carpeta / "iconos" / "chat-ias.svg")
         servidor.CARPETA = cls.carpeta
+        servidor.HOME = TMP / "home"
+        (TMP / "home").mkdir(exist_ok=True)
         servidor.TRABAJO = TMP / "trabajo"
         servidor.ADJUNTOS = servidor.TRABAJO / "adjuntos"
         servidor.CARPETA_TEMPORAL = TMP / "temporal"      # que /tmp entero no cuente como carpeta permitida
@@ -703,11 +707,12 @@ class MemoriaDeOtrasSesiones(Base):
     def test_la_configuracion_global_de_claude_mem_no_se_toca(self):
         ajustes = TMP / "home" / ".claude-mem" / "settings.json"
         ajustes.parent.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(ajustes.unlink, missing_ok=True)
         ajustes.write_text('{"CLAUDE_MEM_EXCLUDED_PROJECTS": "privado/**", "OTRO": "x"}')
-        valor = servidor.entorno_ias()["CLAUDE_MEM_EXCLUDED_PROJECTS"]
+        with mock.patch.object(servidor, "HOME", TMP / "home"):
+            valor = servidor.entorno_ias()["CLAUDE_MEM_EXCLUDED_PROJECTS"]
         self.assertEqual(valor, f"privado/**,{servidor.TRABAJO}/**")
         self.assertEqual(ajustes.read_text(), '{"CLAUDE_MEM_EXCLUDED_PROJECTS": "privado/**", "OTRO": "x"}')
-        ajustes.unlink()
 
 
 class Proyectos(Base):
@@ -829,10 +834,12 @@ class Programas(unittest.TestCase):
         local_bin = TMP / "home" / ".local" / "bin"
         local_bin.mkdir(parents=True, exist_ok=True)
         falso = local_bin / "programa-solo-en-local-bin"
+        self.addCleanup(falso.unlink, missing_ok=True)
         falso.write_text("#!/bin/sh\n")
         falso.chmod(0o755)
-        self.assertEqual(servidor.buscar("programa-solo-en-local-bin"), str(falso))
-        self.assertIsNone(servidor.buscar("programa-que-no-existe-en-ningun-sitio"))
+        with mock.patch.dict(os.environ, {"HOME": str(TMP / "home")}):
+            self.assertEqual(servidor.buscar("programa-solo-en-local-bin"), str(falso))
+            self.assertIsNone(servidor.buscar("programa-que-no-existe-en-ningun-sitio"))
 
 
 class RutasDeImagenes(unittest.TestCase):

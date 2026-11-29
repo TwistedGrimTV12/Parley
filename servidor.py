@@ -1118,8 +1118,11 @@ def responder_claude(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
         comando += ["--dangerously-skip-permissions"]
     elif config.get("claude_puede_editar"):
         comando += ["--permission-mode", "acceptEdits"]
-    if not solo_lectura and shell_bloqueada_windows(config):
-        comando += ["--disallowedTools", *CLAUDE_HERRAMIENTAS_SHELL]   # gana también a --dangerously-skip-permissions
+    if not solo_lectura and (shell_bloqueada_windows(config) or not config.get("sin_permisos")):
+        # Sin «permisos totales» no hay shell: --setting-sources user conserva los permissions.allow del usuario
+        # (p. ej. Bash(git:*)) y, sin esto, Claude ejecutaría aunque capacidades() diga ejecuta=False.
+        # Gana también a --dangerously-skip-permissions (caso Windows sin permiso de shell).
+        comando += ["--disallowedTools", *CLAUDE_HERRAMIENTAS_SHELL]
     if config.get("acceso_pc"):
         comando += ["--add-dir", str(HOME)]
     # A-2 / M-5:

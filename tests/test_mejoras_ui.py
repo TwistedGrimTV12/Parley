@@ -122,6 +122,36 @@ class ScriptsDeLaInterfaz(unittest.TestCase):
             with self.subTest(id=id_):
                 self.assertIn(f'id="{id_}"', html)
 
+
+class PermisosYCapacidadesUI(unittest.TestCase):
+    def test_todas_las_claves_de_permisos_estan_en_la_ui_y_en_casillas(self):
+        html = (RAIZ / "index.html").read_text(encoding="utf-8")
+        app_js = (RAIZ / "app.js").read_text(encoding="utf-8")
+        for clave in servidor.CLAVES_PERMISOS:
+            with self.subTest(clave=clave):
+                self.assertIn(f'id="{clave}"', html)
+                self.assertIn(f'"{clave}"', app_js)
+
+    def test_ids_de_capacidades_y_avisos_existen_en_el_html(self):
+        html = (RAIZ / "index.html").read_text(encoding="utf-8")
+        for id_ in ("fila-windows-shell", "windows_permitir_shell", "bloque-capacidades", "lista-capacidades",
+                    "capacidades-pendiente", "aviso-gemini-plan", "aviso-aislamiento", "mr-gemini-plan"):
+            with self.subTest(id=id_):
+                self.assertIn(f'id="{id_}"', html)
+
+    def test_app_consume_capacidades_es_windows_y_refresca_tras_guardar(self):
+        app_js = (RAIZ / "app.js").read_text(encoding="utf-8")
+        self.assertIn("d.capacidades", app_js)
+        self.assertIn("AISLAMIENTO.es_windows", app_js)
+        guardar = app_js.split('$("guardar-ajustes").onclick', 1)[1].split("cargarModelos", 1)[0]
+        self.assertIn("refrescarEstado()", guardar)
+
+    def test_css_define_reglas_de_capacidades(self):
+        css = (RAIZ / "estilos.css").read_text(encoding="utf-8")
+        for selector in (".aj-capacidades", ".cap-fila", ".cap-chip.bloqueada", ".cap-chip.peligro"):
+            with self.subTest(selector=selector):
+                self.assertIn(selector, css)
+
     def test_el_ancho_y_la_fuente_tienen_su_regla_css(self):
         css = (RAIZ / "tokens.css").read_text(encoding="utf-8")
         for valor in ("estrecho", "ancho", "completo"):
@@ -152,7 +182,7 @@ class DiccionarioIngles(unittest.TestCase):
     def test_los_textos_estaticos_de_ajustes_estan_traducidos(self):
         html = (RAIZ / "index.html").read_text(encoding="utf-8")
         for texto in ("Skills fijas", "Ancho del chat", "Idioma de la interfaz", "Las IAs responden en", "Recursos del equipo",
-                      "Permisos", "Apariencia", "Guardar", "Enviar"):
+                      "Permisos", "Qué puede hacer cada IA ahora", "Apariencia", "Guardar", "Enviar"):
             with self.subTest(texto=texto):
                 self.assertIn(texto, html)
                 self.assertIn(texto, self.EN)

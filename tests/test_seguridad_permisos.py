@@ -215,9 +215,31 @@ class WindowsSinShell(Base):
         self.assertNotIn('--disallowedTools', args)
         self.assertIn('--dangerously-skip-permissions', args)
 
-    def test_claude_en_linux_no_cambia(self):
+    def test_claude_en_linux_con_permisos_totales_conserva_el_shell(self):
         args = self._args(servidor.responder_claude, self._config(sin_permisos=True), windows=False)
         self.assertNotIn('--disallowedTools', args)
+
+    def test_claude_en_linux_sin_permisos_totales_no_hereda_shell_de_allow_del_usuario(self):
+        # capacidades() promete ejecuta=False: el argv debe cumplirlo aunque ~/.claude tenga Bash(...) en allow.
+        for extra in ({}, {'claude_puede_editar': True}):
+            with self.subTest(extra=extra):
+                config = self._config(**extra)
+                args = self._args(servidor.responder_claude, config, windows=False)
+                i = args.index('--disallowedTools')
+                self.assertTrue({'Bash', 'PowerShell'} <= set(args[i + 1:i + 3]))
+                self.assertFalse(servidor.capacidades('claude', config, {'activo': False})['ejecuta'])
+
+    def test_capacidades_de_claude_coinciden_con_su_argv_sobre_el_shell(self):
+        for windows in (False, True):
+            for extra in ({}, {'claude_puede_editar': True}, {'sin_permisos': True},
+                          {'sin_permisos': True, 'windows_permitir_shell': True}):
+                with self.subTest(windows=windows, extra=extra):
+                    config = self._config(**extra)
+                    with mock.patch.object(servidor.procesos, 'es_windows', return_value=windows):
+                        ejecuta = servidor.capacidades('claude', config, {'activo': False})['ejecuta']
+                    args = self._args(servidor.responder_claude, config, windows=windows)
+                    shell_bloqueado = '--disallowedTools' in args and 'Bash' in args
+                    self.assertEqual(ejecuta, not shell_bloqueado)
 
     def test_claude_con_acceso_pc_lleva_reglas_deny_de_secretos_y_arranque(self):
         ajustes = json.loads(servidor.ajustes_claude(self._config()))
