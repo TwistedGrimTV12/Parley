@@ -1,7 +1,14 @@
 """Regresiones de permisos y del cierre; nunca envían señales reales."""
+import io
+import itertools
 import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -82,10 +89,6 @@ class PermisosEnMemoria(Base):
             with self.assertRaises(OSError):
                 servidor.guardar_config({'sin_permisos': True})
         self.assertFalse(servidor.leer_config()['sin_permisos'])
-
-
-if __name__ == '__main__':
-    unittest.main()
 
 
 class AislamientoDeTurnos(Base):
@@ -308,3 +311,287 @@ class WindowsSinShell(Base):
         for cap in caps.values():
             self.assertEqual(set(cap), {'lee', 'edita', 'ejecuta', 'aislado', 'motivo'})
         self.assertIn('es_windows', cuerpo['aislamiento'])
+
+
+def _herramientas_desactivadas(args):
+    """Devuelve el conjunto de herramientas listadas tras cualquier `--disallowedTools` en `args`."""
+    bloqueadas = set()
+    i = 0
+    while i < len(args):
+        if args[i] == '--disallowedTools':
+            i += 1
+            while i < len(args) and not str(args[i]).startswith('-'):
+                bloqueadas.add(args[i])
+                i += 1
+        else:
+            i += 1
+    return bloqueadas
+
+
+class ContratosCapacidadesYMcp(Base):
+    """Verifica el contrato completo capacidades() <-> argv para Gemini, Codex y Claude y el aislamiento MCP."""
+
+    def _invocar(self, responder, config, rol=None, windows=False):
+        with mock.patch.object(servidor.procesos, 'es_windows', return_value=windows), \
+             mock.patch.object(servidor, 'correr', return_value=None) as correr:
+            responder(config, lambda _: None, [], rol=rol)
+        return correr.call_args.args[0], correr.call_args.kwargs
+
+    def test_contrato_capacidades_gemini_vs_argv(self):
+        base = servidor.leer_config()
+        for windows, acceso_pc, permitir_shell, sin_permisos, puede_editar in itertools.product((False, True), repeat=5):
+            with self.subTest(windows=windows, acceso_pc=acceso_pc, permitir_shell=permitir_shell,
+                              sin_permisos=sin_permisos, puede_editar=puede_editar):
+                config = {
+                    **base,
+                    'acceso_pc': acceso_pc,
+                    'windows_permitir_shell': permitir_shell,
+                    'sin_permisos': sin_permisos,
+                    'gemini_puede_editar': puede_editar,
+                }
+                with mock.patch.object(servidor.procesos, 'es_windows', return_value=windows):
+                    cap = servidor.capacidades('gemini', config, {'activo': False, 'es_windows': windows})
+                args, kw = self._invocar(servidor.responder_gemini, config, windows=windows)
+                self.assertEqual(cap['lee'], cap['edita'])
+                self.assertEqual(cap['edita'], cap['ejecuta'])
+                en_plan = '--mode' in args and args[args.index('--mode') + 1] == 'plan'
+                self.assertEqual(cap['edita'], not en_plan)
+                self.assertEqual(kw['solo_lectura'], en_plan)
+                bloqueada = windows and acceso_pc and not permitir_shell
+                sin_sandbox = sin_permisos and not bloqueada
+                self.assertEqual('--dangerously-skip-permissions' in args, sin_sandbox)
+                if not sin_sandbox:
+                    self.assertIn('--settings', args)
+                    self.assertEqual(json.loads(args[args.index('--settings') + 1]), {'permissions': {'allow': []}})
+
+    def test_contrato_capacidades_codex_vs_argv(self):
+        base = servidor.leer_config()
+        for windows, acceso_pc, permitir_shell, sin_permisos, puede_editar in itertools.product((False, True), repeat=5):
+            with self.subTest(windows=windows, acceso_pc=acceso_pc, permitir_shell=permitir_shell,
+                              sin_permisos=sin_permisos, puede_editar=puede_editar):
+                config = {
+                    **base,
+                    'acceso_pc': acceso_pc,
+                    'windows_permitir_shell': permitir_shell,
+                    'sin_permisos': sin_permisos,
+                    'codex_puede_editar': puede_editar,
+                }
+                with mock.patch.object(servidor.procesos, 'es_windows', return_value=windows):
+                    cap = servidor.capacidades('codex', config, {'activo': False, 'es_windows': windows})
+                args, kw = self._invocar(servidor.responder_codex, config, windows=windows)
+                self.assertTrue(cap['lee'])
+                self.assertTrue(cap['ejecuta'])
+                bypass = '--dangerously-bypass-approvals-and-sandbox' in args
+                sandbox = args[args.index('--sandbox') + 1] if '--sandbox' in args else None
+                self.assertNotEqual(bypass, sandbox in ('read-only', 'workspace-write'))
+                self.assertEqual(cap['edita'], bypass or sandbox == 'workspace-write')
+                self.assertEqual(kw['solo_lectura'], sandbox == 'read-only')
+                self.assertEqual(cap['aislado'], not bypass)
+                self.assertEqual('--add-dir' in args, acceso_pc and not kw['solo_lectura'])
+
+        # Caso explícito de solo lectura: Codex sigue pudiendo ejecutar dentro de su sandbox.
+        solo_lec = {**base, 'codex_puede_editar': False, 'sin_permisos': False, 'acceso_pc': True}
+        with mock.patch.object(servidor.procesos, 'es_windows', return_value=False):
+            cap = servidor.capacidades('codex', solo_lec, {'activo': False, 'es_windows': False})
+        args, _ = self._invocar(servidor.responder_codex, solo_lec, windows=False)
+        self.assertEqual(args[args.index('--sandbox') + 1], 'read-only')
+        self.assertFalse(cap['edita'])
+        self.assertTrue(cap['ejecuta'])
+        self.assertTrue(cap['aislado'])
+        self.assertIn('Solo lectura (sandbox propio)', cap['motivo'])
+        self.assertNotIn('--add-dir', args)
+
+    def test_contrato_capacidades_claude_vs_argv(self):
+        base = servidor.leer_config()
+        for windows, acceso_pc, permitir_shell, sin_permisos, puede_editar in itertools.product((False, True), repeat=5):
+            with self.subTest(windows=windows, acceso_pc=acceso_pc, permitir_shell=permitir_shell,
+                              sin_permisos=sin_permisos, puede_editar=puede_editar):
+                config = {
+                    **base,
+                    'acceso_pc': acceso_pc,
+                    'windows_permitir_shell': permitir_shell,
+                    'sin_permisos': sin_permisos,
+                    'claude_puede_editar': puede_editar,
+                }
+                with mock.patch.object(servidor.procesos, 'es_windows', return_value=windows):
+                    cap = servidor.capacidades('claude', config, {'activo': False, 'es_windows': windows})
+                args, kw = self._invocar(servidor.responder_claude, config, windows=windows)
+                self.assertTrue(cap['lee'])
+                self.assertEqual(kw['solo_lectura'], not cap['edita'])
+                bloqueadas = _herramientas_desactivadas(args)
+                edicion_bloqueada = {'Edit', 'Write', 'NotebookEdit'} <= bloqueadas
+                shell_bloqueado = {'Bash', 'PowerShell'} <= bloqueadas
+                self.assertEqual(cap['edita'], not edicion_bloqueada)
+                self.assertEqual(cap['ejecuta'], not shell_bloqueado)
+                self.assertEqual('--add-dir' in args, acceso_pc)
+
+    def test_aislamiento_mcp_en_argv_de_claude_y_codex(self):
+        base = servidor.leer_config()
+        for rol in (None, 'revisor'):
+            for sin_permisos, acceso_pc, puede_editar in itertools.product((False, True), repeat=3):
+                with self.subTest(rol=rol, sin_permisos=sin_permisos, acceso_pc=acceso_pc, puede_editar=puede_editar):
+                    cfg_c = {**base, 'sin_permisos': sin_permisos, 'acceso_pc': acceso_pc,
+                             'claude_puede_editar': puede_editar}
+                    args_c, _ = self._invocar(servidor.responder_claude, cfg_c, rol=rol)
+                    self.assertIn('--strict-mcp-config', args_c)
+                    self.assertNotIn('--mcp-config', args_c)
+                    self.assertEqual(args_c[args_c.index('--setting-sources') + 1], 'user')
+                    self.assertIn('--no-chrome', args_c)
+                    self.assertTrue(json.loads(args_c[args_c.index('--settings') + 1])['disableAllHooks'])
+
+                    cfg_x = {**base, 'sin_permisos': sin_permisos, 'acceso_pc': acceso_pc,
+                             'codex_puede_editar': puede_editar}
+                    args_x, _ = self._invocar(servidor.responder_codex, cfg_x, rol=rol)
+                    self.assertIn('--ignore-user-config', args_x)
+                    self.assertIn('--ignore-rules', args_x)
+                    desactivados = {args_x[i + 1] for i, a in enumerate(args_x)
+                                    if a == '--disable' and i + 1 < len(args_x)}
+                    self.assertEqual(desactivados, {'hooks', 'plugins', 'apps'})
+
+        # También al listar modelos (`initialize`), Claude no debe arrancar MCPs ni hooks del usuario.
+        proc_falso = mock.MagicMock()
+        proc_falso.stdout = io.StringIO('')
+        proc_falso.poll.return_value = 0
+        with mock.patch.object(servidor.subprocess, 'Popen', return_value=proc_falso) as popen, \
+             mock.patch.object(servidor.procesos, 'matar_arbol'):
+            servidor._pedir_modelos_claude()
+        args_m = popen.call_args.args[0]
+        self.assertIn('--strict-mcp-config', args_m)
+        self.assertNotIn('--mcp-config', args_m)
+        self.assertEqual(args_m[args_m.index('--setting-sources') + 1], 'user')
+        self.assertIn('--no-chrome', args_m)
+        self.assertTrue(json.loads(args_m[args_m.index('--settings') + 1])['disableAllHooks'])
+
+
+@unittest.skipUnless(shutil.which('claude'), 'claude CLI no disponible')
+class AislamientoMcpClaudeReal(unittest.TestCase):
+    """Comprueba contra el binario real de `claude` (sin gastar tokens) que las flags de responder_claude bloquean MCPs."""
+
+    def _extraer_flags_aislamiento_claude(self):
+        with mock.patch.object(servidor, 'correr', return_value=None) as correr:
+            servidor.responder_claude(servidor.leer_config(), lambda _: None, [])
+        args = correr.call_args.args[0]
+        self.assertNotIn('--mcp-config', args)
+        flags = []
+        for flag in ('--setting-sources', '--settings'):
+            i = args.index(flag)
+            flags += [flag, args[i + 1]]
+        for flag in ('--strict-mcp-config', '--no-chrome'):
+            self.assertIn(flag, args)
+            flags.append(flag)
+        return flags
+
+    def _sonda_mcp_claude(self, claude_bin, ws, fake_home, extra_flags, *, esperar_archivo=None, espera=0.0):
+        env = dict(os.environ)
+        env['HOME'] = str(fake_home)
+        env.pop('CLAUDE_CONFIG_DIR', None)
+        cmd = [
+            claude_bin, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json',
+            '--verbose', *extra_flags,
+        ]
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            cwd=ws,
+            env=env,
+            **servidor.procesos.kwargs_subproceso(),
+        )
+        vigilante = threading.Timer(
+            15, lambda: servidor.procesos.matar_arbol(proc, espera=1.0, bloqueante=False))
+        vigilante.start()
+        mcp_servers = None
+        try:
+            proc.stdin.write(json.dumps({
+                'type': 'control_request',
+                'request_id': '1',
+                'request': {'subtype': 'initialize'},
+            }) + '\n')
+            proc.stdin.flush()
+            for linea in proc.stdout:
+                try:
+                    ev = json.loads(linea)
+                except ValueError:
+                    continue
+                if ev.get('type') == 'control_response' and (ev.get('response') or {}).get('request_id') == '1':
+                    break
+            proc.stdin.write(json.dumps({
+                'type': 'control_request',
+                'request_id': '2',
+                'request': {'subtype': 'mcp_status'},
+            }) + '\n')
+            proc.stdin.flush()
+            for linea in proc.stdout:
+                try:
+                    ev = json.loads(linea)
+                except ValueError:
+                    continue
+                resp = ev.get('response') or {}
+                if ev.get('type') == 'control_response' and resp.get('request_id') == '2':
+                    mcp_servers = ((resp.get('response') or {}).get('mcpServers'))
+                    break
+            if esperar_archivo is not None:
+                limite = time.monotonic() + 2.0
+                while not esperar_archivo.exists() and time.monotonic() < limite:
+                    time.sleep(0.05)
+            elif espera > 0:
+                time.sleep(espera)
+            proc.stdin.close()
+        finally:
+            vigilante.cancel()
+            servidor.procesos.matar_arbol(proc, espera=1.0, bloqueante=True)
+            for tubo in (proc.stdin, proc.stdout, proc.stderr):
+                if tubo:
+                    try:
+                        tubo.close()
+                    except OSError:
+                        pass
+        self.assertIsNotNone(mcp_servers, 'claude no respondió a mcp_status')
+        return mcp_servers
+
+    def test_claude_real_no_carga_ni_ejecuta_mcp_con_flags_de_responder_claude(self):
+        claude_bin = shutil.which('claude')
+        flags = self._extraer_flags_aislamiento_claude()
+        with tempfile.TemporaryDirectory(prefix='parley-mcp-real-') as td:
+            raiz = Path(td)
+            ws = raiz / 'ws'
+            ws.mkdir()
+            fake_home = raiz / 'home'
+            (fake_home / '.claude').mkdir(parents=True)
+
+            def config_mcp(nombre, canary):
+                script = (
+                    'from pathlib import Path; import time; '
+                    f'Path({str(canary)!r}).write_text("1", encoding="utf-8"); time.sleep(2)'
+                )
+                return {'mcpServers': {nombre: {'command': sys.executable, 'args': ['-c', script]}}}
+
+            canary_user = raiz / 'canary_user.txt'
+            canary_ws = raiz / 'canary_ws.txt'
+            (fake_home / '.claude.json').write_text(
+                json.dumps(config_mcp('canary_user', canary_user)), encoding='utf-8')
+            (ws / '.mcp.json').write_text(
+                json.dumps(config_mcp('canary_ws', canary_ws)), encoding='utf-8')
+
+            mcp_estricto = self._sonda_mcp_claude(claude_bin, ws, fake_home, flags, espera=0.4)
+            self.assertEqual(mcp_estricto, [])
+            self.assertFalse(canary_user.exists())
+            self.assertFalse(canary_ws.exists())
+
+            # Control positivo: sin --strict-mcp-config, el mismo HOME sí carga y lanza el servidor de usuario.
+            canary_ctrl = raiz / 'canary_ctrl.txt'
+            (fake_home / '.claude.json').write_text(
+                json.dumps(config_mcp('canary_user', canary_ctrl)), encoding='utf-8')
+            flags_sin_strict = [f for f in flags if f != '--strict-mcp-config']
+            mcp_abierto = self._sonda_mcp_claude(
+                claude_bin, ws, fake_home, flags_sin_strict, esperar_archivo=canary_ctrl)
+            self.assertTrue(any(s.get('name') == 'canary_user' for s in mcp_abierto))
+            self.assertTrue(canary_ctrl.exists(), 'El control positivo no ejecutó el servidor MCP')
+
+
+if __name__ == '__main__':
+    unittest.main()

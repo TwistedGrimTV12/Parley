@@ -1332,7 +1332,7 @@ def responder_codex(config, enviar, mensajes, marcha=None, proyecto=None, rol=No
         comando += ["-c", f"model_reasoning_effort={json.dumps(config['codex_esfuerzo'])}"]
     # «bypass»: sin sandbox de Codex. En Windows con acceso_pc no se concede salvo que el usuario lo active.
     bypass = bool(config.get("sin_permisos")) and not shell_bloqueada_windows(config)
-    solo_lectura = rol in ROLES_SOLO_LECTURA or not (bypass or config.get("codex_puede_editar", True))
+    solo_lectura = rol in ROLES_SOLO_LECTURA or not (config.get("sin_permisos") or config.get("codex_puede_editar", True))
     if solo_lectura:
         comando += ["--sandbox", "read-only"]
     elif bypass:
@@ -1886,8 +1886,11 @@ def _pedir_modelos_claude():
     No gasta tokens: no se envía ningún mensaje al modelo."""
     TRABAJO.mkdir(parents=True, exist_ok=True)
     try:
-        cmd = procesos.resolver_comando_seguro(
-            [CLAUDE, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
+        cmd = procesos.resolver_comando_seguro([
+            CLAUDE, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+            "--setting-sources", "user", "--strict-mcp-config", "--no-chrome",
+            "--settings", CLAUDE_AJUSTES_M5,
+        ])
         proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
