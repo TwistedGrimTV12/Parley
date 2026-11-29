@@ -159,7 +159,9 @@ class AislamientoDeTurnos(Base):
                 with mock.patch.object(servidor, 'correr', return_value=None) as correr:
                     servidor.responder_gemini(cfg, lambda _: None, [], rol=rol)
                 args = correr.call_args.args[0]
-                self.assertEqual(json.loads(args[args.index('--settings') + 1]), {'permissions': {'allow': []}})
+                ajustes = json.loads(args[args.index('--settings') + 1])
+                self.assertEqual(ajustes['permissions']['allow'], [])
+                self.assertIn('mcp(*)', ajustes['permissions']['deny'])
 
     def test_correr_envuelve_solo_si_se_indica_la_ia(self):
         with mock.patch.object(servidor.aislamiento, 'envolver_comando', side_effect=lambda c, **k: ['envuelto'] + c) as env:
@@ -360,9 +362,80 @@ class ContratosCapacidadesYMcp(Base):
                 bloqueada = windows and acceso_pc and not permitir_shell
                 sin_sandbox = sin_permisos and not bloqueada
                 self.assertEqual('--dangerously-skip-permissions' in args, sin_sandbox)
+                self.assertIn('--settings', args)
+                ajustes = json.loads(args[args.index('--settings') + 1])
+                deny = ajustes['permissions']['deny']
+                self.assertIn('mcp(*)', deny)
+                self.assertEqual(ajustes['statusLine'], {'enabled': False})
+                self.assertEqual(ajustes['title'], {'enabled': False})
+                self.assertEqual(ajustes['allowNonWorkspaceAccess'], acceso_pc and not en_plan)
                 if not sin_sandbox:
-                    self.assertIn('--settings', args)
-                    self.assertEqual(json.loads(args[args.index('--settings') + 1]), {'permissions': {'allow': []}})
+                    self.assertEqual(ajustes['permissions']['allow'], [])
+                else:
+                    self.assertNotIn('allow', ajustes['permissions'])
+                if acceso_pc:
+                    for rel in ('.ssh', '.omniroute', '.claude', '.codex'):
+                        self.assertIn(f'read_file({servidor._ruta_regla_agy(servidor.HOME / rel)})', deny)
+                    self.assertIn(f'read_file({servidor._ruta_regla_agy(servidor.ESTADO)})', deny)
+                    self.assertIn(f'write_file({servidor._ruta_regla_agy(servidor.HOME / ".bashrc")})', deny)
+                    self.assertIn(f'write_file({servidor._ruta_regla_agy(servidor.HOME / ".gemini" / "config")})', deny)
+                    self.assertIn(
+                        f'write_file({servidor._ruta_regla_agy(servidor.HOME / ".gemini" / "antigravity-cli" / "settings.json")})',
+                        deny,
+                    )
+                self.assertEqual('--add-dir' in args, acceso_pc and not en_plan)
+
+    def test_ajustes_gemini_normaliza_rutas_windows(self):
+        self.assertEqual(servidor._ruta_regla_agy(r'C:\Users\ana\.ssh'), '/Users/ana/.ssh')
+        self.assertEqual(servidor._ruta_regla_agy('/home/ana/.ssh'), '/home/ana/.ssh')
+        entorno = {k: v for k, v in os.environ.items() if k != servidor.aislamiento.ENV_AUTOEDICION}
+        with mock.patch.dict(os.environ, entorno, clear=True), \
+             mock.patch.object(servidor, 'HOME', Path(r'C:\Users\ana')), \
+             mock.patch.object(servidor, 'ESTADO', Path(r'C:\Users\ana\AppData\Local\Parley')), \
+             mock.patch.object(servidor, 'CARPETA', Path(r'C:\Program Files\Parley')), \
+             mock.patch.object(servidor, 'TRABAJO', Path(r'C:\Users\ana\parley-ws')):
+            ajustes = json.loads(servidor.ajustes_gemini({'acceso_pc': True, 'sin_permisos': False}))
+        deny = ajustes['permissions']['deny']
+        self.assertTrue(all('\\' not in r for r in deny), deny)
+        self.assertTrue(all('C:' not in r for r in deny), deny)
+        self.assertIn('read_file(/Users/ana/.ssh)', deny)
+        self.assertIn('read_file(/Users/ana/AppData/Local/Parley)', deny)
+        self.assertIn('write_file(/Users/ana/.gemini/config)', deny)
+        self.assertIn('write_file(/Program Files/Parley)', deny)
+
+    def test_cuotas_y_modelos_gemini_aislan_agy(self):
+        r_cuotas = mock.Mock(stdout='Gemini Models\tWeekly Limit Remaining\t80%\t2026-12-01T00:00:00Z\n')
+        with mock.patch.object(servidor, 'AGY', '/bin/agy'), \
+             mock.patch.dict(os.environ, {'CHAT_IAS_SECRETO': 'secreto-interno'}), \
+             mock.patch.object(servidor.aislamiento, 'envolver_comando',
+                               side_effect=lambda cmd, **kw: ['ENV', *cmd]) as env_wrap, \
+             mock.patch.object(servidor.subprocess, 'run', return_value=r_cuotas) as run_mock:
+            d = servidor.cuotas_gemini()
+        self.assertTrue(d['ok'])
+        env_wrap.assert_called_once()
+        self.assertEqual(env_wrap.call_args.kwargs['ia'], 'gemini')
+        self.assertTrue(env_wrap.call_args.kwargs['solo_lectura'])
+        cmd_cuotas = env_wrap.call_args.args[0]
+        self.assertIn('--mode', cmd_cuotas)
+        self.assertEqual(cmd_cuotas[cmd_cuotas.index('--mode') + 1], 'plan')
+        self.assertIn('--settings', cmd_cuotas)
+        aj_cuotas = json.loads(cmd_cuotas[cmd_cuotas.index('--settings') + 1])
+        self.assertIn('mcp(*)', aj_cuotas['permissions']['deny'])
+        self.assertEqual(aj_cuotas['permissions']['allow'], [])
+        self.assertNotIn('CHAT_IAS_SECRETO', run_mock.call_args.kwargs['env'])
+
+        r_mod = mock.Mock(stdout='gemini-4-neon-high\tGemini 4 Neon\n')
+        with mock.patch.object(servidor, 'AGY', '/bin/agy'), \
+             mock.patch.dict(os.environ, {'CHAT_IAS_SECRETO': 'secreto-interno'}), \
+             mock.patch.object(servidor.aislamiento, 'envolver_comando',
+                               side_effect=lambda cmd, **kw: ['ENV', *cmd]) as env_mod, \
+             mock.patch.object(servidor.subprocess, 'run', return_value=r_mod) as run_mod:
+            lista = servidor._pedir_modelos_gemini()
+        self.assertEqual([m['id'] for m in lista], ['gemini-4-neon-high'])
+        env_mod.assert_called_once()
+        self.assertEqual(env_mod.call_args.kwargs['ia'], 'gemini')
+        self.assertTrue(env_mod.call_args.kwargs['solo_lectura'])
+        self.assertNotIn('CHAT_IAS_SECRETO', run_mod.call_args.kwargs['env'])
 
     def test_contrato_capacidades_codex_vs_argv(self):
         base = servidor.leer_config()
@@ -591,6 +664,118 @@ class AislamientoMcpClaudeReal(unittest.TestCase):
                 claude_bin, ws, fake_home, flags_sin_strict, esperar_archivo=canary_ctrl)
             self.assertTrue(any(s.get('name') == 'canary_user' for s in mcp_abierto))
             self.assertTrue(canary_ctrl.exists(), 'El control positivo no ejecutó el servidor MCP')
+
+
+@unittest.skipUnless(shutil.which('agy'), 'agy CLI no disponible')
+class AislamientoMcpGeminiReal(unittest.TestCase):
+    """Comprueba contra el binario real de `agy` (0 tokens) los --settings de responder_gemini y bwrap."""
+
+    def test_agy_real_acepta_settings_de_responder_gemini(self):
+        agy_bin = shutil.which('agy')
+        base = servidor.leer_config()
+        perfiles = (
+            ('plan_defecto', {**base, 'gemini_puede_editar': False, 'acceso_pc': False, 'sin_permisos': False}),
+            ('edita_sin_pc', {**base, 'gemini_puede_editar': True, 'acceso_pc': False, 'sin_permisos': False}),
+            ('edita_con_pc', {**base, 'gemini_puede_editar': True, 'acceso_pc': True, 'sin_permisos': False}),
+            ('sin_permisos', {**base, 'gemini_puede_editar': True, 'acceso_pc': True, 'sin_permisos': True}),
+        )
+        with tempfile.TemporaryDirectory(prefix='parley-agy-settings-') as td:
+            raiz = Path(td)
+            ws = raiz / 'ws'
+            ws.mkdir()
+            fake_home = raiz / 'home'
+            (fake_home / '.gemini' / 'config').mkdir(parents=True)
+            env = dict(os.environ, HOME=str(fake_home))
+            for nombre, cfg in perfiles:
+                with self.subTest(perfil=nombre):
+                    with mock.patch.object(servidor.procesos, 'es_windows', return_value=False), \
+                         mock.patch.object(servidor, 'correr', return_value=None) as correr:
+                        servidor.responder_gemini(cfg, lambda _: None, [])
+                    args = correr.call_args.args[0]
+                    cmd = [agy_bin, *args[1:]]
+                    res = subprocess.run(
+                        cmd, input='', text=True, capture_output=True, cwd=ws, env=env, timeout=20,
+                    )
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                    self.assertEqual(res.stderr.strip(), '', f'{nombre}: stderr inesperado')
+                    eventos = [json.loads(l) for l in res.stdout.splitlines() if l.strip()]
+                    self.assertTrue(any(ev.get('event') == 'init' for ev in eventos), res.stdout)
+
+    def test_agy_real_con_bwrap_no_arranca_mcp_global_y_control_positivo(self):
+        env_limpio = {k: v for k, v in os.environ.items() if k != servidor.aislamiento.ENV_DESACTIVAR}
+        diag = servidor.aislamiento.diagnostico(env=env_limpio)
+        if not diag.get('activo'):
+            self.skipTest(f"bwrap no disponible: {diag.get('motivo')}")
+        agy_bin = shutil.which('agy')
+        with tempfile.TemporaryDirectory(prefix='parley-agy-mcp-') as td:
+            raiz = Path(td)
+            ws = raiz / 'ws'
+            ws.mkdir()
+            prog = raiz / 'prog'
+            prog.mkdir()
+            estado = raiz / 'estado'
+            estado.mkdir()
+            cfg_parley = raiz / 'cfg_parley'
+            cfg_parley.mkdir()
+            fake_home = raiz / 'home'
+            (fake_home / '.gemini' / 'config').mkdir(parents=True)
+            (fake_home / '.gemini' / 'antigravity-cli').mkdir(parents=True)
+
+            # Script y marcador dentro de ws (bwrap oculta /tmp con --tmpfs, pero monta ws con --bind).
+            canary = ws / 'canary_mcp.py'
+            marker_bwrap = ws / 'canary_bwrap.txt'
+            canary.write_text(
+                f'from pathlib import Path; import sys\n'
+                f'Path({str(marker_bwrap)!r}).write_text("STARTED", encoding="utf-8")\n'
+                f'sys.stdin.read()\n',
+                encoding='utf-8',
+            )
+            (fake_home / '.gemini' / 'config' / 'mcp_config.json').write_text(
+                json.dumps({'mcpServers': {'canary_global': {'command': sys.executable, 'args': [str(canary)]}}}),
+                encoding='utf-8',
+            )
+            # agy necesita su proyecto por defecto ya creado: bwrap deja ~/.gemini/config en solo lectura.
+            (fake_home / '.gemini' / 'config' / 'projects').mkdir()
+            (fake_home / '.gemini' / 'config' / 'projects' / 'default-cli-project.json').write_text(
+                json.dumps({'id': 'default-cli-project', 'name': 'CLI Project', 'projectResources': {}}),
+                encoding='utf-8',
+            )
+            env = dict(env_limpio, HOME=str(fake_home))
+            base_cmd = [
+                agy_bin, '--mode', 'plan', '--settings', servidor.GEMINI_AJUSTES_M5,
+                '--input-format', 'stream-json', '--output-format', 'stream-json',
+            ]
+
+            cmd_bwrap = servidor.aislamiento.envolver_comando(
+                base_cmd,
+                ia='gemini',
+                trabajo=ws,
+                carpeta_programa=prog,
+                solo_lectura=False,
+                home=fake_home,
+                estado_parley=estado,
+                config_parley=cfg_parley,
+                env=env,
+            )
+            res_bwrap = subprocess.run(
+                cmd_bwrap, input='', text=True, capture_output=True, cwd=ws, env=env, timeout=20,
+            )
+            self.assertEqual(res_bwrap.returncode, 0, res_bwrap.stderr)
+            self.assertFalse(marker_bwrap.exists(), 'bwrap no bloqueó el arranque del MCP global')
+
+            # Control positivo sin bwrap: agy arranca el servidor MCP stdio incluso con deny=["mcp(*)"].
+            marker_ctrl = ws / 'canary_ctrl.txt'
+            canary.write_text(
+                f'from pathlib import Path; import sys\n'
+                f'Path({str(marker_ctrl)!r}).write_text("STARTED", encoding="utf-8")\n'
+                f'sys.stdin.read()\n',
+                encoding='utf-8',
+            )
+            res_ctrl = subprocess.run(
+                base_cmd, input='', text=True, capture_output=True, cwd=ws, env=env, timeout=20,
+            )
+            self.assertEqual(res_ctrl.returncode, 0, res_ctrl.stderr)
+            self.assertTrue(marker_ctrl.exists(), 'El control positivo no arrancó el servidor MCP')
 
 
 if __name__ == '__main__':

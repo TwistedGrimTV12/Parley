@@ -221,12 +221,15 @@ def _probar_bwrap(ruta_bwrap: str) -> tuple[bool, str]:
         if res.returncode == 0:
             resultado = (True, "Aislamiento activo con bubblewrap (bwrap).")
         else:
-            detalle = (res.stderr or "").strip().splitlines()
+            detalle = (res.stderr or "").strip().splitlines() if isinstance(res.stderr, str) else []
             msg = detalle[0] if detalle else f"código {res.returncode}"
             resultado = (False, f"bwrap no pudo crear el sandbox ({msg}).")
     except (OSError, subprocess.SubprocessError) as exc:
         resultado = (False, f"No se pudo comprobar bwrap: {exc}")
-    _cache_soporte[ruta_bwrap] = resultado
+        _cache_soporte[ruta_bwrap] = resultado
+        return resultado
+    if isinstance(res.returncode, int):
+        _cache_soporte[ruta_bwrap] = resultado
     return resultado
 
 

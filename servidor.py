@@ -1102,7 +1102,56 @@ def capacidades(ia, config, diag=None):
     elif sandbox_so:
         motivo += " Aislada con bubblewrap."
     return {"lee": lee, "edita": edita, "ejecuta": ejecuta, "aislado": aislado, "motivo": motivo}
-GEMINI_AJUSTES_M5 = '{"permissions":{"allow":[]}}'
+GEMINI_AJUSTES_M5 = json.dumps({
+    "allowNonWorkspaceAccess": False,
+    "statusLine": {"enabled": False},
+    "title": {"enabled": False},
+    "permissions": {"allow": [], "deny": ["mcp(*)"]},
+}, separators=(",", ":"))
+
+
+def _ruta_regla_agy(ruta):
+    """Normaliza una ruta al formato de reglas de agy ('/' y sin letra de unidad en Windows)."""
+    texto = str(ruta).replace("\\", "/")
+    if len(texto) >= 2 and texto[1] == ":" and texto[0].isalpha():
+        texto = texto[2:]
+    return texto
+
+
+def ajustes_gemini(config, *, solo_lectura=False):
+    """JSON de --settings para agy: bloquea llamadas MCP en todo modo, desactiva statusLine/title,
+    fija allowNonWorkspaceAccess y, con acceso_pc, añade reglas deny de defensa en profundidad."""
+    acceso_pc = bool(config.get("acceso_pc"))
+    sin_permisos = bool(config.get("sin_permisos"))
+    deny = ["mcp(*)"]
+    if acceso_pc:
+        for r in _DENY_LECTURA_HOME:
+            deny.append(f"read_file({_ruta_regla_agy(HOME / r)})")
+        deny.append(f"read_file({_ruta_regla_agy(ESTADO)})")
+        for cli_dir in (".claude", ".codex"):
+            deny.append(f"read_file({_ruta_regla_agy(HOME / cli_dir)})")
+        for r in _DENY_ESCRITURA_ARCHIVOS_HOME:
+            deny.append(f"write_file({_ruta_regla_agy(HOME / r)})")
+        for r in _DENY_ESCRITURA_CARPETAS_HOME:
+            deny.append(f"write_file({_ruta_regla_agy(HOME / r)})")
+        deny.append(f"write_file({_ruta_regla_agy(HOME / '.gemini' / 'config')})")
+        deny.append(f"write_file({_ruta_regla_agy(HOME / '.gemini' / 'antigravity-cli' / 'settings.json')})")
+        autoeditar = os.environ.get(aislamiento.ENV_AUTOEDICION) == "1"
+        if not autoeditar and not aislamiento._es_subruta(TRABAJO, CARPETA):
+            deny.append(f"write_file({_ruta_regla_agy(CARPETA)})")
+        else:
+            for nombre_interno in ("config.json", "uso.json"):
+                deny.append(f"write_file({_ruta_regla_agy(CARPETA / nombre_interno)})")
+    permisos = {"deny": list(dict.fromkeys(deny))}
+    if solo_lectura or not sin_permisos:
+        permisos["allow"] = []
+    ajustes = {
+        "allowNonWorkspaceAccess": bool(acceso_pc and not solo_lectura),
+        "statusLine": {"enabled": False},
+        "title": {"enabled": False},
+        "permissions": permisos,
+    }
+    return json.dumps(ajustes, separators=(",", ":"))
 
 
 def responder_claude(config, enviar, mensajes, marcha=None, proyecto=None, rol=None, equipo=None):
@@ -1208,18 +1257,13 @@ def responder_gemini(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
     comando = [AGY]
     if config.get("gemini_modelo"):
         comando += ["--model", config["gemini_modelo"]]
-    if rol in ROLES_SOLO_LECTURA:
-        comando += ["--mode", "plan", "--settings", GEMINI_AJUSTES_M5]   # revisor / consejo: solo lectura sin allow heredado
-    elif shell_bloqueada_windows(config):
-        # agy no deja separar «editar» de «ejecutar»: sin sandbox del sistema, la única forma de no darle
-        # shell es el modo plan (sin herramientas).
-        comando += ["--mode", "plan", "--settings", GEMINI_AJUSTES_M5]
+    solo_lectura = (rol in ROLES_SOLO_LECTURA or shell_bloqueada_windows(config)
+                    or not (config.get("sin_permisos") or config.get("gemini_puede_editar")))
+    if solo_lectura:
+        comando += ["--mode", "plan"]
     elif config.get("sin_permisos"):
         comando += ["--dangerously-skip-permissions"]
-    elif not config.get("gemini_puede_editar"):
-        comando += ["--mode", "plan", "--settings", GEMINI_AJUSTES_M5]   # solo lectura sin allow heredado
-    else:
-        comando += ["--settings", GEMINI_AJUSTES_M5]                     # no heredar permissions.allow globales (M-5)
+    comando += ["--settings", ajustes_gemini(config, solo_lectura=solo_lectura)]
     # Medido con agy real (2026-11-28, carpeta temporal):
     #  - "--mode plan": deniega TODA herramienta (comandos, escribir y también leer archivos con
     #    cat); Gemini solo responde con lo que va en el prompt. Es el único freno real.
@@ -1229,7 +1273,7 @@ def responder_gemini(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
     #    protección ni presentarlo como tal.
     #  - NO usar "--mode accept-edits": en modo -p agy niega en silencio cualquier comando
     #    ("headless mode cannot prompt") y Gemini termina sin responder.
-    if config.get("acceso_pc"):
+    if config.get("acceso_pc") and not solo_lectura:
         comando += ["--add-dir", str(HOME)]
     # stream-json en entrada y salida: el prompt entra por stdin (evita el límite de 32 KB en Windows)
     # y el texto llega en vivo junto con cada herramienta.
@@ -1299,8 +1343,6 @@ def responder_gemini(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
                 estado["error"] = r.get("error") or f"agy terminó con estado {r.get('status')}"
 
     avisos = []
-    solo_lectura = (rol in ROLES_SOLO_LECTURA or shell_bloqueada_windows(config)
-                    or not (config.get("sin_permisos") or config.get("gemini_puede_editar")))
     error = correr(comando, entrada_ndjson, enviar, interpretar, avisos, marcha=marcha,
                    ia="gemini", solo_lectura=solo_lectura)
     if estado["linea"]:                             # lo que quedó sin salto de línea al final
@@ -1797,12 +1839,17 @@ def cuotas_claude():
 def cuotas_gemini():
     if not AGY:
         return {"ok": False, "error": "agy (Antigravity) no está instalado."}
+    TRABAJO.mkdir(parents=True, exist_ok=True)
     try:
-        cmd = procesos.resolver_comando_seguro([AGY, "-p", "/quota"])
+        cmd = procesos.resolver_comando_seguro([AGY, "-p", "/quota", "--mode", "plan", "--settings", GEMINI_AJUSTES_M5])
+        cmd = aislamiento.envolver_comando(
+            cmd, ia="gemini", trabajo=TRABAJO, carpeta_programa=CARPETA,
+            solo_lectura=True, acceso_pc=False, home=HOME, estado_parley=ESTADO,
+        )
         extra = {"creationflags": procesos.CREATE_NO_WINDOW} if procesos.es_windows() else {}
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=15, stdin=subprocess.DEVNULL,
-                           cwd=tempfile.gettempdir(), **extra)
+                           cwd=tempfile.gettempdir(), env=aislamiento.limpiar_entorno(os.environ), **extra)
     except (OSError, subprocess.TimeoutExpired, procesos.ErrorComandoInseguro):
         return {"ok": False, "error": "agy no contestó a /quota a tiempo."}
     grupos = {}
@@ -1937,11 +1984,17 @@ def _pedir_modelos_claude():
 
 def _pedir_modelos_gemini():
     """Modelos que ofrece `agy models` en este momento."""
+    TRABAJO.mkdir(parents=True, exist_ok=True)
     try:
         cmd = procesos.resolver_comando_seguro([AGY, "models"])
+        cmd = aislamiento.envolver_comando(
+            cmd, ia="gemini", trabajo=TRABAJO, carpeta_programa=CARPETA,
+            solo_lectura=True, acceso_pc=False, home=HOME, estado_parley=ESTADO,
+        )
         extra = {"creationflags": procesos.CREATE_NO_WINDOW} if procesos.es_windows() else {}
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=20, stdin=subprocess.DEVNULL, **extra)
+                           errors="replace", timeout=20, stdin=subprocess.DEVNULL,
+                           cwd=tempfile.gettempdir(), env=aislamiento.limpiar_entorno(os.environ), **extra)
     except (OSError, subprocess.TimeoutExpired, procesos.ErrorComandoInseguro):
         return []
     modelos = []
