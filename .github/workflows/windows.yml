@@ -114,3 +114,32 @@ jobs:
             empaquetado/windows/salida/Parley-Setup-*.exe
             empaquetado/windows/salida/Parley-Setup-*.exe.sha256
           retention-days: 14
+
+  validar-agy-windows:
+    name: Validar agy real en Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar Antigravity CLI (agy.exe)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          irm https://antigravity.google/cli/install.ps1 | iex
+          $agyDir = Join-Path $env:LOCALAPPDATA "agy\bin"
+          $agyExe = Join-Path $agyDir "agy.exe"
+          if (-not (Test-Path $agyExe)) {
+            throw "No se encontró agy.exe tras instalar en $agyExe"
+          }
+          $agyDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & $agyExe --version
+
+      - name: Validar agy real y contratos de seguridad en Windows
+        shell: pwsh
+        env:
+          PARLEY_REQUERIR_AGY: "1"
+        run: python -m unittest tests.test_seguridad_permisos.AislamientoMcpGeminiReal -v

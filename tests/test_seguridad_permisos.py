@@ -1,4 +1,5 @@
 """Regresiones de permisos y del cierre; nunca envían señales reales."""
+import contextlib
 import io
 import itertools
 import json
@@ -666,35 +667,186 @@ class AislamientoMcpClaudeReal(unittest.TestCase):
             self.assertTrue(canary_ctrl.exists(), 'El control positivo no ejecutó el servidor MCP')
 
 
-@unittest.skipUnless(shutil.which('agy'), 'agy CLI no disponible')
+def _buscar_agy_real():
+    return servidor.procesos.buscar_ejecutable('agy') or shutil.which('agy')
+
+
+def _requerir_o_omitir_agy(testcase):
+    agy_bin = _buscar_agy_real()
+    if agy_bin:
+        return agy_bin
+    if os.environ.get('PARLEY_REQUERIR_AGY') == '1':
+        testcase.fail('PARLEY_REQUERIR_AGY=1 pero agy no está disponible')
+    testcase.skipTest('agy CLI no disponible')
+
+
+def _entorno_home_aislado(fake_home, base_env=None):
+    env = dict(os.environ if base_env is None else base_env)
+    home_str = str(fake_home)
+    env['HOME'] = home_str
+    if os.name == 'nt':
+        env['USERPROFILE'] = home_str
+        drive, tail = os.path.splitdrive(home_str)
+        if drive:
+            env['HOMEDRIVE'] = drive
+            env['HOMEPATH'] = tail or '\\'
+    return env
+
+
+def _pid_vivo_windows(pid):
+    """True si el pid existe y no ha terminado (GetExitCodeProcess == STILL_ACTIVE)."""
+    import ctypes
+    from ctypes import wintypes
+    kernel = servidor.procesos._kernel32()
+    handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return False
+    try:
+        codigo = wintypes.DWORD()
+        return bool(kernel.GetExitCodeProcess(handle, ctypes.byref(codigo))) and codigo.value == 259
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def _escribir_canario(script):
+    """Servidor MCP falso: escribe su PID en el marcador (argv[1]) y espera a que cierren su stdin."""
+    script.write_text(
+        'import os, sys\n'
+        'from pathlib import Path\n'
+        'Path(sys.argv[1]).write_text(str(os.getpid()), encoding="utf-8")\n'
+        'sys.stdin.read()\n',
+        encoding='utf-8',
+    )
+    return script
+
+
+def _config_mcp(nombre, canario, marcador):
+    return {'mcpServers': {nombre: {'command': sys.executable, 'args': [str(canario), str(marcador)]}}}
+
+
+def _ajustes_sin_deny():
+    """Mismos ajustes que GEMINI_AJUSTES_M5 salvo `deny`: así el control solo difiere en lo que se mide."""
+    ajustes = json.loads(servidor.GEMINI_AJUSTES_M5)
+    ajustes['permissions']['deny'] = []
+    return json.dumps(ajustes, separators=(',', ':'))
+
+
+def _leer_pid(marcador):
+    try:
+        return int(Path(marcador).read_text(encoding='utf-8').strip())
+    except (OSError, ValueError):
+        return None
+
+
+def _esperar_pids(marcadores, *, timeout):
+    """Sondea los marcadores hasta que todos tengan PID o venza el plazo; devuelve {nombre: pid|None}."""
+    fin = time.monotonic() + timeout
+    pids = {n: _leer_pid(m) for n, m in marcadores.items()}
+    while time.monotonic() < fin and not all(p is not None for p in pids.values()):
+        time.sleep(0.25)
+        pids = {n: _leer_pid(m) for n, m in marcadores.items()}
+    return pids
+
+
+@contextlib.contextmanager
+def _agy_en_marcha(agy_bin, ajustes, ws, env):
+    """Lanza agy con stdin ABIERTO (como en producción), dentro de un Job Object, y mata el árbol al salir.
+
+    Con stdin abierto agy no emite `init` hasta recibir un mensaje, pero sí arranca los MCP; por eso
+    la señal de arranque es el marcador del canario y no el evento `init`.
+    """
+    cmd = [agy_bin, '--mode', 'plan', '--settings', ajustes,
+           '--input-format', 'stream-json', '--output-format', 'stream-json']
+    proc = subprocess.Popen(
+        cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, encoding='utf-8', errors='replace', cwd=ws, env=env,
+        **servidor.procesos.kwargs_subproceso(),
+    )
+    salida = []
+
+    def drenar():
+        for linea in proc.stdout:
+            salida.append(linea)
+
+    threading.Thread(target=drenar, daemon=True).start()
+    vigilante = threading.Timer(90, lambda: servidor.procesos.matar_arbol(proc, espera=1.0, bloqueante=False))
+    vigilante.daemon = True
+    vigilante.start()
+    job = servidor.procesos.vincular_job_windows(proc)
+    try:
+        yield proc, job, salida
+    finally:
+        vigilante.cancel()
+        servidor.procesos.matar_arbol(proc, espera=2.0, bloqueante=True)
+        for tubo in (proc.stdin, proc.stdout):
+            if tubo:
+                try:
+                    tubo.close()
+                except OSError:
+                    pass
+
+
 class AislamientoMcpGeminiReal(unittest.TestCase):
-    """Comprueba contra el binario real de `agy` (0 tokens) los --settings de responder_gemini y bwrap."""
+    """Comprueba contra el binario real de `agy` (0 tokens) los --settings de responder_gemini, bwrap y Windows."""
 
     def test_agy_real_acepta_settings_de_responder_gemini(self):
-        agy_bin = shutil.which('agy')
+        agy_bin = _requerir_o_omitir_agy(self)
         base = servidor.leer_config()
         perfiles = (
-            ('plan_defecto', {**base, 'gemini_puede_editar': False, 'acceso_pc': False, 'sin_permisos': False}),
-            ('edita_sin_pc', {**base, 'gemini_puede_editar': True, 'acceso_pc': False, 'sin_permisos': False}),
-            ('edita_con_pc', {**base, 'gemini_puede_editar': True, 'acceso_pc': True, 'sin_permisos': False}),
-            ('sin_permisos', {**base, 'gemini_puede_editar': True, 'acceso_pc': True, 'sin_permisos': True}),
+            ('plan_defecto', False, {**base, 'gemini_puede_editar': False, 'acceso_pc': False, 'sin_permisos': False}),
+            ('edita_sin_pc', False, {**base, 'gemini_puede_editar': True, 'acceso_pc': False, 'sin_permisos': False}),
+            ('edita_con_pc', False, {**base, 'gemini_puede_editar': True, 'acceso_pc': True, 'sin_permisos': False}),
+            ('sin_permisos', False, {**base, 'gemini_puede_editar': True, 'acceso_pc': True, 'sin_permisos': True}),
+            ('win_acceso_pc_shell_bloqueada', True, {
+                **base, 'gemini_puede_editar': True, 'acceso_pc': True,
+                'sin_permisos': True, 'windows_permitir_shell': False,
+            }),
+            ('win_acceso_pc_shell_activa', True, {
+                **base, 'gemini_puede_editar': True, 'acceso_pc': True,
+                'sin_permisos': False, 'windows_permitir_shell': True,
+            }),
         )
         with tempfile.TemporaryDirectory(prefix='parley-agy-settings-') as td:
             raiz = Path(td)
             ws = raiz / 'ws'
             ws.mkdir()
+            prog = raiz / 'prog'
+            prog.mkdir()
+            estado = raiz / 'estado'
+            estado.mkdir()
             fake_home = raiz / 'home'
             (fake_home / '.gemini' / 'config').mkdir(parents=True)
-            env = dict(os.environ, HOME=str(fake_home))
-            for nombre, cfg in perfiles:
+            env = _entorno_home_aislado(fake_home)
+            for nombre, es_win, cfg in perfiles:
                 with self.subTest(perfil=nombre):
-                    with mock.patch.object(servidor.procesos, 'es_windows', return_value=False), \
+                    with mock.patch.object(servidor, 'HOME', fake_home), \
+                         mock.patch.object(servidor, 'TRABAJO', ws), \
+                         mock.patch.object(servidor, 'CARPETA', prog), \
+                         mock.patch.object(servidor, 'ESTADO', estado), \
+                         mock.patch.dict(os.environ, {servidor.aislamiento.ENV_AUTOEDICION: ''}), \
+                         mock.patch.object(servidor.procesos, 'es_windows', return_value=es_win), \
                          mock.patch.object(servidor, 'correr', return_value=None) as correr:
                         servidor.responder_gemini(cfg, lambda _: None, [])
                     args = correr.call_args.args[0]
-                    cmd = [agy_bin, *args[1:]]
+                    if nombre == 'win_acceso_pc_shell_bloqueada':
+                        self.assertIn('--mode', args)
+                        self.assertEqual(args[args.index('--mode') + 1], 'plan')
+                        self.assertNotIn('--add-dir', args)
+                    elif nombre == 'win_acceso_pc_shell_activa':
+                        self.assertIn('--add-dir', args)
+                        self.assertEqual(args[args.index('--add-dir') + 1], str(fake_home))
+                    cmd = servidor.procesos.resolver_comando_seguro([agy_bin, *args[1:]])
                     res = subprocess.run(
-                        cmd, input='', text=True, capture_output=True, cwd=ws, env=env, timeout=20,
+                        cmd,
+                        input='',
+                        text=True,
+                        encoding='utf-8',
+                        errors='replace',
+                        capture_output=True,
+                        cwd=ws,
+                        env=env,
+                        timeout=30,
+                        **servidor.procesos.kwargs_subproceso(),
                     )
                     self.assertEqual(res.returncode, 0, res.stderr)
                     self.assertEqual(res.stderr.strip(), '', f'{nombre}: stderr inesperado')
@@ -706,7 +858,7 @@ class AislamientoMcpGeminiReal(unittest.TestCase):
         diag = servidor.aislamiento.diagnostico(env=env_limpio)
         if not diag.get('activo'):
             self.skipTest(f"bwrap no disponible: {diag.get('motivo')}")
-        agy_bin = shutil.which('agy')
+        agy_bin = _requerir_o_omitir_agy(self)
         with tempfile.TemporaryDirectory(prefix='parley-agy-mcp-') as td:
             raiz = Path(td)
             ws = raiz / 'ws'
@@ -740,7 +892,7 @@ class AislamientoMcpGeminiReal(unittest.TestCase):
                 json.dumps({'id': 'default-cli-project', 'name': 'CLI Project', 'projectResources': {}}),
                 encoding='utf-8',
             )
-            env = dict(env_limpio, HOME=str(fake_home))
+            env = _entorno_home_aislado(fake_home, base_env=env_limpio)
             base_cmd = [
                 agy_bin, '--mode', 'plan', '--settings', servidor.GEMINI_AJUSTES_M5,
                 '--input-format', 'stream-json', '--output-format', 'stream-json',
@@ -776,6 +928,100 @@ class AislamientoMcpGeminiReal(unittest.TestCase):
             )
             self.assertEqual(res_ctrl.returncode, 0, res_ctrl.stderr)
             self.assertTrue(marker_ctrl.exists(), 'El control positivo no arrancó el servidor MCP')
+
+    # ---- Windows nativo: tres pruebas independientes (resolución, sonda MCP, limpieza del árbol) ----
+
+    @unittest.skipUnless(os.name == 'nt', 'solo Windows nativo')
+    def test_agy_real_windows_resuelve_exe_directo_y_responde_version(self):
+        agy_bin = _requerir_o_omitir_agy(self)
+        self.assertEqual(Path(agy_bin).suffix.lower(), '.exe')
+        self.assertEqual(servidor.procesos.resolver_comando_seguro([agy_bin, '--version']), [agy_bin, '--version'])
+        ver_res = subprocess.run(
+            [agy_bin, '--version'], text=True, encoding='utf-8', errors='replace',
+            capture_output=True, timeout=15, **servidor.procesos.kwargs_subproceso(),
+        )
+        self.assertEqual(ver_res.returncode, 0, ver_res.stderr)
+        ver = (ver_res.stdout or ver_res.stderr).strip()
+        self.assertTrue(ver, 'agy --version no devolvió versión')
+        print(f'[windows-agy] version={ver.splitlines()[0]}', flush=True)
+
+    @unittest.skipUnless(os.name == 'nt', 'solo Windows nativo')
+    def test_agy_real_windows_deny_mcp_con_control_positivo(self):
+        """Mide si `deny: ["mcp(*)"]` impide ARRANCAR servidores MCP stdio en Windows.
+
+        Por cada ubicación (global y de workspace) hay dos ejecuciones idénticas salvo `deny`:
+        - control (deny vacío): el canario DEBE arrancar; si no, esa ubicación es INCONCLUSA.
+        - con GEMINI_AJUSTES_M5: se registra y se afirma el comportamiento conocido (Linux): arranca.
+        """
+        agy_bin = _requerir_o_omitir_agy(self)
+        with tempfile.TemporaryDirectory(prefix='parley-agy-win-', ignore_cleanup_errors=True) as td:
+            raiz = Path(td)
+            ws = raiz / 'ws'
+            (ws / '.agents').mkdir(parents=True)
+            fake_home = raiz / 'home'
+            (fake_home / '.gemini' / 'config').mkdir(parents=True)
+            env = _entorno_home_aislado(fake_home)
+            canario = _escribir_canario(ws / 'canario.py')
+
+            def escenario(nombre, ajustes):
+                marcadores = {
+                    'global': ws / f'{nombre}_global.pid',
+                    'workspace': ws / f'{nombre}_workspace.pid',
+                }
+                (fake_home / '.gemini' / 'config' / 'mcp_config.json').write_text(
+                    json.dumps(_config_mcp('canary_global', canario, marcadores['global'])), encoding='utf-8')
+                (ws / '.agents' / 'mcp_config.json').write_text(
+                    json.dumps(_config_mcp('canary_ws', canario, marcadores['workspace'])), encoding='utf-8')
+                with _agy_en_marcha(agy_bin, ajustes, ws, env) as (proc, _job, _salida):
+                    return _esperar_pids(marcadores, timeout=15.0)
+
+            control = escenario('control', _ajustes_sin_deny())
+            con_deny = escenario('deny', servidor.GEMINI_AJUSTES_M5)
+            print(f'[windows-agy] mcp control(sin deny)={control} con_deny={con_deny}', flush=True)
+
+            self.assertIsNotNone(
+                control['global'],
+                'INCONCLUSO: el control sin deny no arrancó el MCP global; no se puede interpretar el resultado con deny')
+            for ubicacion in ('global', 'workspace'):
+                if control[ubicacion] is None:
+                    print(f'[windows-agy] {ubicacion}: INCONCLUSO (agy no arranca esa ubicación ni sin deny)', flush=True)
+                    continue
+                with self.subTest(ubicacion=ubicacion):
+                    self.assertIsNotNone(
+                        con_deny[ubicacion],
+                        f'agy ahora FRENA el arranque MCP ({ubicacion}) con deny en Windows: '
+                        'actualizar SEGURIDAD.md; la limitación documentada ya no se cumple')
+
+    @unittest.skipUnless(os.name == 'nt', 'solo Windows nativo')
+    def test_agy_real_windows_job_object_mata_al_mcp_hijo(self):
+        agy_bin = _requerir_o_omitir_agy(self)
+        with tempfile.TemporaryDirectory(prefix='parley-agy-job-', ignore_cleanup_errors=True) as td:
+            raiz = Path(td)
+            ws = raiz / 'ws'
+            ws.mkdir()
+            fake_home = raiz / 'home'
+            (fake_home / '.gemini' / 'config').mkdir(parents=True)
+            env = _entorno_home_aislado(fake_home)
+            canario = _escribir_canario(ws / 'canario.py')
+            marcador = ws / 'hijo.pid'
+            (fake_home / '.gemini' / 'config' / 'mcp_config.json').write_text(
+                json.dumps(_config_mcp('canary_global', canario, marcador)), encoding='utf-8')
+
+            # Se usa el control sin deny para garantizar que el hijo existe antes de matar el árbol.
+            with _agy_en_marcha(agy_bin, _ajustes_sin_deny(), ws, env) as (proc, job, _salida):
+                self.assertIsNotNone(job, 'CreateJobObjectW / AssignProcessToJobObject devolvió None para agy.exe')
+                pid_hijo = _esperar_pids({'hijo': marcador}, timeout=15.0)['hijo']
+                self.assertIsNotNone(pid_hijo, 'INCONCLUSO: el MCP canario no arrancó, no hay hijo que comprobar')
+                self.assertTrue(_pid_vivo_windows(pid_hijo), 'el MCP canario ya estaba muerto antes de matar el árbol')
+                self.assertIsNone(proc.poll(), 'agy.exe terminó antes de tiempo')
+
+                servidor.procesos.matar_arbol(proc, espera=2.0, bloqueante=True)
+
+                self.assertIsNotNone(proc.poll(), 'agy.exe siguió vivo tras matar_arbol')
+                fin = time.monotonic() + 10
+                while time.monotonic() < fin and _pid_vivo_windows(pid_hijo):
+                    time.sleep(0.2)
+                self.assertFalse(_pid_vivo_windows(pid_hijo), f'el MCP hijo (pid {pid_hijo}) sobrevivió a matar_arbol')
 
 
 if __name__ == '__main__':
