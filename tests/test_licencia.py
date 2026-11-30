@@ -1,6 +1,7 @@
 """Pruebas de la licencia Pro offline. No usan red ni procesos."""
 import base64
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -156,7 +157,8 @@ class TestHerramientaVendedor(unittest.TestCase):
             clave = Path(tmp) / "sub" / "clave.hex"
             with unittest.mock.patch("sys.stdout"):
                 self.assertEqual(licencia._main(["generar-claves", "--clave", str(clave)]), 0)
-            self.assertEqual(clave.stat().st_mode & 0o777, 0o600)
+            if os.name != "nt":   # en Windows el modo POSIX no refleja las ACL (NTFS devuelve 0o666)
+                self.assertEqual(clave.stat().st_mode & 0o777, 0o600)
             original = clave.read_text()
             with unittest.mock.patch("sys.stderr"):
                 self.assertEqual(licencia._main(["generar-claves", "--clave", str(clave)]), 1)

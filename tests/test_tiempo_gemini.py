@@ -37,7 +37,7 @@ class CorteporTiempo(unittest.TestCase):
         antes = servidor.TIEMPO_MAXIMO
         servidor.TIEMPO_MAXIMO = 0.3
         try:
-            servidor.correr(["sleep", "5"], None, lambda e: None, lambda l: None, marcha=marcha)
+            servidor.correr([sys.executable, "-c", "import time; time.sleep(5)"], None, lambda e: None, lambda l: None, marcha=marcha)
         finally:
             servidor.TIEMPO_MAXIMO = antes
         self.assertTrue(marcha.get("tiempo_agotado"))
@@ -45,7 +45,7 @@ class CorteporTiempo(unittest.TestCase):
 
     def test_proceso_normal_no_marca_tiempo_agotado(self):
         marcha = {"proc": None, "detenido": False}
-        servidor.correr(["true"], None, lambda e: None, lambda l: None, marcha=marcha)
+        servidor.correr([sys.executable, "-c", ""], None, lambda e: None, lambda l: None, marcha=marcha)
         self.assertFalse(marcha.get("tiempo_agotado"))
 
     def test_aviso_explica_el_corte(self):

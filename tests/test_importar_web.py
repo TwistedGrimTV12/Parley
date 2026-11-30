@@ -58,7 +58,7 @@ class Importar(unittest.TestCase):
         return importar_web.importar(self.zip, self.destino, self.trabajo, avisar=lambda *_: None, **kw)
 
     def guardadas(self):
-        return {d["titulo"]: d for d in (json.loads(f.read_text()) for f in self.destino.glob("*.json"))}
+        return {d["titulo"]: d for d in (json.loads(f.read_text(encoding="utf-8")) for f in self.destino.glob("*.json"))}
 
     def test_importa_chats_con_su_proyecto_y_salta_los_vacios(self):
         r = self.importar()
@@ -87,11 +87,11 @@ class Importar(unittest.TestCase):
         r = self.importar()
         self.assertEqual(r["proyectos_guardados"], 1, "el proyecto vacío no crea carpeta")
         carpeta = self.trabajo / "proyectos-claude" / "Tienda online"
-        self.assertIn("Responde siempre con ejemplos en Django.", (carpeta / "INSTRUCCIONES.md").read_text())
-        self.assertIn("Pagos con Yape", (carpeta / "documentos" / "requisitos.md").read_text())
+        self.assertIn("Responde siempre con ejemplos en Django.", (carpeta / "INSTRUCCIONES.md").read_text(encoding="utf-8"))
+        self.assertIn("Pagos con Yape", (carpeta / "documentos" / "requisitos.md").read_text(encoding="utf-8"))
         todos = [p for p in self.tmp.rglob("*") if p.is_file()]
         self.assertTrue(all(p.resolve().is_relative_to(self.tmp.resolve()) for p in todos))
-        self.assertEqual((carpeta / "documentos" / "trampa").read_text(), "no debe salir de la carpeta")
+        self.assertEqual((carpeta / "documentos" / "trampa").read_text(encoding="utf-8"), "no debe salir de la carpeta")
         self.assertFalse((self.trabajo / "proyectos-claude" / "Vacío").exists())
 
     def test_simular_no_escribe_nada(self):
@@ -145,13 +145,13 @@ class Importar(unittest.TestCase):
 
     def test_reimportar_refresca_las_no_seguidas_y_respeta_las_seguidas(self):
         self.importar()
-        archivos = {json.loads(f.read_text())["titulo"]: f for f in self.destino.glob("*.json")}
+        archivos = {json.loads(f.read_text(encoding="utf-8"))["titulo"]: f for f in self.destino.glob("*.json")}
         # «Login» la sigues aquí; «Receta» la mueves a un proyecto con 📁 pero no la sigues
-        login = json.loads(archivos["Login de la tienda"].read_text())
+        login = json.loads(archivos["Login de la tienda"].read_text(encoding="utf-8"))
         login["mensajes"].append({"autor": "Tú", "texto": "seguí aquí", "chips": []})
         login.pop("proyecto")
         archivos["Login de la tienda"].write_text(json.dumps(login))
-        receta = json.loads(archivos["Receta de ceviche"].read_text())
+        receta = json.loads(archivos["Receta de ceviche"].read_text(encoding="utf-8"))
         receta["proyecto"] = "Cocina"
         archivos["Receta de ceviche"].write_text(json.dumps(receta))
         # en claude.ai seguiste las dos

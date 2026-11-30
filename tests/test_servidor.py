@@ -25,8 +25,10 @@ os.environ["HOME"] = str(TMP / "home")          # que no lea las skills reales d
 os.environ.pop("CLAUDE_MEM_EXCLUDED_PROJECTS", None)   # el chat real la define: que no contamine las pruebas
 (TMP / "home").mkdir()
 sys.path.insert(0, str(RAIZ))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 os.environ.setdefault("CHAT_IAS_SIN_AISLAMIENTO", "1")   # las IAs falsas viven en /tmp, que bwrap oculta; el aislamiento real se prueba en test_aislamiento
 import servidor  # noqa: E402
+from utiles_cli_falsa import crear_cli_falsa  # noqa: E402
 servidor.HOME = TMP / "home"
 
 PNG = base64.b64decode(
@@ -36,9 +38,13 @@ PNG = base64.b64decode(
 def programa_falso(nombre, cuerpo):
     ruta = TMP / "bin" / nombre
     ruta.parent.mkdir(exist_ok=True)
-    ruta.write_text("#!/bin/sh\n" + cuerpo)
+    ruta.write_text("#!/bin/sh\n" + cuerpo, encoding="utf-8")
     ruta.chmod(ruta.stat().st_mode | stat.S_IEXEC)
     return str(ruta)
+
+
+def programa_falso_py(nombre, codigo):
+    return crear_cli_falsa(TMP / "bin", nombre, codigo)
 
 
 class Base(unittest.TestCase):
@@ -63,11 +69,27 @@ class Base(unittest.TestCase):
         servidor.ESTADO = TMP / "estado"      # los enlaces de un solo uso viven aquí, no en el estado real
         # agy falso que tarda un poco (para ver que el servidor no se bloquea entero)
         # y apunta en qué carpeta lo lanzaron y con qué prompt.
-        servidor.AGY = programa_falso(
-            "agy", f"pwd > {TMP}/agy-cwd.txt\ncat > {TMP}/agy-prompt.txt\n"
-            f"printf '%s' \"$CLAUDE_MEM_EXCLUDED_PROJECTS\" > {TMP}/agy-env.txt\n"
-            "sleep 1.5\necho '{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"hola\"}}'\n")
-        servidor.CLAUDE = programa_falso("claude", f"cat > {TMP}/claude-prompt.txt\n" + "echo '{\"type\":\"result\",\"result\":\"hola\"}'\n")
+        servidor.AGY = programa_falso_py(
+            "agy",
+            f"""
+            import os, sys, time
+            from pathlib import Path
+            Path({str(TMP / "agy-cwd.txt")!r}).write_text(os.getcwd() + "\\n", encoding="utf-8")
+            Path({str(TMP / "agy-prompt.txt")!r}).write_text(sys.stdin.read(), encoding="utf-8")
+            Path({str(TMP / "agy-env.txt")!r}).write_text(os.environ.get("CLAUDE_MEM_EXCLUDED_PROJECTS", ""), encoding="utf-8")
+            time.sleep(1.5)
+            print('{{"event":"result","result":{{"status":"SUCCESS","response":"hola"}}}}', flush=True)
+            """,
+        )
+        servidor.CLAUDE = programa_falso_py(
+            "claude",
+            f"""
+            import sys
+            from pathlib import Path
+            Path({str(TMP / "claude-prompt.txt")!r}).write_text(sys.stdin.read(), encoding="utf-8")
+            print('{{"type":"result","result":"hola"}}', flush=True)
+            """,
+        )
         cls.srv = servidor.ThreadingHTTPServer(("127.0.0.1", 0), servidor.Manejador)
         cls.puerto = cls.srv.server_address[1]
         servidor.PUERTO = cls.puerto
@@ -311,7 +333,9 @@ class AccesoALaPagina(Base):
 
     def test_el_enlace_se_crea_privado(self):
         nonce = servidor.crear_enlace_unico()
-        self.assertEqual(stat.S_IMODE((servidor.ESTADO / f"enlace-{nonce}").stat().st_mode), 0o600)
+        self.assertTrue((servidor.ESTADO / f"enlace-{nonce}").is_file())
+        if os.name != "nt":   # en Windows el modo POSIX no refleja las ACL (NTFS devuelve 0o666)
+            self.assertEqual(stat.S_IMODE((servidor.ESTADO / f"enlace-{nonce}").stat().st_mode), 0o600)
 
     def test_el_secreto_se_lee_de_acceso_key_y_no_del_entorno(self):
         carpeta = TMP / "estado-secreto"
@@ -574,7 +598,7 @@ class NoSeMezclanConversaciones(Base):
         time.sleep(0.3)
         mando = self.nueva(h, "el mando")                     # ventana B, mientras tanto
         self.assertEqual(self.responder(h, mando, "claude")[0], 200)
-        prompt_b = (TMP / "claude-prompt.txt").read_text()
+        prompt_b = (TMP / "claude-prompt.txt").read_text(encoding="utf-8")
         self.assertIn("el mando", prompt_b)
         self.assertNotIn("benchmarking", prompt_b, "la IA de B no debe ver la conversación de A")
         self.nueva(h, "no lo estabas arreglando?", conv=bench)  # de vuelta en A
@@ -690,7 +714,7 @@ class MemoriaDeOtrasSesiones(Base):
     def test_las_ias_se_lanzan_con_la_carpeta_de_trabajo_excluida_de_claude_mem(self):
         h = self.propias()
         self.responder(h, self.nueva(h, "hola"))
-        self.assertEqual((TMP / "agy-env.txt").read_text(), f"{servidor.TRABAJO}/**")
+        self.assertEqual((TMP / "agy-env.txt").read_text(encoding="utf-8"), f"{servidor.TRABAJO}/**")
 
     def test_se_respetan_las_exclusiones_que_ya_tuviera_el_usuario(self):
         antes = os.environ.get("CLAUDE_MEM_EXCLUDED_PROJECTS")
@@ -817,8 +841,13 @@ class CarpetaDeTrabajo(Base):
         shutil.rmtree(servidor.TRABAJO, ignore_errors=True)
         h = self.propias()
         self.responder(h, self.nueva(h, "hola"))
-        self.assertEqual((TMP / "agy-cwd.txt").read_text().strip(), str(servidor.TRABAJO))
-        prompt = (TMP / "agy-prompt.txt").read_text()
+        self.assertEqual((TMP / "agy-cwd.txt").read_text(encoding="utf-8").strip(), str(servidor.TRABAJO))
+        # el prompt entra por stdin como NDJSON (procesos.preparar_stdin_agy): se decodifica para
+        # comparar la ruta real y no su versión escapada (en Windows las `\` van duplicadas).
+        entrada = (TMP / "agy-prompt.txt").read_text(encoding="utf-8")
+        prompt = "\n".join(
+            json.loads(linea)["message"]["content"] for linea in entrada.splitlines() if linea.strip()
+        )
         self.assertIn(f"Trabajan en la carpeta {servidor.TRABAJO}", prompt)
         self.assertNotIn(str(self.carpeta), prompt)
 
@@ -833,11 +862,9 @@ class Programas(unittest.TestCase):
     def test_encuentra_claude_y_agy_en_local_bin_aunque_no_esten_en_el_path(self):
         local_bin = TMP / "home" / ".local" / "bin"
         local_bin.mkdir(parents=True, exist_ok=True)
-        falso = local_bin / "programa-solo-en-local-bin"
+        falso = Path(crear_cli_falsa(local_bin, "programa-solo-en-local-bin", "pass\n"))
         self.addCleanup(falso.unlink, missing_ok=True)
-        falso.write_text("#!/bin/sh\n")
-        falso.chmod(0o755)
-        with mock.patch.dict(os.environ, {"HOME": str(TMP / "home")}):
+        with mock.patch.dict(os.environ, {"HOME": str(TMP / "home"), "USERPROFILE": str(TMP / "home")}):
             self.assertEqual(servidor.buscar("programa-solo-en-local-bin"), str(falso))
             self.assertIsNone(servidor.buscar("programa-que-no-existe-en-ningun-sitio"))
 
@@ -881,7 +908,12 @@ class SeguridadDeArchivos(Base):
         for nombre in ("enlace.png", "enlace.txt"):
             enlace = servidor.ADJUNTOS / nombre
             enlace.unlink(missing_ok=True)
-            enlace.symlink_to(self.secreto)
+            try:
+                enlace.symlink_to(self.secreto)
+            except OSError as e:
+                if getattr(e, "winerror", None) == 1314:
+                    self.skipTest("Windows requiere privilegio o Modo Desarrollador para enlaces simbólicos")
+                raise
             estado, cuerpo, _ = self.pedir("GET", "/adjuntos/" + nombre)
             self.assertEqual(estado, 404, nombre)
             self.assertNotIn(b"clave privada", cuerpo)
@@ -959,7 +991,14 @@ class SeguridadDeArchivos(Base):
         secreto.write_text("NO_LEER", encoding="utf-8")
         enlace = dist / "fuga.txt"
         enlace.unlink(missing_ok=True)
-        enlace.symlink_to(secreto)
+        symlink_creado = True
+        try:
+            enlace.symlink_to(secreto)
+        except OSError as e:
+            if getattr(e, "winerror", None) == 1314:
+                symlink_creado = False
+            else:
+                raise
         try:
             est_redir, _, r_redir = self.pedir("GET", "/app")
             self.assertEqual(est_redir, 302)
@@ -978,8 +1017,9 @@ class SeguridadDeArchivos(Base):
             est_trav, _, _ = self.pedir("GET", "/app/../../secreto.txt")
             self.assertEqual(est_trav, 404)
 
-            est_sym, _, _ = self.pedir("GET", "/app/fuga.txt")
-            self.assertEqual(est_sym, 404)
+            if symlink_creado:
+                est_sym, _, _ = self.pedir("GET", "/app/fuga.txt")
+                self.assertEqual(est_sym, 404)
         finally:
             shutil.rmtree(self.carpeta / "web", ignore_errors=True)
             secreto.unlink(missing_ok=True)

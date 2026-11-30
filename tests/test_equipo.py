@@ -117,10 +117,10 @@ class PermisosDeRonda(BaseCodex):
                 self.assertEqual([e['rol'] for e in ev if e['t'] == 'turno'], [rol])
                 self.assertEqual(self.ultimo(conv).get('rol'), rol)
                 self.assertEqual(self.ultimo(conv).get('equipo'), ['Claude', 'Codex'])
-                args = (TMP / 'codex-args.txt').read_text().splitlines()
+                args = (TMP / 'codex-args.txt').read_text(encoding="utf-8").splitlines()
                 self.assertEqual(args[args.index('--sandbox') + 1],
                                  'workspace-write' if rol == 'ejecutor' else 'read-only')
-                self.assertIn('Claude, Codex.', (TMP / 'codex-prompt.txt').read_text())
+                self.assertIn('Claude, Codex.', (TMP / 'codex-prompt.txt').read_text(encoding="utf-8"))
 
     def test_revisar_rechaza_primero_sin_herramientas(self):
         h = self.propias()
@@ -139,7 +139,7 @@ class PermisosDeRonda(BaseCodex):
         status, _, _ = self.pedir('POST', '/responder', {'conv': conv, 'ia': 'codex', 'modo': 'consejo'}, h)
         self.assertEqual(status, 200)
         self.assertEqual(self.ultimo(conv).get('rol'), 'consejero')
-        args = (TMP / 'codex-args.txt').read_text().splitlines()
+        args = (TMP / 'codex-args.txt').read_text(encoding="utf-8").splitlines()
         self.assertEqual(args[args.index('--sandbox') + 1], 'read-only')
 
     def test_responder_no_elude_una_ronda_con_roles(self):

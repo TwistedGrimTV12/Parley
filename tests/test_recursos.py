@@ -50,29 +50,33 @@ class TestPerfiles(unittest.TestCase):
 class TestMemoria(unittest.TestCase):
     def test_lee_memoria_disponible_de_proc_meminfo(self):
         texto = "MemTotal:       30000000 kB\nMemFree: 100 kB\nMemAvailable:   2097152 kB\n"
-        with mock.patch.object(recursos, "_leer_meminfo", return_value=texto):
+        with mock.patch.object(recursos, "_es_windows", return_value=False), \
+             mock.patch.object(recursos, "_leer_meminfo", return_value=texto):
             self.assertEqual(recursos.memoria_disponible_mb(), 2048)
 
     def test_sin_meminfo_devuelve_none(self):
-        with mock.patch.object(recursos, "_leer_meminfo", side_effect=OSError):
-            self.assertIsNone(recursos.memoria_disponible_mb())
-        with mock.patch.object(recursos, "_leer_meminfo", return_value="basura"):
-            self.assertIsNone(recursos.memoria_disponible_mb())
+        with mock.patch.object(recursos, "_es_windows", return_value=False):
+            with mock.patch.object(recursos, "_leer_meminfo", side_effect=OSError):
+                self.assertIsNone(recursos.memoria_disponible_mb())
+            with mock.patch.object(recursos, "_leer_meminfo", return_value="basura"):
+                self.assertIsNone(recursos.memoria_disponible_mb())
 
 
 class TestPrioridad(unittest.TestCase):
     def test_prefijo_usa_nice_e_ionice_si_existen(self):
-        with mock.patch.object(recursos.shutil, "which", side_effect=lambda n: f"/usr/bin/{n}"):
+        with mock.patch.object(recursos, "_es_windows", return_value=False), \
+             mock.patch.object(recursos.shutil, "which", side_effect=lambda n: f"/usr/bin/{n}"):
             pre = recursos.prefijo_prioridad("ligero")
         self.assertTrue(any(p.endswith("/nice") for p in pre))
         self.assertIn("-n", pre)
         self.assertTrue(any(p.endswith("/ionice") for p in pre))
 
     def test_prefijo_omite_lo_que_no_existe(self):
-        with mock.patch.object(recursos.shutil, "which", return_value=None):
-            self.assertEqual(recursos.prefijo_prioridad("ligero"), [])
-        with mock.patch.object(recursos.shutil, "which", side_effect=lambda n: "/x/nice" if n == "nice" else None):
-            pre = recursos.prefijo_prioridad("normal")
+        with mock.patch.object(recursos, "_es_windows", return_value=False):
+            with mock.patch.object(recursos.shutil, "which", return_value=None):
+                self.assertEqual(recursos.prefijo_prioridad("ligero"), [])
+            with mock.patch.object(recursos.shutil, "which", side_effect=lambda n: "/x/nice" if n == "nice" else None):
+                pre = recursos.prefijo_prioridad("normal")
         self.assertEqual(pre[0], "/x/nice")
         self.assertNotIn("ionice", " ".join(pre))
 

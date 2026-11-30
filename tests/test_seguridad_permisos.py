@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_servidor import Base, servidor
 
 
+@unittest.skipUnless(os.name == "posix", "señales a grupos POSIX; Job Objects se prueban en test_portabilidad")
 class CierreSeguro(unittest.TestCase):
     def test_ambas_rutas_rechazan_pid_peligroso(self):
         for pid in (mock.MagicMock(), None, True, 0, 1, -1, os.getpgrp(), os.getpid()):
@@ -537,7 +538,11 @@ class ContratosCapacidadesYMcp(Base):
         self.assertTrue(json.loads(args_m[args_m.index('--settings') + 1])['disableAllHooks'])
 
 
-@unittest.skipUnless(shutil.which('claude'), 'claude CLI no disponible')
+def _buscar_claude_real():
+    return servidor.procesos.buscar_ejecutable('claude') or shutil.which('claude')
+
+
+@unittest.skipUnless(_buscar_claude_real(), 'claude CLI no disponible')
 class AislamientoMcpClaudeReal(unittest.TestCase):
     """Comprueba contra el binario real de `claude` (sin gastar tokens) que las flags de responder_claude bloquean MCPs."""
 
@@ -556,13 +561,13 @@ class AislamientoMcpClaudeReal(unittest.TestCase):
         return flags
 
     def _sonda_mcp_claude(self, claude_bin, ws, fake_home, extra_flags, *, esperar_archivo=None, espera=0.0):
-        env = dict(os.environ)
-        env['HOME'] = str(fake_home)
+        env = _entorno_home_aislado(fake_home)
         env.pop('CLAUDE_CONFIG_DIR', None)
         cmd = [
             claude_bin, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json',
             '--verbose', *extra_flags,
         ]
+        cmd = servidor.procesos.resolver_comando_seguro(cmd)
         proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
@@ -575,6 +580,7 @@ class AislamientoMcpClaudeReal(unittest.TestCase):
             env=env,
             **servidor.procesos.kwargs_subproceso(),
         )
+        servidor.procesos.vincular_job_windows(proc)
         vigilante = threading.Timer(
             15, lambda: servidor.procesos.matar_arbol(proc, espera=1.0, bloqueante=False))
         vigilante.start()
@@ -628,7 +634,7 @@ class AislamientoMcpClaudeReal(unittest.TestCase):
         return mcp_servers
 
     def test_claude_real_no_carga_ni_ejecuta_mcp_con_flags_de_responder_claude(self):
-        claude_bin = shutil.which('claude')
+        claude_bin = _buscar_claude_real()
         flags = self._extraer_flags_aislamiento_claude()
         with tempfile.TemporaryDirectory(prefix='parley-mcp-real-') as td:
             raiz = Path(td)
@@ -786,6 +792,78 @@ def _agy_en_marcha(agy_bin, ajustes, ws, env):
                     pass
 
 
+def _ejecutar_agy_validacion(cmd, ws, env, *, timeout=30):
+    """Ejecuta agy para validar flags y --settings; corta pronto si pide autenticación OAuth."""
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding='utf-8',
+        errors='replace',
+        cwd=ws,
+        env=env,
+        **servidor.procesos.kwargs_subproceso(),
+    )
+    servidor.procesos.vincular_job_windows(proc)
+    if proc.stdin:
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+
+    out_lineas = []
+    err_lineas = []
+    auth_requerida = threading.Event()
+
+    def _drenar_stdout():
+        for linea in proc.stdout:
+            out_lineas.append(linea)
+
+    def _drenar_stderr():
+        for linea in proc.stderr:
+            err_lineas.append(linea)
+            if 'authentication required' in linea.lower():
+                auth_requerida.set()
+
+    hilo_out = threading.Thread(target=_drenar_stdout, daemon=True)
+    hilo_err = threading.Thread(target=_drenar_stderr, daemon=True)
+    hilo_out.start()
+    hilo_err.start()
+
+    try:
+        limite = time.monotonic() + timeout
+        while proc.poll() is None and not auth_requerida.is_set():
+            if time.monotonic() >= limite:
+                servidor.procesos.matar_arbol(proc, espera=2.0, bloqueante=True)
+                hilo_out.join(timeout=2.0)
+                hilo_err.join(timeout=2.0)
+                raise subprocess.TimeoutExpired(
+                    cmd, timeout, output=''.join(out_lineas), stderr=''.join(err_lineas),
+                )
+            time.sleep(0.05)
+
+        if auth_requerida.is_set():
+            servidor.procesos.matar_arbol(proc, espera=2.0, bloqueante=True)
+            hilo_out.join(timeout=2.0)
+            hilo_err.join(timeout=2.0)
+            return None, ''.join(out_lineas), ''.join(err_lineas), True
+
+        hilo_out.join(timeout=2.0)
+        hilo_err.join(timeout=2.0)
+        return proc.returncode, ''.join(out_lineas), ''.join(err_lineas), False
+    finally:
+        if proc.poll() is None:
+            servidor.procesos.matar_arbol(proc, espera=2.0, bloqueante=True)
+        for tubo in (proc.stdin, proc.stdout, proc.stderr):
+            if tubo:
+                try:
+                    tubo.close()
+                except OSError:
+                    pass
+
+
 class AislamientoMcpGeminiReal(unittest.TestCase):
     """Comprueba contra el binario real de `agy` (0 tokens) los --settings de responder_gemini, bwrap y Windows."""
 
@@ -817,6 +895,7 @@ class AislamientoMcpGeminiReal(unittest.TestCase):
             fake_home = raiz / 'home'
             (fake_home / '.gemini' / 'config').mkdir(parents=True)
             env = _entorno_home_aislado(fake_home)
+            perfiles_sin_auth = []
             for nombre, es_win, cfg in perfiles:
                 with self.subTest(perfil=nombre):
                     with mock.patch.object(servidor, 'HOME', fake_home), \
@@ -836,22 +915,23 @@ class AislamientoMcpGeminiReal(unittest.TestCase):
                         self.assertIn('--add-dir', args)
                         self.assertEqual(args[args.index('--add-dir') + 1], str(fake_home))
                     cmd = servidor.procesos.resolver_comando_seguro([agy_bin, *args[1:]])
-                    res = subprocess.run(
-                        cmd,
-                        input='',
-                        text=True,
-                        encoding='utf-8',
-                        errors='replace',
-                        capture_output=True,
-                        cwd=ws,
-                        env=env,
-                        timeout=30,
-                        **servidor.procesos.kwargs_subproceso(),
-                    )
-                    self.assertEqual(res.returncode, 0, res.stderr)
-                    self.assertEqual(res.stderr.strip(), '', f'{nombre}: stderr inesperado')
-                    eventos = [json.loads(l) for l in res.stdout.splitlines() if l.strip()]
-                    self.assertTrue(any(ev.get('event') == 'init' for ev in eventos), res.stdout)
+                    rc, stdout, stderr, sin_auth = _ejecutar_agy_validacion(cmd, ws, env, timeout=30)
+                    if sin_auth:
+                        self.assertFalse(
+                            any(l.lstrip().startswith('Error:') for l in stderr.splitlines()),
+                            f'{nombre}: error antes de autenticación: {stderr}',
+                        )
+                        perfiles_sin_auth.append(nombre)
+                        continue
+                    self.assertEqual(rc, 0, stderr)
+                    self.assertEqual(stderr.strip(), '', f'{nombre}: stderr inesperado')
+                    eventos = [json.loads(l) for l in stdout.splitlines() if l.strip()]
+                    self.assertTrue(any(ev.get('event') == 'init' for ev in eventos), stdout)
+            if len(perfiles_sin_auth) == len(perfiles):
+                self.skipTest(
+                    'agy validó flags y --settings en los 6 perfiles, pero pidió '
+                    'autenticación OAuth (sin credenciales accesibles en esta sesión)'
+                )
 
     def test_agy_real_con_bwrap_no_arranca_mcp_global_y_control_positivo(self):
         env_limpio = {k: v for k, v in os.environ.items() if k != servidor.aislamiento.ENV_DESACTIVAR}

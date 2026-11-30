@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import documentos  # noqa: E402
 os.environ.setdefault("CHAT_IAS_SIN_AISLAMIENTO", "1")   # las IAs falsas viven en /tmp, que bwrap oculta; el aislamiento real se prueba en test_aislamiento
 import servidor  # noqa: E402
-from test_servidor import Base, PNG, TMP, programa_falso  # noqa: E402
+from test_servidor import Base, PNG, TMP, programa_falso_py  # noqa: E402
 
 
 def _hacer_docx(parrafos):
@@ -112,7 +112,13 @@ class TestInstantaneaUnidad(unittest.TestCase):
             (self.trabajo / carpeta / "x.txt").write_text("no", encoding="utf-8")
         (self.trabajo / "adjuntos").mkdir()
         (self.trabajo / "adjuntos" / "1700000000_subido.txt").write_text("del usuario", encoding="utf-8")
-        (self.trabajo / "enlace.txt").symlink_to(fuera)
+        with self.subTest(comprobacion="enlace simbolico"):
+            try:
+                (self.trabajo / "enlace.txt").symlink_to(fuera, target_is_directory=fuera.is_dir())
+            except OSError as exc:
+                if getattr(exc, "winerror", None) != 1314:
+                    raise
+                self.skipTest("Windows no permite crear symlinks sin privilegio o Developer Mode")
 
         docs = foto.cerrar()
         self.assertEqual(docs, [])
@@ -123,7 +129,13 @@ class TestInstantaneaUnidad(unittest.TestCase):
             (self.trabajo / "a" / f"f{i}.txt").write_text("x", encoding="utf-8")
         (self.trabajo / "b").mkdir()
         (self.trabajo / "b" / "uno.txt").write_text("hola", encoding="utf-8")
-        (self.trabajo / "enlace_interno").symlink_to(self.trabajo / "b")
+        with self.subTest(comprobacion="enlace simbolico"):
+            try:
+                (self.trabajo / "enlace_interno").symlink_to(self.trabajo / "b", target_is_directory=(self.trabajo / "b").is_dir())
+            except OSError as exc:
+                if getattr(exc, "winerror", None) != 1314:
+                    raise
+                self.skipTest("Windows no permite crear symlinks sin privilegio o Developer Mode")
 
         # En anchura (BFS), con max_nodos=4 entran ambas carpetas del nivel 1 antes de agotar el cupo en a/
         res = documentos.arbol(self.trabajo, profundidad=2, max_nodos=4)
@@ -211,7 +223,13 @@ class TestInstantaneaUnidad(unittest.TestCase):
         (self.trabajo / ".versiones" / "abcdef012345" / "ok.txt").write_text("prev", encoding="utf-8")
         fuera = self.tmp / "fuera.txt"
         fuera.write_text("fuera", encoding="utf-8")
-        (self.trabajo / "sym.txt").symlink_to(fuera)
+        with self.subTest(comprobacion="enlace simbolico"):
+            try:
+                (self.trabajo / "sym.txt").symlink_to(fuera, target_is_directory=fuera.is_dir())
+            except OSError as exc:
+                if getattr(exc, "winerror", None) != 1314:
+                    raise
+                self.skipTest("Windows no permite crear symlinks sin privilegio o Developer Mode")
 
         self.assertIsNotNone(documentos.ruta_segura(self.trabajo, "ok.txt"))
         for mala in ("", "../fuera.txt", "../../etc/passwd", "/etc/passwd", ".secreto",
@@ -249,13 +267,13 @@ class TestDocumentosIntegracionServidor(Base):
 
     def test_snapshot_de_turno_persiste_en_mensaje_y_reanudar(self):
         (servidor.TRABAJO / "existente.py").write_text("x = 1\n", encoding="utf-8")
-        servidor.CLAUDE = programa_falso(
+        servidor.CLAUDE = programa_falso_py(
             "claude-docs",
-            "cat > /dev/null\n"
-            "sleep 0.05\n"
-            "printf 'x = 1\\ny = 2\\n' > existente.py\n"
-            "printf '# Plan\\nHola\\n' > plan.md\n"
-            "echo '{\"type\":\"result\",\"result\":\"Listo, creé plan.md y edité existente.py.\"}'\n",
+            "import sys, time, json\nfrom pathlib import Path\n"
+            "sys.stdin.read()\ntime.sleep(0.05)\n"
+            "Path('existente.py').write_text('x = 1\\ny = 2\\n', encoding='utf-8')\n"
+            "Path('plan.md').write_text('# Plan\\nHola\\n', encoding='utf-8')\n"
+            "print(json.dumps({'type': 'result', 'result': 'Listo, creé plan.md y edité existente.py.'}))\n",
         )
         h = self.propias()
         conv = self.nueva(h, "crea plan.md y edita existente.py")
@@ -296,12 +314,12 @@ class TestDocumentosIntegracionServidor(Base):
         self.assertEqual(st, 200, c_up)
         nombre_adj = json.loads(c_up)["nombre"]
 
-        servidor.CLAUDE = programa_falso(
+        servidor.CLAUDE = programa_falso_py(
             "claude-edit-adj",
-            "cat > /dev/null\n"
-            "sleep 0.05\n"
-            f"printf 'Clausula 1\\nClausula 2 revisada\\n' > 'adjuntos/{nombre_adj}'\n"
-            "echo '{\"type\":\"result\",\"result\":\"Adjunto revisado.\"}'\n",
+            "import sys, time, json\nfrom pathlib import Path\n"
+            "sys.stdin.read()\ntime.sleep(0.05)\n"
+            f"Path({('adjuntos/' + nombre_adj)!r}).write_text('Clausula 1\\nClausula 2 revisada\\n', encoding='utf-8')\n"
+            "print(json.dumps({'type': 'result', 'result': 'Adjunto revisado.'}))\n",
         )
         conv = self.nueva(h, "revisa el contrato")
         self.assertEqual(self.pedir("POST", "/ronda", {"ias": ["claude"], "conv": conv}, h)[0], 200)
@@ -351,7 +369,7 @@ class TestDocumentosIntegracionServidor(Base):
         (servidor.TRABAJO / "img.png").write_bytes(PNG)
         (servidor.TRABAJO / "datos.bin").write_bytes(b"\x00\x01\x02\x03")
         (servidor.TRABAJO / "adjuntos").mkdir(exist_ok=True)
-        (servidor.TRABAJO / "adjuntos" / "1700000000_reporte.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+        (servidor.TRABAJO / "adjuntos" / "1700000000_reporte.csv").write_bytes(b"a,b\n1,2\n")
 
         # /documento exige clave, origen y host válidos
         self.assertEqual(self.pedir("GET", "/documento?ruta=pagina.html")[0], 403)
@@ -411,7 +429,13 @@ class TestDocumentosIntegracionServidor(Base):
         (servidor.TRABAJO / ".versiones" / "aabbcc" / "old.txt").write_text("viejo", encoding="utf-8")
         fuera = TMP / "secreto-fuera.txt"
         fuera.write_text("no leer", encoding="utf-8")
-        (servidor.TRABAJO / "link-malo.txt").symlink_to(fuera)
+        with self.subTest(comprobacion="enlace simbolico"):
+            try:
+                (servidor.TRABAJO / "link-malo.txt").symlink_to(fuera, target_is_directory=fuera.is_dir())
+            except OSError as exc:
+                if getattr(exc, "winerror", None) != 1314:
+                    raise
+                self.skipTest("Windows no permite crear symlinks sin privilegio o Developer Mode")
 
         malas = [
             "../config.json",
@@ -431,7 +455,7 @@ class TestDocumentosIntegracionServidor(Base):
 
     def test_endpoint_arbol_lista_limita_y_protege(self):
         h = self.propias()
-        (servidor.TRABAJO / "readme.md").write_text("# Hola\n", encoding="utf-8")
+        (servidor.TRABAJO / "readme.md").write_bytes(b"# Hola\n")
         (servidor.TRABAJO / "src").mkdir()
         (servidor.TRABAJO / "src" / "app.py").write_text("print(1)\n", encoding="utf-8")
         (servidor.TRABAJO / "src" / "sub").mkdir()
@@ -448,7 +472,13 @@ class TestDocumentosIntegracionServidor(Base):
         fuera = TMP / "carpeta-fuera"
         fuera.mkdir(exist_ok=True)
         (fuera / "secreto.txt").write_text("no", encoding="utf-8")
-        (servidor.TRABAJO / "link-dir").symlink_to(fuera)
+        with self.subTest(comprobacion="enlace simbolico"):
+            try:
+                (servidor.TRABAJO / "link-dir").symlink_to(fuera, target_is_directory=fuera.is_dir())
+            except OSError as exc:
+                if getattr(exc, "winerror", None) != 1314:
+                    raise
+                self.skipTest("Windows no permite crear symlinks sin privilegio o Developer Mode")
 
         # Exige clave, origen y host válidos
         self.assertEqual(self.pedir("GET", "/documentos/arbol")[0], 403)

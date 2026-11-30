@@ -165,7 +165,7 @@ class DiccionarioIngles(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         r = subprocess.run(["node", "-e", "const m=require(process.argv[1]);process.stdout.write(JSON.stringify(m.EN))",
-                            str(RAIZ / "i18n.js")], capture_output=True, text=True, timeout=30, cwd=RAIZ)
+                            str(RAIZ / "i18n.js")], capture_output=True, text=True, encoding="utf-8", timeout=30, cwd=RAIZ)
         assert r.returncode == 0, r.stderr
         cls.EN = json.loads(r.stdout)
 

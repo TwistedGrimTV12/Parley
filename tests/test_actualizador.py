@@ -89,6 +89,7 @@ class Aplicar(unittest.TestCase):
         with self.assertRaises(a.ErrorActualizacion):
             a.ultimo_release("")
 
+    @unittest.skipUnless(os.name == "posix", "bit ejecutable POSIX")
     def test_restaura_permiso_ejecutable_en_scripts_sh(self):
         datos = dict(NUEVO, **{"chat-ias.sh": "#!/bin/sh\necho ok\n"})
         a.aplicar_zip(hacer_zip(datos), self.dir)

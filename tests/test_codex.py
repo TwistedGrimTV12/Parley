@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_servidor import Base, TMP, programa_falso, servidor  # noqa: E402
+from test_servidor import Base, TMP, programa_falso_py, servidor  # noqa: E402
 
 
 class BaseCodex(Base):
@@ -19,18 +19,29 @@ class BaseCodex(Base):
         self.addCleanup(setattr, servidor, "CODEX", self._codex_orig)
         servidor.USO["codex"].update(tokens=0, turnos=0)
         servidor._modelos["codex"] = (0, [])
-        servidor.CODEX = programa_falso(
+        args_path = repr(str(TMP / "codex-args.txt"))
+        prompt_path = repr(str(TMP / "codex-prompt.txt"))
+        servidor.CODEX = programa_falso_py(
             "codex",
-            f"printf '%s\\n' \"$@\" > {TMP}/codex-args.txt\n"
-            f"cat > {TMP}/codex-prompt.txt\n"
-            "echo '{\"type\":\"thread.started\",\"thread_id\":\"t1\"}'\n"
-            "echo '{\"type\":\"turn.started\"}'\n"
-            "echo '{\"type\":\"item.completed\",\"item\":{\"id\":\"i0\",\"type\":\"reasoning\",\"text\":\"Analizo el módulo.\"}}'\n"
-            "echo '{\"type\":\"item.started\",\"item\":{\"id\":\"i1\",\"type\":\"command_execution\",\"command\":\"/usr/bin/bash -lc pytest -q\",\"status\":\"in_progress\"}}'\n"
-            "echo '{\"type\":\"item.completed\",\"item\":{\"id\":\"i1\",\"type\":\"command_execution\",\"command\":\"/usr/bin/bash -lc pytest -q\",\"exit_code\":0,\"status\":\"completed\"}}'\n"
-            "echo '{\"type\":\"item.completed\",\"item\":{\"id\":\"i2\",\"type\":\"file_change\",\"changes\":[{\"path\":\"/tmp/ejemplo.py\",\"kind\":\"update\"}]}}'\n"
-            "echo '{\"type\":\"item.completed\",\"item\":{\"id\":\"i3\",\"type\":\"agent_message\",\"text\":\"Listo, revisé los tests.\"}}'\n"
-            "echo '{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":120,\"cached_input_tokens\":80,\"output_tokens\":30}}'\n",
+            f"""
+            import sys
+            from pathlib import Path
+            Path({args_path}).write_text("\\n".join(sys.argv[1:]) + ("\\n" if sys.argv[1:] else ""), encoding="utf-8")
+            Path({prompt_path}).write_text(sys.stdin.read(), encoding="utf-8")
+            """
+            + """
+            for linea in (
+                '{"type":"thread.started","thread_id":"t1"}',
+                '{"type":"turn.started"}',
+                '{"type":"item.completed","item":{"id":"i0","type":"reasoning","text":"Analizo el módulo."}}',
+                '{"type":"item.started","item":{"id":"i1","type":"command_execution","command":"/usr/bin/bash -lc pytest -q","status":"in_progress"}}',
+                '{"type":"item.completed","item":{"id":"i1","type":"command_execution","command":"/usr/bin/bash -lc pytest -q","exit_code":0,"status":"completed"}}',
+                '{"type":"item.completed","item":{"id":"i2","type":"file_change","changes":[{"path":"/tmp/ejemplo.py","kind":"update"}]}}',
+                '{"type":"item.completed","item":{"id":"i3","type":"agent_message","text":"Listo, revisé los tests."}}',
+                '{"type":"turn.completed","usage":{"input_tokens":120,"cached_input_tokens":80,"output_tokens":30}}',
+            ):
+                print(linea, flush=True)
+            """,
         )
 
     def eventos(self, cuerpo):
@@ -127,11 +138,14 @@ class ErroresCodex(BaseCodex):
         self.assertIn("codex --version", texto)
 
     def test_turn_failed_reporta_error(self):
-        servidor.CODEX = programa_falso(
+        servidor.CODEX = programa_falso_py(
             "codex-fail",
-            "cat > /dev/null\n"
-            "echo '{\"type\":\"turn.failed\",\"error\":{\"message\":\"cuota agotada\"}}'\n"
-            "exit 1\n",
+            """
+            import sys
+            sys.stdin.read()
+            print('{"type":"turn.failed","error":{"message":"cuota agotada"}}', flush=True)
+            sys.exit(1)
+            """,
         )
         h = self.propias()
         conv = self.nueva(h, "hola")
@@ -141,11 +155,14 @@ class ErroresCodex(BaseCodex):
         self.assertIn("cuota agotada", texto)
 
     def test_error_transitorio_no_tapa_respuesta_si_termino_bien(self):
-        servidor.CODEX = programa_falso(
+        servidor.CODEX = programa_falso_py(
             "codex-rec",
-            "cat > /dev/null\n"
-            "echo '{\"type\":\"error\",\"message\":\"Reconnecting... 1/5\"}'\n"
-            "echo '{\"type\":\"item.completed\",\"item\":{\"id\":\"i1\",\"type\":\"agent_message\",\"text\":\"Todo bien.\"}}'\n",
+            """
+            import sys
+            sys.stdin.read()
+            print('{"type":"error","message":"Reconnecting... 1/5"}', flush=True)
+            print('{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"Todo bien."}}', flush=True)
+            """,
         )
         h = self.propias()
         conv = self.nueva(h, "hola")

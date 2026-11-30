@@ -15,6 +15,8 @@ from unittest import mock
 
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from utiles_cli_falsa import crear_cli_falsa
 
 
 def _puerto_libre() -> int:
@@ -48,10 +50,10 @@ class TestProcesos(unittest.TestCase):
             )
             try:
                 for _ in range(50):
-                    if pid_hijo.exists() and pid_hijo.read_text().strip().isdigit():
+                    if pid_hijo.exists() and pid_hijo.read_text(encoding="utf-8").strip().isdigit():
                         break
                     time.sleep(0.05)
-                hijo = int(pid_hijo.read_text().strip())
+                hijo = int(pid_hijo.read_text(encoding="utf-8").strip())
                 procesos.matar_arbol(proc, espera=0.3, bloqueante=True, es_windows=False)
                 self.assertIsNotNone(proc.poll())
                 # El hijo también debe haber muerto
@@ -252,11 +254,11 @@ class TestProcesos(unittest.TestCase):
             try:
                 self.assertIsNotNone(job, "CreateJobObjectW / AssignProcessToJobObject devolvió None")
                 for _ in range(100):
-                    if pid_hijo.exists() and pid_hijo.read_text().strip().isdigit():
+                    if pid_hijo.exists() and pid_hijo.read_text(encoding="utf-8").strip().isdigit():
                         break
                     time.sleep(0.05)
                 self.assertTrue(pid_hijo.exists(), "el subproceso hijo no escribió su PID")
-                hijo = int(pid_hijo.read_text().strip())
+                hijo = int(pid_hijo.read_text(encoding="utf-8").strip())
                 procesos.matar_arbol(proc, espera=1.0, bloqueante=True, es_windows=True)
                 self.assertIsNotNone(proc.poll(), "el proceso padre siguió vivo tras matar_arbol")
                 import parley
@@ -398,19 +400,17 @@ class TestLanzadorMultiplataforma(unittest.TestCase):
         bin_ = self.tmp / "bin"
         bin_.mkdir()
         self.abiertas = self.tmp / "navegador.txt"
-        if os.name == "nt":
-            navegador = bin_ / "navegador-falso.cmd"
-            navegador.write_text(f"@echo off\r\necho %~1>>\"{self.abiertas}\"\r\n", encoding="utf-8")
-            path_env = f"{bin_};{os.environ.get('PATH', '')}"
-        else:
-            navegador = bin_ / "navegador-falso"
-            navegador.write_text(f"#!/bin/sh\necho \"$1\" >> {self.abiertas}\n", encoding="utf-8")
-            navegador.chmod(0o755)
-            path_env = f"{bin_}:/usr/bin:/bin"
+        navegador = crear_cli_falsa(bin_, "navegador-falso", (
+            "import sys\n"
+            f"with open({str(self.abiertas)!r}, 'a', encoding='utf-8') as f:\n"
+            "    f.write(sys.argv[1] + '\\n')\n"
+        ))
+        path_env = str(bin_) + os.pathsep + os.environ.get("PATH", "")
         self.puerto = _puerto_libre()
         self.env = dict(
             os.environ,
             HOME=str(self.tmp / "home"),
+            USERPROFILE=str(self.tmp / "home"),
             PATH=path_env,
             CHAT_IAS_PUERTO=str(self.puerto),
             CHAT_IAS_ESTADO=str(self.tmp / "estado"),
@@ -442,20 +442,22 @@ class TestLanzadorMultiplataforma(unittest.TestCase):
 
     def comprobar_enlaces(self, abiertos) -> None:
         """Cada enlace abierto lleva un nonce de un solo uso, nunca el secreto de acceso.key."""
-        secreto = (self.tmp / 'estado' / 'acceso.key').read_text().strip()
+        secreto = (self.tmp / 'estado' / 'acceso.key').read_text(encoding="utf-8").strip()
         nonces = []
         for a in abiertos:
             self.assertTrue(a.startswith(f"{self.url}?t="), a)
             self.assertNotIn(secreto, a)
-            nonces.append(a.split("?t=", 1)[1])
+            nonce = a.split("?t=", 1)[1]
+            self.assertTrue(nonce, a)
+            nonces.append(nonce)
         self.assertEqual(len(set(nonces)), len(nonces))
 
     def esperar_navegador(self, veces: int):
         for _ in range(50):
-            if self.abiertas.exists() and len(self.abiertas.read_text().split()) >= veces:
+            if self.abiertas.exists() and len(self.abiertas.read_text(encoding="utf-8").split()) >= veces:
                 break
             time.sleep(0.1)
-        return self.abiertas.read_text().split() if self.abiertas.exists() else []
+        return self.abiertas.read_text(encoding="utf-8").split() if self.abiertas.exists() else []
 
     def test_ciclo_iniciar_estado_detener_y_permisos_estado(self):
         r = self.correr("iniciar")

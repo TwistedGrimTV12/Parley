@@ -18,7 +18,7 @@ process.stdout.write(JSON.stringify(salida));
 
 def en_node(cuerpo):
     r = subprocess.run([NODE, "-e", GUION % cuerpo, str(RAIZ / "avisos-uso.js")],
-                       capture_output=True, text=True, timeout=30, cwd=RAIZ)
+                       capture_output=True, text=True, encoding="utf-8", timeout=30, cwd=RAIZ)
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout)
 

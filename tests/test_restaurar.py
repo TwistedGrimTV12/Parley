@@ -17,9 +17,13 @@ class TestRestaurar(unittest.TestCase):
         texto = RESTAURAR.read_text(encoding="utf-8")
         self.assertNotIn("/home/twistedgrimtv", texto)
         self.assertNotIn("sed -i", texto)
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("sh"), "requiere shell POSIX")
+    def test_sintaxis_shell(self):
         r = subprocess.run(["sh", "-n", str(RESTAURAR)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    @unittest.skipUnless(os.name == "posix" and shutil.which("sh"), "restaurar.sh requiere POSIX")
     def test_no_copia_clave_en_claro_y_reescribe_rutas_con_caracteres_especiales(self):
         # «config-supremacychat» es el nombre antiguo: los paquetes viejos deben seguir avisando.
         for carpeta_config in ("config-parley", "config-supremacychat"):

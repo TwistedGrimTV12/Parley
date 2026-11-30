@@ -25,6 +25,7 @@ def puerto_libre():
         return s.getsockname()[1]
 
 
+@unittest.skipUnless(os.name == "posix", "chat-ias.sh es el lanzador POSIX; Windows se prueba con parley.py")
 class Lanzador(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="chat-ias-lanzador-"))
