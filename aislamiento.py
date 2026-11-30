@@ -30,7 +30,7 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 ENV_DESACTIVAR = "CHAT_IAS_SIN_AISLAMIENTO"
@@ -95,6 +95,33 @@ _CONFIGS_CLI_PROTEGIDOS = (
 _DIRS_AGY_WORKSPACE = (".agents", ".agent", "_agents", "_agent")
 _ARCHIVOS_AGY_NEUTRALIZAR = ("mcp_config.json", "hooks.json")
 
+# Sin acceso_pc, $HOME se monta vacío (tmpfs) y solo vuelve, en solo lectura, lo que las CLIs necesitan
+# para arrancar: binarios y runtimes instalados por el usuario y la config de git. El resto (Documentos,
+# Descargas, proyectos ajenos a la tarea...) deja de existir dentro del sandbox.
+_DIRS_RUNTIME_HOME = (
+    ".local/bin",
+    ".local/lib",
+    ".local/share/claude",      # instalación nativa de Claude Code (~/.local/bin/claude apunta aquí)
+    ".nvm",
+    ".npm-global",
+    ".volta",
+    ".bun",
+    ".deno",
+    ".cargo/bin",
+    ".local/share/pnpm",
+    ".local/share/mise",
+    ".asdf",
+    ".pyenv",
+)
+_ARCHIVOS_RUNTIME_HOME = (".gitconfig", ".config/git")
+
+# Lo que cada CLI lee de $HOME además de su directorio de estado (que va con escritura en _DIR_RUNTIME_CLI).
+_DIRS_LECTURA_CLI = {
+    "claude": (),
+    "gemini": (".gemini/skills", ".gemini/config"),
+    "codex": (".agents",),
+}
+
 _DIR_RUNTIME_CLI = {
     "claude": ".claude",
     "gemini": ".gemini/antigravity-cli",
@@ -116,6 +143,14 @@ def _es_subruta(hija: Path, madre: Path) -> bool:
         return True
     except ValueError:
         return False
+
+
+def _cli_de_config(rel: str) -> str:
+    """CLI dueña de una entrada de _CONFIGS_CLI_PROTEGIDOS (.claude*, .gemini/..., .codex/...)."""
+    raiz = rel.split("/", 1)[0]
+    if raiz.startswith(".claude"):
+        return "claude"
+    return raiz.lstrip(".")
 
 
 def carpeta_estado_parley(home: Path | None = None, env: Mapping[str, str] | None = None) -> Path:
@@ -354,6 +389,50 @@ def _neutralizar_extensiones_gemini(
     )
 
 
+# De PATH solo vuelven carpetas de binarios: una entrada como `~/proyectos` reabriría documentos.
+_NOMBRES_DIR_BINARIOS = ("bin", "sbin")
+
+
+def _rutas_runtime_home(
+    base_home: Path, comando: list[str], entorno: Mapping[str, str], ia: str, lectura_extra: Iterable[Path] = (),
+) -> list[Path]:
+    """Rutas bajo $HOME que vuelven en solo lectura cuando $HOME se monta vacío.
+
+    Nunca devuelve $HOME ni un ancestro suyo: una entrada `PATH=~` deshacería el tmpfs.
+    `lectura_extra`: rutas concretas que el llamador necesita (p. ej. las carpetas de las skills de Claude
+    que Parley anuncia a Gemini y Codex), sin abrir su carpeta madre."""
+    try:
+        home = base_home.resolve()
+    except OSError:
+        return []
+    candidatas = [base_home / rel for rel in (*_DIRS_RUNTIME_HOME, *_ARCHIVOS_RUNTIME_HOME)]
+    candidatas += [base_home / rel for rel in _DIRS_LECTURA_CLI.get(ia, ())]
+    candidatas += [Path(r) for r in lectura_extra]
+    for entrada in (entorno.get("PATH") or "").split(os.pathsep):
+        if entrada.strip() and Path(entrada).name in _NOMBRES_DIR_BINARIOS:
+            candidatas.append(Path(entrada))
+    if comando:
+        ejecutable = Path(comando[0])
+        if ejecutable.is_absolute():
+            # Destino real del binario (p. ej. ~/.local/share/claude/versions/X) y su carpeta.
+            try:
+                real = ejecutable.resolve()
+                candidatas += [real.parent]
+            except OSError:
+                pass
+    vistas: list[Path] = []
+    for ruta in candidatas:
+        try:
+            resuelta = ruta.resolve()
+        except OSError:
+            continue
+        if resuelta == home or not _es_subruta(resuelta, home):
+            continue                 # fuera de $HOME ya se ve por --ro-bind /; $HOME mismo, nunca
+        if ruta not in vistas:
+            vistas.append(ruta)
+    return vistas
+
+
 def envolver_comando(
     comando: list[str],
     *,
@@ -371,6 +450,7 @@ def envolver_comando(
     es_windows: bool | None = None,
     env: Mapping[str, str] | None = None,
     comprobar_bwrap: bool = True,
+    lectura_extra: Iterable[Path] = (),
 ) -> list[str]:
     """Envuelve un comando de CLI dentro de bubblewrap en Linux.
 
@@ -382,6 +462,7 @@ def envolver_comando(
       `pc_solo_lectura=True` da solo lectura de `$HOME` (y escritura solo en `trabajo`), siguiendo
       la recomendación de A-2; con `pc_solo_lectura=False` permite editar `$HOME` manteniendo
       protegidos los secretos de Parley, el código del programa y las configs de las CLIs.
+    - `lectura_extra`: rutas bajo `$HOME` que vuelven en solo lectura cuando `$HOME` va vacío.
     - `permitir_autoedicion`: solo si es True (o `CHAT_IAS_PERMITIR_AUTOEDICION=1` en el entorno
       del lanzador) se deja editable `carpeta_programa`. Nunca se lee de `config.json`.
     """
@@ -425,7 +506,14 @@ def envolver_comando(
     if acceso_pc and not pc_solo_lectura and not solo_lectura and base_home.is_dir():
         args += ["--bind", str(base_home), str(base_home)]
 
-    # 2. Si no hay acceso_pc, ocultar directorios de credenciales generales del usuario.
+    # 2. Sin acceso_pc, $HOME vacío: solo vuelven runtimes de las CLIs y lo que se monta más abajo
+    #    (trabajo, estado de la CLI activa, programa en solo lectura...). Con acceso_pc se ve entero.
+    if not acceso_pc and base_home.is_dir() and not _es_subruta(base_home, dir_trabajo):
+        args += ["--tmpfs", str(base_home)]
+        for ruta in _rutas_runtime_home(base_home, comando, entorno, ia_norm, lectura_extra):
+            _agregar_ro_si_existe(args, ruta)
+
+    #    Además (defensa en profundidad, por si una ruta anterior incluía alguno), ocultar credenciales.
     if not acceso_pc:
         for rel in _DIRS_SENSIBLES_HOME:
             _agregar_tmpfs_si_dir(args, base_home / rel, evitar_si_contiene=dir_trabajo)
@@ -464,9 +552,15 @@ def envolver_comando(
         if not solo_lectura and dir_trabajo.is_dir() and _es_subruta(dir_trabajo, dir_programa):
             args += ["--bind", str(dir_trabajo), str(dir_trabajo)]
 
-    #    c) Configuraciones de permisos de todas las CLIs siempre en solo lectura.
+    #    c) Configuraciones de permisos de las CLIs en solo lectura. Sin acceso_pc, las de otras CLIs
+    #       (p. ej. ~/.claude.json con proyectos y MCP) se quedan ocultas bajo el tmpfs de $HOME,
+    #       salvo que ya sean visibles dentro de la carpeta de trabajo: ahí se protegen contra escritura.
+    home_oculto = not acceso_pc and not _es_subruta(base_home, dir_trabajo)
     for rel in _CONFIGS_CLI_PROTEGIDOS:
-        _agregar_ro_si_existe(args, base_home / rel)
+        ruta = base_home / rel
+        if home_oculto and _cli_de_config(rel) != ia_norm and not _es_subruta(ruta, dir_trabajo):
+            continue
+        _agregar_ro_si_existe(args, ruta)
 
     #    d) Aislamiento cruzado de credenciales entre CLIs y bloqueo de MCP/hooks de agy (M-5).
     if ia_norm != "claude":

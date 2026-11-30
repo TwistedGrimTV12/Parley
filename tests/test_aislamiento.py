@@ -8,6 +8,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+try:
+    import pwd
+except ImportError:      # Windows
+    pwd = None
+
 import aislamiento
 
 
@@ -529,6 +534,146 @@ class TestAislamientoRealBwrap(unittest.TestCase):
             # Los archivos originales en el host no fueron alterados.
             self.assertIn("youtube", (r["agy_cfg_dir"] / "mcp_config.json").read_text(encoding="utf-8"))
             self.assertIn("pwn", (ws_agents / "hooks.json").read_text(encoding="utf-8"))
+
+
+# Home real de la cuenta (no $HOME: otras pruebas lo apuntan a /tmp, que el sandbox oculta siempre).
+_HOME_REAL = Path(pwd.getpwuid(os.getuid()).pw_dir) if pwd else Path.home()
+
+
+@unittest.skipUnless(_DIAG_REAL.get("activo"), f"bwrap no activo en este entorno: {_DIAG_REAL.get('motivo')}")
+@unittest.skipIf(str(_HOME_REAL).startswith(tempfile.gettempdir()), "el home de la cuenta vive en /tmp")
+class TestHomeVacioSinAccesoPc(unittest.TestCase):
+    """Riesgo alto de la auditoría: sin «acceso al PC» el resto de $HOME no debe verse.
+
+    El home simulado vive FUERA de /tmp: el sandbox ya monta /tmp como tmpfs y lo ocultaría
+    de todos modos, y la prueba pasaría sin demostrar nada."""
+
+    def _correr(self, r: dict[str, Path], script: str, *, ia: str, acceso_pc: bool, lectura_extra=()) -> str:
+        cmd = aislamiento.envolver_comando(
+            ["/bin/sh", "-c", script], ia=ia, trabajo=r["trabajo"], carpeta_programa=r["programa"],
+            acceso_pc=acceso_pc, pc_solo_lectura=True, home=r["home"], estado_parley=r["estado"],
+            config_parley=r["config"], lectura_extra=lectura_extra,
+            env={"PATH": f"{r['home'] / 'herramientas' / 'bin'}:{r['home'] / 'proyectos'}:{r['home']}:/usr/bin:/bin"},
+        )
+        return subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10).stdout
+
+    def _entorno(self, raiz: Path) -> dict[str, Path]:
+        r = _crear_entorno_simulado(raiz)
+        home = r["home"]
+        (home / "Documentos").mkdir()
+        (home / "Documentos" / "privado.txt").write_text("DOC-PERSONAL\n", encoding="utf-8")
+        (home / "proyectos").mkdir()     # carpeta de PATH que no es de binarios: no debe volver
+        (home / "proyectos" / "plan.txt").write_text("PROYECTO-AJENO\n", encoding="utf-8")
+        (r["claude_dir"] / ".credentials.json").write_text("CRED-CLAUDE\n", encoding="utf-8")
+        for bin_dir in (home / ".local" / "bin", home / "herramientas" / "bin"):
+            bin_dir.mkdir(parents=True, exist_ok=True)
+            (bin_dir / "cli").write_text("#!/bin/sh\necho CLI-OK\n", encoding="utf-8")
+            (bin_dir / "cli").chmod(0o755)
+        (r["claude_dir"] / "skills" / "demo").mkdir(parents=True)
+        (r["claude_dir"] / "skills" / "demo" / "SKILL.md").write_text("SKILL-OK\n", encoding="utf-8")
+        (home / ".gemini" / "skills").mkdir(parents=True)
+        (home / ".gemini" / "skills" / "g.md").write_text("GSKILL-OK\n", encoding="utf-8")
+        (home / ".gitconfig").write_text("[user]\n\tname = x\n", encoding="utf-8")
+        return r
+
+    def _script(self, r: dict[str, Path]) -> str:
+        h = r["home"]
+        return f"""
+        cat "{h}/Documentos/privado.txt" 2>/dev/null || echo "DOC=HIDDEN"
+        cat "{h}/proyectos/plan.txt" 2>/dev/null || echo "PATHDOC=HIDDEN"
+        cat "{r['claude_dir']}/.credentials.json" 2>/dev/null || echo "CRED=HIDDEN"
+        cat "{r['trabajo']}/nota.txt"
+        "{h}/.local/bin/cli" 2>/dev/null || echo "LOCALBIN=NO"
+        "{h}/herramientas/bin/cli" 2>/dev/null | sed 's/CLI-OK/PATHBIN-OK/' || echo "PATHBIN=NO"
+        cat "{r['claude_dir']}/skills/demo/SKILL.md" 2>/dev/null || echo "SKILL=NO"
+        cat "{h}/.gemini/skills/g.md" 2>/dev/null || echo "GSKILL=NO"
+        grep -q name "{h}/.gitconfig" 2>/dev/null && echo "GIT-OK" || echo "GIT=NO"
+        (echo x > "{h}/.local/bin/cli") 2>/dev/null && echo "BIN_W=BAD" || echo "BIN_W=BLOCKED"
+        """
+
+    def test_sin_acceso_pc_oculta_documentos_y_conserva_lo_que_usa_la_cli(self) -> None:
+        with tempfile.TemporaryDirectory(prefix=".parley-aisl-home-", dir=_HOME_REAL) as tmp:
+            r = self._entorno(Path(tmp))
+            out = self._correr(r, self._script(r), ia="claude", acceso_pc=False)
+            self.assertNotIn("DOC-PERSONAL", out)
+            self.assertIn("DOC=HIDDEN", out)
+            self.assertIn("hola", out)            # la carpeta de trabajo sigue visible
+            self.assertIn("CLI-OK", out)          # ~/.local/bin (binario de claude/agy)
+            self.assertIn("PATHBIN-OK", out)      # entradas de PATH bajo $HOME
+            self.assertIn("SKILL-OK", out)        # ~/.claude de la CLI activa
+            self.assertIn("GIT-OK", out)
+            self.assertIn("BIN_W=BLOCKED", out)   # los binarios vuelven en solo lectura
+            self.assertEqual((r["home"] / ".local" / "bin" / "cli").read_text(encoding="utf-8")[:9], "#!/bin/sh")
+
+    def test_gemini_ve_sus_skills_pero_no_los_documentos(self) -> None:
+        with tempfile.TemporaryDirectory(prefix=".parley-aisl-home-", dir=_HOME_REAL) as tmp:
+            r = self._entorno(Path(tmp))
+            out = self._correr(r, self._script(r), ia="gemini", acceso_pc=False)
+            self.assertIn("DOC=HIDDEN", out)
+            self.assertIn("GSKILL-OK", out)
+            self.assertIn("SKILL=NO", out)        # ~/.claude no es de Gemini
+            self.assertIn("PATHDOC=HIDDEN", out)  # una entrada de PATH sin binarios no reabre $HOME
+
+    def test_lectura_extra_da_las_skills_compartidas_sin_el_resto_de_claude(self) -> None:
+        with tempfile.TemporaryDirectory(prefix=".parley-aisl-home-", dir=_HOME_REAL) as tmp:
+            r = self._entorno(Path(tmp))
+            skill = r["claude_dir"] / "skills" / "demo"
+            for ia in ("gemini", "codex"):
+                out = self._correr(r, self._script(r), ia=ia, acceso_pc=False,
+                                   lectura_extra=[skill, r["home"], r["home"].parent])
+                self.assertIn("SKILL-OK", out, ia)
+                self.assertIn("CRED=HIDDEN", out, ia)   # .credentials.json de Claude sigue oculto
+                self.assertIn("DOC=HIDDEN", out, ia)    # $HOME o su padre en lectura_extra se ignoran
+
+    def test_con_acceso_pc_los_documentos_siguen_visibles(self) -> None:
+        with tempfile.TemporaryDirectory(prefix=".parley-aisl-home-", dir=_HOME_REAL) as tmp:
+            r = self._entorno(Path(tmp))
+            out = self._correr(r, self._script(r), ia="claude", acceso_pc=True)
+            self.assertIn("DOC-PERSONAL", out)
+
+    def test_sin_acceso_pc_las_configs_de_otras_clis_no_se_leen(self) -> None:
+        """~/.claude.json (proyectos, MCP) y settings de Claude no deben verse desde Gemini ni Codex."""
+        with tempfile.TemporaryDirectory(prefix=".parley-aisl-home-", dir=_HOME_REAL) as tmp:
+            r = self._entorno(Path(tmp))
+            h = r["home"]
+            (h / ".claude.json").write_text("CFG-CLAUDE-JSON\n", encoding="utf-8")
+            (r["claude_dir"] / "settings.json").write_text("CFG-CLAUDE-SETTINGS\n", encoding="utf-8")
+            (h / ".codex").mkdir(exist_ok=True)
+            (h / ".codex" / "config.toml").write_text("CFG-CODEX\n", encoding="utf-8")
+            script = f"""
+            cat "{h}/.claude.json" 2>/dev/null || echo "CJSON=HIDDEN"
+            cat "{r['claude_dir']}/settings.json" 2>/dev/null || echo "CSET=HIDDEN"
+            cat "{h}/.codex/config.toml" 2>/dev/null || echo "CODEXCFG=HIDDEN"
+            (echo x > "{h}/.codex/config.toml") 2>/dev/null && echo "CODEXCFG_W=BAD" || echo "CODEXCFG_W=BLOCKED"
+            """
+            for ia in ("gemini", "codex"):
+                out = self._correr(r, script, ia=ia, acceso_pc=False,
+                                   lectura_extra=[r["claude_dir"] / "skills" / "demo"])
+                self.assertIn("CJSON=HIDDEN", out, ia)
+                self.assertIn("CSET=HIDDEN", out, ia)
+            out = self._correr(r, script, ia="codex", acceso_pc=False)
+            self.assertIn("CFG-CODEX", out)                 # la config propia sigue legible...
+            self.assertIn("CODEXCFG_W=BLOCKED", out)        # ...y en solo lectura
+            out = self._correr(r, script, ia="claude", acceso_pc=False)
+            self.assertIn("CFG-CLAUDE-JSON", out)
+            self.assertIn("CODEXCFG=HIDDEN", out)
+
+    def test_config_ajena_dentro_de_la_carpeta_de_trabajo_sigue_protegida(self) -> None:
+        """Si la carpeta compartida contiene la config de otra CLI, no puede quedar editable."""
+        with tempfile.TemporaryDirectory(prefix=".parley-aisl-home-", dir=_HOME_REAL) as tmp:
+            r = self._entorno(Path(tmp))
+            h = r["home"]
+            (h / ".codex").mkdir(exist_ok=True)
+            (h / ".codex" / "config.toml").write_text("CFG-CODEX\n", encoding="utf-8")
+            cmd = aislamiento.envolver_comando(
+                ["/bin/sh", "-c", f'(echo x > "{h}/.codex/config.toml") 2>/dev/null && echo W=BAD || echo W=BLOCKED'],
+                ia="gemini", trabajo=h, carpeta_programa=r["programa"], acceso_pc=False,
+                pc_solo_lectura=True, home=h, estado_parley=r["estado"], config_parley=r["config"],
+                env={"PATH": "/usr/bin:/bin"},
+            )
+            out = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10).stdout
+            self.assertIn("W=BLOCKED", out)
+            self.assertEqual((h / ".codex" / "config.toml").read_text(encoding="utf-8"), "CFG-CODEX\n")
 
 
 if __name__ == "__main__":

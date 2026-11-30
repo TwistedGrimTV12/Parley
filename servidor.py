@@ -952,9 +952,12 @@ def aislar(comando, ia, config, solo_lectura):
     """Envuelve el comando de una CLI de IA en bubblewrap (Linux) para que, aunque la IA tenga shell, no pueda
     leer los secretos de Parley, cambiar el programa ni las configuraciones de permisos de las CLI (A-2).
     Sin bwrap (o en Windows) devuelve el comando intacto; /estado informa de qué hay activo."""
+    # armar_prompt anuncia las skills de Claude a Gemini y Codex: sin «acceso al PC» solo vuelven sus carpetas,
+    # no el resto de ~/.claude (credenciales, historial, datos de plugins).
+    skills = [Path(s["ruta"]).parent for s in INFO_SKILLS] if ia in ("gemini", "codex") else []
     return aislamiento.envolver_comando(
         comando, ia=ia, trabajo=TRABAJO, carpeta_programa=CARPETA, solo_lectura=solo_lectura,
-        acceso_pc=bool(config.get("acceso_pc")), pc_solo_lectura=False, home=HOME)
+        acceso_pc=bool(config.get("acceso_pc")), pc_solo_lectura=False, home=HOME, lectura_extra=skills)
 
 
 def correr(comando, entrada, enviar, interpretar_linea, avisos=None, marcha=None, ia=None, solo_lectura=False):
@@ -1043,6 +1046,19 @@ def shell_bloqueada_windows(config):
     return bool(procesos.es_windows() and config.get("acceso_pc") and not config.get("windows_permitir_shell"))
 
 
+def gemini_edicion_sin_aislamiento(config, diag=None):
+    """True si «Gemini puede editar» dejaría a agy con shell sin ningún sandbox (Windows, o Linux sin bwrap).
+    agy no separa editar de ejecutar y en modo normal escribe fuera de la carpeta: sin aislamiento del sistema
+    se degrada a modo plan. Cuentan como consentimiento explícito «permisos totales», el permiso de shell de
+    Windows y desactivar el aislamiento a mano (CHAT_IAS_SIN_AISLAMIENTO=1, solo desde el lanzador)."""
+    if config.get("sin_permisos") or not config.get("gemini_puede_editar"):
+        return False
+    diag = diag if diag is not None else aislamiento.diagnostico()
+    if diag.get("activo") or diag.get("motor") == "desactivado":
+        return False
+    return not (procesos.es_windows() and config.get("windows_permitir_shell"))
+
+
 def _relativa_a_home(ruta):
     try:
         return Path(ruta).resolve().relative_to(HOME.resolve()).as_posix()
@@ -1082,10 +1098,14 @@ def capacidades(ia, config, diag=None):
         motivo = ("Puede leer; " + ("edita y " if edita else "no edita; ") +
                   ("ejecuta comandos (permisos totales)." if ejecuta else "no ejecuta comandos."))
     elif ia == "gemini":
-        edita = ejecuta = (sin or bool(config.get("gemini_puede_editar"))) and not bloqueada
+        degradada = gemini_edicion_sin_aislamiento(config, diag)
+        edita = ejecuta = (sin or bool(config.get("gemini_puede_editar"))) and not bloqueada and not degradada
         lee, aislado_cli = edita, False
         motivo = ("Con permiso de edición también ejecuta comandos (agy no los separa)." if edita
                   else "Modo plan: sin herramientas, solo responde con lo que va en el prompt.")
+        if degradada:
+            motivo += (" La edición está pedida, pero sin aislamiento del sistema agy tendría shell libre:"
+                       " sigue en modo plan.")
     elif ia == "codex":
         edita = sin or bool(config.get("codex_puede_editar", True))
         ejecuta = lee = True
@@ -1258,7 +1278,8 @@ def responder_gemini(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
     if config.get("gemini_modelo"):
         comando += ["--model", config["gemini_modelo"]]
     solo_lectura = (rol in ROLES_SOLO_LECTURA or shell_bloqueada_windows(config)
-                    or not (config.get("sin_permisos") or config.get("gemini_puede_editar")))
+                    or not (config.get("sin_permisos") or config.get("gemini_puede_editar"))
+                    or gemini_edicion_sin_aislamiento(config))
     if solo_lectura:
         comando += ["--mode", "plan"]
     elif config.get("sin_permisos"):
@@ -2643,10 +2664,32 @@ class Manejador(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(cuerpo)
 
+    def _descartar_cuerpo(self):
+        """Lee y tira el cuerpo de un POST que vamos a rechazar. Si cerrásemos con bytes sin leer, el
+        sistema mandaría RST en vez de FIN y el cliente perdería el 403 (WinError 10053/10054 en Windows).
+        Solo hasta MAX_CUERPO: lo que pase de ahí no se lee y se corta la conexión."""
+        try:
+            largo = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            largo = -1
+        if 0 < largo <= MAX_CUERPO:
+            try:
+                self.connection.settimeout(5)    # quien anuncia un cuerpo y no lo manda no retiene el hilo
+                while largo > 0:
+                    trozo = self.rfile.read(min(largo, 65536))
+                    if not trozo:
+                        break
+                    largo -= len(trozo)
+            except OSError:
+                pass
+        self.close_connection = True
+
     def do_POST(self):
         if not self._host_valido():
+            self._descartar_cuerpo()
             return self._error(403, "Nombre de servidor no permitido.")
         if not self._con_sesion() or not self._autorizado():
+            self._descartar_cuerpo()
             return self._error(403, "Falta la clave de esta sesión. Recarga la página del chat.")
         ruta = self.path.split("?")[0]
         try:

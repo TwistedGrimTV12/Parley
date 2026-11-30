@@ -8,7 +8,7 @@
   color-scheme: dark;
 
   /* Tipografía (misma pila en la app actual y en Angular) */
-  --fuente: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --fuente: 'Inter', 'Noto Sans', 'Liberation Sans', -apple-system, 'Segoe UI', Roboto, system-ui, sans-serif;
   --fuente-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, monospace;
 
   /* Superficies: marrón-grafito cálido, sin negro puro */
@@ -40,6 +40,7 @@
   --acento-hover: #4a6429;
   --acento-suave: rgba(138, 170, 84, 0.18);
   --acento-texto: #ffffff;
+  --ia-acento-texto: #1a1712;
   --acento-linea: #8fae58;
 
   /* «Tú»: arena sobre tinta, neutro, no compite con ninguna IA */
@@ -140,6 +141,7 @@
     --acento-hover: #3d5823;
     --acento-suave: rgba(75, 106, 44, 0.11);
     --acento-texto: #ffffff;
+    --ia-acento-texto: #ffffff;
     --acento-linea: #4b6a2c;
 
     --tu-fondo: #ece3d0;
@@ -161,7 +163,7 @@
     --deepseek: #0f766e;
     --deepseek-suave: rgba(15, 118, 110, 0.09);
     --deepseek-borde: rgba(15, 118, 110, 0.3);
-    --aistudio: #b86200;
+    --aistudio: #a65600;
     --aistudio-suave: rgba(184, 98, 0, 0.1);
     --aistudio-borde: rgba(184, 98, 0, 0.3);
 
@@ -226,6 +228,7 @@
   --acento-hover: #3d5823;
   --acento-suave: rgba(75, 106, 44, 0.11);
   --acento-texto: #ffffff;
+  --ia-acento-texto: #ffffff;
   --acento-linea: #4b6a2c;
 
   --tu-fondo: #ece3d0;
@@ -247,7 +250,7 @@
   --deepseek: #0f766e;
   --deepseek-suave: rgba(15, 118, 110, 0.09);
   --deepseek-borde: rgba(15, 118, 110, 0.3);
-  --aistudio: #b86200;
+  --aistudio: #a65600;
   --aistudio-suave: rgba(184, 98, 0, 0.1);
   --aistudio-borde: rgba(184, 98, 0, 0.3);
 

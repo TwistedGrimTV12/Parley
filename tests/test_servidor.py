@@ -373,6 +373,28 @@ class AccesoALaPagina(Base):
         self.assertEqual(estado, 403)
         self.assertEqual(servidor.listar_conversaciones(), [])
 
+    def test_un_post_rechazado_lee_el_cuerpo_antes_de_cerrar(self):
+        """Si el 403 sale y el socket se cierra con parte del cuerpo sin leer, el kernel manda RST en vez
+        de FIN y el cliente pierde la respuesta (WinError 10053/10054 en Windows, ECONNRESET en Linux).
+        Un cuerpo mayor que el búfer de lectura (8 KB) deja bytes en el kernel y fuerza el caso."""
+        cuerpo = json.dumps({"texto": "x" * 200_000}).encode()
+        cabeza = (f"POST /mensaje HTTP/1.1\r\nHost: 127.0.0.1:{self.puerto}\r\n"
+                  f"Content-Type: application/json\r\nContent-Length: {len(cuerpo)}\r\n\r\n").encode()
+        respuesta = b""
+        with socket.create_connection(("127.0.0.1", self.puerto), timeout=10) as s:
+            try:
+                s.sendall(cabeza + cuerpo)
+                time.sleep(0.3)
+                while trozo := s.recv(65536):
+                    respuesta += trozo
+            except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError) as e:
+                self.fail(f"el servidor cerró con el cuerpo sin leer y el cliente recibió RST: {e!r}")
+            error_socket = s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+        self.assertRegex(respuesta[:20], rb"^HTTP/1\.[01] 403", respuesta[:80])
+        # Linux conserva la respuesta aunque llegue un RST; Windows no. Lo detectamos por SO_ERROR.
+        self.assertEqual(error_socket, 0, "la conexión terminó con RST: el servidor no leyó el cuerpo")
+        self.assertEqual(servidor.listar_conversaciones(), [])
+
 
 class Configuracion(Base):
     def test_por_defecto_no_ven_toda_la_carpeta_de_usuario(self):

@@ -1539,7 +1539,7 @@ function pintarHistorial() {
 let focoAntesDialogo = null;
 function actualizarInertDialogos() {
   const modalAbierto = !panelHist.hidden || !panel.hidden;
-  [document.querySelector("header"), chat, $("barra-ronda"), document.querySelector("footer")]
+  [document.querySelector("header"), chat, $("barra-ronda"), document.querySelector("footer"), $("panel-doc"), $("cuotas")]
     .forEach(el => { if (el) el.inert = modalAbierto; });
 }
 function devolverFocoDialogo(forzarTexto = false) {
@@ -1729,6 +1729,7 @@ const separarGemini = id => { const n = (id.match(RE_NIVEL) || [])[1] || ""; ret
 function tarjeta(cont, { activo, titulo, sub, real, alHacerClic }) {
   const b = document.createElement("button");
   b.type = "button"; b.className = "tarjeta" + (activo ? " activa" : "");
+  b.setAttribute("aria-pressed", String(!!activo));
   b.innerHTML = `<span class="t-titulo"></span><span class="t-sub"></span>${real ? '<span class="t-real"></span>' : ""}`;
   b.querySelector(".t-titulo").textContent = titulo;
   b.querySelector(".t-sub").textContent = sub || "";
@@ -1756,6 +1757,7 @@ function segmentos(cont, opciones, actual, alElegir) {
     const b = document.createElement("button");
     b.type = "button"; b.textContent = texto; b.dataset.nivel = valor || "cuenta";
     b.className = valor === actual ? "activo" : "";
+    b.setAttribute("aria-pressed", String(valor === actual));
     b.onclick = () => alElegir(valor);
     cont.append(b);
   });
@@ -2106,30 +2108,46 @@ function pintarAvisosPermisos() {
   if (filaWin) filaWin.hidden = !esWindows;
   const sinGuardar = hayPermisosSinGuardar();
   const bloqueadaWin = esWindows && $("acceso_pc").checked && !$("windows_permitir_shell").checked;
+  const sinAislamiento = Boolean(AISLAMIENTO && !AISLAMIENTO.activo && AISLAMIENTO.motor !== "desactivado");
+  const degradadaSinAislamiento = sinAislamiento
+    && $("gemini_puede_editar").checked
+    && !$("sin_permisos").checked
+    && !(esWindows && $("windows_permitir_shell").checked);
   let enPlan;
   if (!sinGuardar && CAPACIDADES && CAPACIDADES.gemini) {
     enPlan = !CAPACIDADES.gemini.lee && !CAPACIDADES.gemini.edita && !CAPACIDADES.gemini.ejecuta;
   } else {
-    enPlan = bloqueadaWin || (!$("gemini_puede_editar").checked && !$("sin_permisos").checked);
+    enPlan = bloqueadaWin || degradadaSinAislamiento || (!$("gemini_puede_editar").checked && !$("sin_permisos").checked);
   }
+  const avisoBloqueoWin = bloqueadaWin && ($("gemini_puede_editar").checked || $("sin_permisos").checked);
+  const avisoDegradado = !avisoBloqueoWin && degradadaSinAislamiento;
   const avisoPlan = $("aviso-gemini-plan");
   avisoPlan.hidden = !enPlan;
+  avisoPlan.className = (enPlan && (avisoBloqueoWin || avisoDegradado)) ? "aj-aviso" : "aj-ayuda";
   avisoPlan.textContent = enPlan
-    ? (bloqueadaWin && ($("gemini_puede_editar").checked || $("sin_permisos").checked)
+    ? (avisoBloqueoWin
       ? "🔒 Gemini queda en modo plan en Windows con acceso al PC (sin sandbox del sistema). No puede abrir archivos ni ejecutar comandos salvo que actives el permiso de comandos en Windows."
-      : "🔒 Gemini está en modo plan: solo ve lo que va escrito en el chat. No puede abrir archivos de tu carpeta ni ejecutar nada, así que si le pides que revise un archivo, pégaselo en el mensaje (o activa «Gemini puede editar»).")
+      : avisoDegradado
+        ? (esWindows
+          ? "🔒 Gemini sigue en modo plan porque en Windows no hay aislamiento del sistema: sin sandbox, editar también le daría comandos libres. Activa el permiso de comandos en Windows (o «Sin restricciones») solo si aceptas ese riesgo."
+          : "🔒 Gemini sigue en modo plan porque falta el aislamiento del sistema (bubblewrap): sin sandbox, editar también le daría comandos libres. Instala bubblewrap o activa «Sin restricciones» solo si aceptas ese riesgo.")
+        : "🔒 Gemini está en modo plan: solo ve lo que va escrito en el chat. No puede abrir archivos de tu carpeta ni ejecutar nada, así que si le pides que revise un archivo, pégaselo en el mensaje (o activa «Gemini puede editar»).")
     : "";
   const marca = $("mr-gemini-plan");
   marca.hidden = !enPlan;
   const boton = marca.closest(".modelo-rapido");
   boton.title = enPlan
-    ? "Cambiar el modelo de Gemini. Modo plan: solo ve lo que va en el chat, no abre archivos."
+    ? ((avisoBloqueoWin || avisoDegradado)
+      ? "Cambiar el modelo de Gemini. Modo plan (sin aislamiento del sistema): la edición está pedida pero degradada para evitar comandos sin sandbox."
+      : "Cambiar el modelo de Gemini. Modo plan: solo ve lo que va en el chat, no abre archivos.")
     : "Cambiar el modelo de Gemini";
   const aisl = $("aviso-aislamiento");
   aisl.hidden = !AISLAMIENTO;
   if (AISLAMIENTO) {
     aisl.textContent = AISLAMIENTO.activo
-      ? "🛡️ Aislamiento del sistema activo: aunque una IA ejecute comandos, no puede leer los secretos de Parley ni cambiar el programa ni los permisos de las CLI."
+      ? ($("acceso_pc").checked
+        ? "🛡️ Aislamiento del sistema activo: aunque una IA ejecute comandos, no puede leer los secretos de Parley ni cambiar el programa ni los permisos de las CLI."
+        : "🛡️ Aislamiento del sistema activo: sin «acceso al PC», las IAs solo ven la carpeta de trabajo (tu carpeta personal y secretos quedan ocultos) y no pueden cambiar el programa ni los permisos de las CLI.")
       : esWindows
         ? `⚠️ Sin aislamiento del sistema: ${AISLAMIENTO.motivo || "En Windows no hay sandbox del sistema."}`
         : `⚠️ Sin aislamiento del sistema (${AISLAMIENTO.motivo || "no disponible"}). Los permisos de arriba dependen solo del sandbox de cada CLI.`;
@@ -2172,13 +2190,14 @@ function pintarCapacidades() {
 
     const chips = document.createElement("div");
     chips.className = "cap-chips";
+    const degradadaCap = !cap.edita && /edición está pedida.*sin aislamiento/i.test(cap.motivo || "");
     chips.append(
       chipCap(cap.lee ? "✓ Lee" : "— Lee", cap.lee ? "ok" : "no"),
-      chipCap(cap.edita ? "✓ Edita" : "— Edita", cap.edita ? "ok" : "no"),
+      chipCap(cap.edita ? "✓ Edita" : (degradadaCap ? "🔒 Edita" : "— Edita"), cap.edita ? "ok" : (degradadaCap ? "bloqueada" : "no")),
     );
     if (cap.ejecuta) {
       chips.append(chipCap(cap.aislado ? "✓ Comandos" : "⚠️ Comandos", cap.aislado ? "ok" : "peligro"));
-    } else if (/shell desactivada/i.test(cap.motivo || "")) {
+    } else if (degradadaCap || /shell desactivada/i.test(cap.motivo || "")) {
       chips.append(chipCap("🔒 Comandos", "bloqueada"));
     } else {
       chips.append(chipCap("— Comandos", "no"));

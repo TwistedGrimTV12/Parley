@@ -21,6 +21,15 @@
     "Ajustes": "Settings",
     "Límites de uso": "Usage limits",
     "Actualizar": "Refresh",
+    "ID de otro modelo de Claude": "Custom Claude model ID",
+    "ID de otro modelo de Gemini": "Custom Gemini model ID",
+    "ID de otro modelo de Codex": "Custom Codex model ID",
+    "ID de otro modelo de Gemini AI Studio": "Custom Gemini AI Studio model ID",
+    "Añadir skill fija": "Add a pinned skill",
+    "Buscar conversaciones por título": "Search conversations by title",
+    "Filtrar por proyecto": "Filter by project",
+    "Mensaje para las IAs": "Message for the AIs",
+    "Modo de trabajo": "Work mode",
     // --- ajustes: modelos
     "Consultando modelos disponibles…": "Checking available models…",
     "Cerrar sin guardar": "Close without saving",
@@ -64,7 +73,17 @@
     "Gemini puede crear y editar archivos sin preguntarme": "Gemini can create and edit files without asking me",
     "Las dos IAs ven toda mi carpeta de usuario": "Both AIs can see my whole user folder",
     "⚠️ Sin restricciones: pueden ejecutar cualquier comando en mi PC": "⚠️ No restrictions: they can run any command on my PC",
-    "⚠️ Windows sin sandbox: permitir ejecutar comandos con acceso al PC": "⚠️ Windows without sandbox: allow running commands with PC access",
+    "⚠️ Windows sin sandbox: permitir ejecutar comandos (acceso al PC o edición de Gemini)": "⚠️ Windows without sandbox: allow running commands (PC access or Gemini editing)",
+    "En Windows no hay sandbox del sistema. Si activas esto, las IAs podrán ejecutar comandos en tu equipo sin aislamiento (también desbloquea la edición de Gemini).":
+      "Windows has no system sandbox. If you turn this on, the AIs can run commands on your computer without isolation (it also unlocks Gemini editing).",
+    "🔒 Gemini sigue en modo plan porque en Windows no hay aislamiento del sistema: sin sandbox, editar también le daría comandos libres. Activa el permiso de comandos en Windows (o «Sin restricciones») solo si aceptas ese riesgo.":
+      "🔒 Gemini stays in plan mode because Windows has no system isolation: without a sandbox, editing would also give it unrestricted commands. Turn on the Windows command permission (or “No restrictions”) only if you accept that risk.",
+    "🔒 Gemini sigue en modo plan porque falta el aislamiento del sistema (bubblewrap): sin sandbox, editar también le daría comandos libres. Instala bubblewrap o activa «Sin restricciones» solo si aceptas ese riesgo.":
+      "🔒 Gemini stays in plan mode because system isolation (bubblewrap) is missing: without a sandbox, editing would also give it unrestricted commands. Install bubblewrap or turn on “No restrictions” only if you accept that risk.",
+    "Cambiar el modelo de Gemini. Modo plan (sin aislamiento del sistema): la edición está pedida pero degradada para evitar comandos sin sandbox.":
+      "Change Gemini's model. Plan mode (no system isolation): editing is requested but downgraded to prevent commands without a sandbox.",
+    "🛡️ Aislamiento del sistema activo: sin «acceso al PC», las IAs solo ven la carpeta de trabajo (tu carpeta personal y secretos quedan ocultos) y no pueden cambiar el programa ni los permisos de las CLI.":
+      "🛡️ System isolation active: without “PC access”, the AIs only see the working folder (your personal folder and secrets stay hidden) and cannot change the app or CLI permissions.",
     "Qué puede hacer cada IA ahora": "What each AI can do right now",
     "Cambios sin guardar — pulsa Guardar para actualizar": "Unsaved changes — click Save to refresh",
     "Recursos del equipo": "System resources",

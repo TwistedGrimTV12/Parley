@@ -152,6 +152,18 @@ class PermisosYCapacidadesUI(unittest.TestCase):
             with self.subTest(selector=selector):
                 self.assertIn(selector, css)
 
+    def test_app_contempla_degradacion_gemini_sin_aislamiento(self):
+        app_js = (RAIZ / "app.js").read_text(encoding="utf-8")
+        html = (RAIZ / "index.html").read_text(encoding="utf-8")
+        css = (RAIZ / "estilos.css").read_text(encoding="utf-8")
+        self.assertIn('AISLAMIENTO.motor !== "desactivado"', app_js)
+        self.assertIn("degradadaSinAislamiento", app_js)
+        self.assertIn("🔒 Edita", app_js)
+        self.assertIn("falta el aislamiento del sistema (bubblewrap)", app_js)
+        self.assertIn("en Windows no hay aislamiento del sistema", app_js)
+        self.assertIn('id="aviso-gemini-plan" role="status"', html)
+        self.assertIn(".aj-permisos .aj-aviso", css)
+
     def test_el_ancho_y_la_fuente_tienen_su_regla_css(self):
         css = (RAIZ / "tokens.css").read_text(encoding="utf-8")
         for valor in ("estrecho", "ancho", "completo"):

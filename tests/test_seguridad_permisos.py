@@ -353,9 +353,11 @@ class ContratosCapacidadesYMcp(Base):
                     'sin_permisos': sin_permisos,
                     'gemini_puede_editar': puede_editar,
                 }
+                diag = {'activo': False, 'es_windows': windows}
                 with mock.patch.object(servidor.procesos, 'es_windows', return_value=windows):
-                    cap = servidor.capacidades('gemini', config, {'activo': False, 'es_windows': windows})
-                args, kw = self._invocar(servidor.responder_gemini, config, windows=windows)
+                    cap = servidor.capacidades('gemini', config, diag)
+                with mock.patch.object(servidor.aislamiento, 'diagnostico', return_value=diag):   # mismo diag en ambos lados
+                    args, kw = self._invocar(servidor.responder_gemini, config, windows=windows)
                 self.assertEqual(cap['lee'], cap['edita'])
                 self.assertEqual(cap['edita'], cap['ejecuta'])
                 en_plan = '--mode' in args and args[args.index('--mode') + 1] == 'plan'
@@ -540,6 +542,56 @@ class ContratosCapacidadesYMcp(Base):
 
 def _buscar_claude_real():
     return servidor.procesos.buscar_ejecutable('claude') or shutil.which('claude')
+
+
+class GeminiEdicionExigeAislamiento(Base):
+    """Riesgo alto de la auditoría: «Gemini puede editar» quita --mode plan y agy ejecuta comandos fuera de
+    la carpeta. Sin sandbox del sistema eso es shell libre, así que se degrada a plan salvo consentimiento."""
+
+    SIN_SANDBOX = {'activo': False, 'motor': 'ninguno', 'motivo': 'No está instalado bubblewrap (bwrap).'}
+    CON_SANDBOX = {'activo': True, 'motor': 'bwrap', 'motivo': 'Aislamiento activo con bubblewrap (bwrap).'}
+    DESACTIVADO = {'activo': False, 'motor': 'desactivado', 'motivo': 'Desactivado explícitamente.'}
+
+    def _config(self, **extra):
+        return {**servidor.leer_config(), 'acceso_pc': False, 'sin_permisos': False,
+                'windows_permitir_shell': False, 'gemini_puede_editar': True, **extra}
+
+    def _args(self, config, diag, windows=False):
+        with mock.patch.object(servidor.aislamiento, 'diagnostico', return_value=diag), \
+             mock.patch.object(servidor.procesos, 'es_windows', return_value=windows), \
+             mock.patch.object(servidor, 'correr', return_value=None) as correr:
+            servidor.responder_gemini(config, lambda _: None, [])
+        return correr.call_args.args[0]
+
+    def _modo(self, args):
+        return args[args.index('--mode') + 1] if '--mode' in args else None
+
+    def test_linux_sin_bwrap_degrada_a_plan(self):
+        self.assertEqual(self._modo(self._args(self._config(), self.SIN_SANDBOX)), 'plan')
+
+    def test_windows_sin_acceso_pc_degrada_a_plan(self):
+        self.assertEqual(self._modo(self._args(self._config(), self.SIN_SANDBOX, windows=True)), 'plan')
+
+    def test_con_bwrap_activo_sigue_editando(self):
+        self.assertIsNone(self._modo(self._args(self._config(), self.CON_SANDBOX)))
+
+    def test_consentimientos_explicitos_mantienen_la_edicion(self):
+        casos = (
+            ('permisos totales', self._config(sin_permisos=True), self.SIN_SANDBOX, False),
+            ('windows con shell aceptada', self._config(windows_permitir_shell=True), self.SIN_SANDBOX, True),
+            ('aislamiento desactivado a mano', self._config(), self.DESACTIVADO, False),
+        )
+        for nombre, cfg, diag, win in casos:
+            with self.subTest(caso=nombre):
+                self.assertNotEqual(self._modo(self._args(cfg, diag, windows=win)), 'plan')
+
+    def test_capacidades_reflejan_la_degradacion(self):
+        with mock.patch.object(servidor.procesos, 'es_windows', return_value=False):
+            cap = servidor.capacidades('gemini', self._config(), self.SIN_SANDBOX)
+            self.assertEqual((cap['lee'], cap['edita'], cap['ejecuta']), (False, False, False))
+            self.assertIn('sin aislamiento', cap['motivo'])
+            cap = servidor.capacidades('gemini', self._config(), self.CON_SANDBOX)
+            self.assertEqual((cap['edita'], cap['ejecuta']), (True, True))
 
 
 @unittest.skipUnless(_buscar_claude_real(), 'claude CLI no disponible')
