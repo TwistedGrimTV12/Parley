@@ -74,7 +74,8 @@ function enlaceArchivo(n) {
 }
 
 // ---------- toasts (avisos temporales que no ensucian el chat) ----------
-function mostrarToast(mensaje, tipo = "aviso", duracion = 4500) {
+// `accion` (opcional) = { texto, ejecutar }: añade un botón que cierra el aviso y ejecuta la acción.
+function mostrarToast(mensaje, tipo = "aviso", duracion = 4500, accion = null) {
   let cont = $("toasts");
   if (!cont) {
     cont = document.createElement("div");
@@ -96,7 +97,16 @@ function mostrarToast(mensaje, tipo = "aviso", duracion = 4500) {
   cerrarBtn.title = "Cerrar aviso";
   cerrarBtn.setAttribute("aria-label", "Cerrar aviso");
   cerrarBtn.textContent = "✕";
-  el.append(txt, cerrarBtn);
+  el.append(txt);
+  let btnAccion = null;
+  if (accion && accion.texto) {
+    btnAccion = document.createElement("button");
+    btnAccion.type = "button";
+    btnAccion.className = "toast-accion";
+    btnAccion.textContent = accion.texto;
+    el.append(btnAccion);
+  }
+  el.append(cerrarBtn);
   cont.append(el);
   let cerrado = false;
   let timer = null;
@@ -108,6 +118,7 @@ function mostrarToast(mensaje, tipo = "aviso", duracion = 4500) {
     setTimeout(() => el.remove(), 180);
   };
   cerrarBtn.onclick = cerrar;
+  if (btnAccion) btnAccion.onclick = () => { cerrar(); accion.ejecutar(); };
   if (duracion > 0) timer = setTimeout(cerrar, duracion);
   return cerrar;
 }
@@ -2021,7 +2032,8 @@ function resumenReal(d) {
   REAL.codex = xl.find(l => l.nombre === SESION_CLAUDE) || xl.reduce((m, l) => !m || l.usado > m.usado ? l : m, null);
   for (const ia of ["claude", "gemini", "codex"]) if (ULTIMO_USO[ia]) pintarUso(ia, ULTIMO_USO[ia]);
   // Avisos al acercarse al límite de la sesión (5 h) o pasar del 50 % del semanal (ver avisos-uso.js).
-  if (window.AvisosUso) window.AvisosUso.revisar(d, { hasta, toast: mostrarToast, almacen: localStorage, t: window.t });
+  if (window.AvisosUso) window.AvisosUso.revisar(d, { hasta, toast: mostrarToast, almacen: localStorage, t: window.t,
+    notif: { N: window.Notification, oculta: () => document.hidden } });
 }
 function refrescarBarrasReales() {
   return fetch("/cuotas", { headers: CLAVE }).then(r => r.json()).then(resumenReal).catch(() => {});

@@ -156,6 +156,8 @@
     "{ia}: llevas el {pct} % de la sesión de 5 h.": "{ia}: you have used {pct} % of the 5 h session.",
     "{ia}: ya usaste el {pct} % del límite semanal.": "{ia}: you have already used {pct} % of the weekly limit.",
     "Se restablece en {cuando}.": "It resets in {cuando}.",
+    "Activar avisos del navegador": "Turn on browser notifications",
+    "Parley: aviso de uso": "Parley: usage warning",
     "No se pudo guardar: {motivo}": "Could not save: {motivo}",
     "Esa skill no existe.": "That skill does not exist.",
     "Quitar {nombre}": "Remove {nombre}",

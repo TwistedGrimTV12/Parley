@@ -1,5 +1,13 @@
 export const TEXTOS_ES = {
   marca: 'Parley',
+  avisos: {
+    sesion: '{ia}: llevas el {pct} % de la sesión de 5 h.',
+    semana: '{ia}: ya usaste el {pct} % del límite semanal.',
+    reinicia: 'Se restablece en {cuando}.',
+    notificacionTitulo: 'Parley: límite de uso',
+    activarNotificaciones: 'Activar avisos del navegador',
+    cerrarAviso: 'Cerrar aviso',
+  },
   subtitulo: 'Asistente de configuración y primer uso',
   tema: {
     grupo: 'Tema de color',

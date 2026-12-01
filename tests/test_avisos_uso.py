@@ -87,6 +87,32 @@ class AvisosUso(unittest.TestCase):
         """)
         self.assertEqual(r, [["Claude: llevas el 93 % de la sesión de 5 h. Se restablece en 2 h.", "aviso", 12000]])
 
+    def test_notificacion_solo_con_permiso_y_pestana_oculta(self):
+        r = en_node("""
+          const hechas = [];
+          class N { constructor(t, o) { hechas.push([t, o.body, o.tag]); } }
+          const f = (permiso, oculta) => { N.permission = permiso; return A.notificarSiOculta("claude:sesion", "hola", { N, oculta: () => oculta }); };
+          return [f("granted", true), f("granted", false), f("default", true), f("denied", true), A.notificarSiOculta("x", "y", { N: undefined, oculta: () => true }), hechas];
+        """)
+        self.assertEqual(r, [True, False, False, False, False, [["Parley: aviso de uso", "hola", "parley-uso-claude:sesion"]]])
+
+    def test_revisar_ofrece_pedir_permiso_y_notifica_si_oculta(self):
+        r = en_node("""
+          const g = {}, toasts = [], hechas = [];
+          const almacen = { getItem: k => g[k] ?? null, setItem: (k, v) => { g[k] = v; } };
+          const d = { claude: { ok: true, limites: [{ nombre: "Sesión actual (5 h)", usado: 95, reinicia: 7200 }] } };
+          let pedido = 0;
+          class N { constructor(t, o) { hechas.push(o.body); } static requestPermission() { pedido++; } }
+          N.permission = "default";
+          A.revisar(d, { hasta: () => "2 h", toast: (m, tipo, ms, acc) => toasts.push(acc && acc.texto), almacen, notif: { N, oculta: () => true } });
+          // Otra ventana de reinicio y ya con permiso: sin botón y con notificación.
+          N.permission = "granted";
+          d.claude.limites[0].reinicia = 7200 + 5 * 3600;
+          A.revisar(d, { hasta: () => "2 h", toast: (m, tipo, ms, acc) => toasts.push(acc && acc.texto), almacen, notif: { N, oculta: () => true } });
+          return [toasts, hechas.length];
+        """)
+        self.assertEqual(r, [["Activar avisos del navegador", None], 1])
+
 
 if __name__ == "__main__":
     unittest.main()

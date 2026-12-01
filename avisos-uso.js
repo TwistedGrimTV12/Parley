@@ -77,16 +77,33 @@
     try { return JSON.parse(almacen.getItem(CLAVE_ALMACEN) || "{}") || {}; } catch { return {}; }
   }
 
+  // Notificación del navegador: solo si hay permiso y la pestaña está oculta (a la vista basta el toast).
+  // `N` es la clase Notification y `oculta` dice si la pestaña está en segundo plano; se inyectan para probarlo.
+  function notificarSiOculta(clave, texto, { N, oculta, t }) {
+    if (!N || N.permission !== "granted" || !oculta()) return false;
+    const tr = t || plantilla;
+    try { new N(tr("Parley: aviso de uso", {}), { body: texto, tag: "parley-uso-" + clave }); return true; } catch { return false; }
+  }
+
   // Punto de entrada desde app.js: `d` es la respuesta de /cuotas.
-  function revisar(d, { hasta, toast, almacen, t }) {
+  // `notif` (opcional) = { N, oculta }: activa la notificación del navegador y el botón para pedir el permiso.
+  function revisar(d, { hasta, toast, almacen, t, notif }) {
     const { avisos, vistos } = decidirAvisos(limitesDeCuotas(d), leerVistos(almacen));
     if (!avisos.length) return avisos;
     try { almacen.setItem(CLAVE_ALMACEN, JSON.stringify(vistos)); } catch { /* sin almacenamiento: avisará cada vez */ }
-    for (const a of avisos) toast(textoAviso(a, hasta, t), "aviso", 12000);
+    const tr = t || plantilla;
+    for (const a of avisos) {
+      const texto = textoAviso(a, hasta, t);
+      const accion = notif && notif.N && notif.N.permission === "default"
+        ? { texto: tr("Activar avisos del navegador", {}), ejecutar: () => { try { notif.N.requestPermission(); } catch { /* navegador sin soporte */ } } }
+        : undefined;
+      toast(texto, "aviso", 12000, accion);
+      if (notif) notificarSiOculta(a.clave, texto, { N: notif.N, oculta: notif.oculta, t });
+    }
     return avisos;
   }
 
-  const api = { UMBRAL_SESION, UMBRAL_SEMANA, limitesDeCuotas, decidirAvisos, textoAviso, revisar };
+  const api = { UMBRAL_SESION, UMBRAL_SEMANA, limitesDeCuotas, decidirAvisos, textoAviso, notificarSiOculta, revisar };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else raiz.AvisosUso = api;
 })(typeof window !== "undefined" ? window : globalThis);
