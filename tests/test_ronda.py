@@ -6,8 +6,10 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import os
+os.environ.setdefault("CHAT_IAS_SIN_AISLAMIENTO", "1")   # las IAs falsas viven en /tmp, que bwrap oculta; el aislamiento real se prueba en test_aislamiento
 import servidor  # noqa: E402
-from test_servidor import Base, TMP, programa_falso  # noqa: E402
+from test_servidor import Base, TMP, programa_falso_py  # noqa: E402
 
 
 class Rondas(Base):
@@ -27,6 +29,14 @@ class Rondas(Base):
             self.assertEqual(self.pedir("POST", "/ronda", {"ias": ias, "conv": conv}, h)[0], 400)
         self.assertEqual(self.pedir("POST", "/ronda", {"ias": ["claude"]}, h)[0], 400)
 
+    def test_rechaza_ias_repetidas_sin_iniciar_ronda(self):
+        h = self.propias()
+        conv = self.nueva(h, "hola")
+        datos = {"ias": ["claude", "gemini", "claude"], "conv": conv}
+        estado, cuerpo, _ = self.pedir("POST", "/ronda", datos, h)
+        self.assertEqual(estado, 400, cuerpo)
+        self.assertIsNone(servidor.ronda_de(conv))
+
     def test_ronda_completa_en_orden_y_guarda_todo(self):
         h = self.propias()
         conv = self.nueva(h, "hola")
@@ -45,8 +55,16 @@ class Rondas(Base):
         self.assertEqual(resto, todo[2:])
 
     def test_una_pregunta_detiene_la_ronda(self):
-        servidor.CLAUDE = programa_falso(
-            "claude-pregunta", "cat > /dev/null\n" + "echo '{\"type\":\"result\",\"result\":\"❓ ¿Cuál?\"}'\n")
+        claude_orig = servidor.CLAUDE
+        self.addCleanup(setattr, servidor, "CLAUDE", claude_orig)
+        servidor.CLAUDE = programa_falso_py(
+            "claude-pregunta",
+            """
+            import sys
+            sys.stdin.read()
+            print('{"type":"result","result":"❓ ¿Cuál?"}', flush=True)
+            """,
+        )
         h = self.propias()
         conv = self.nueva(h, "hola")
         self.pedir("POST", "/ronda", {"ias": ["claude", "gemini"], "conv": conv}, h)
@@ -165,17 +183,30 @@ class Modos(Base):
         self.addCleanup(setattr, servidor, "CLAUDE", claude_orig)
         self.addCleanup(setattr, servidor, "AGY", agy_orig)
         self.addCleanup(lambda: (servidor.TRABAJO / "nuevo_mod.py").unlink(missing_ok=True))
-        servidor.CLAUDE = programa_falso(
+        servidor.CLAUDE = programa_falso_py(
             "claude-crea",
-            f"printf '%s\\n' \"$@\" > {log_claude}\n"
-            "cat > /dev/null\n"
-            "printf 'print(1)\\n' > nuevo_mod.py\n"
-            "echo '{\"type\":\"result\",\"result\":\"Creé nuevo_mod.py.\"}'\n",
+            f"""
+            import sys
+            from pathlib import Path
+            Path({repr(str(log_claude))}).write_text("\\n".join(sys.argv[1:]) + ("\\n" if sys.argv[1:] else ""), encoding="utf-8")
+            """
+            + """
+            sys.stdin.read()
+            Path("nuevo_mod.py").write_text("print(1)\\n", encoding="utf-8")
+            print('{"type":"result","result":"Creé nuevo_mod.py."}', flush=True)
+            """,
         )
-        servidor.AGY = programa_falso(
+        servidor.AGY = programa_falso_py(
             "agy-revisa",
-            f"printf '%s\\n' \"$@\" > {log_agy}\n"
-            "echo '{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"✓ Sin objeciones.\"}}'\n",
+            f"""
+            import sys
+            from pathlib import Path
+            Path({repr(str(log_agy))}).write_text("\\n".join(sys.argv[1:]) + ("\\n" if sys.argv[1:] else ""), encoding="utf-8")
+            """
+            + """
+            sys.stdin.read()
+            print('{"event":"result","result":{"status":"SUCCESS","response":"✓ Sin objeciones."}}', flush=True)
+            """,
         )
         servidor.ARCHIVO_CONFIG.write_text(json.dumps({"sin_permisos": True}), encoding="utf-8")
         h = self.propias()
@@ -194,11 +225,17 @@ class Modos(Base):
         log_claude = TMP / "args_claude_ro.txt"
         claude_orig = servidor.CLAUDE
         self.addCleanup(setattr, servidor, "CLAUDE", claude_orig)
-        servidor.CLAUDE = programa_falso(
+        servidor.CLAUDE = programa_falso_py(
             "claude-ro",
-            f"printf '%s\\n' \"$@\" > {log_claude}\n"
-            "cat > /dev/null\n"
-            "echo '{\"type\":\"result\",\"result\":\"✓ Sin objeciones.\"}'\n",
+            f"""
+            import sys
+            from pathlib import Path
+            Path({repr(str(log_claude))}).write_text("\\n".join(sys.argv[1:]) + ("\\n" if sys.argv[1:] else ""), encoding="utf-8")
+            """
+            + """
+            sys.stdin.read()
+            print('{"type":"result","result":"✓ Sin objeciones."}', flush=True)
+            """,
         )
         servidor.ARCHIVO_CONFIG.write_text(json.dumps({"sin_permisos": True}), encoding="utf-8")
         h = self.propias()

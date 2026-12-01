@@ -63,9 +63,17 @@ El ZIP lleva la clave de OpenRouter free: bórralo cuando termines.
   «Sin restricciones» amplían eso a todo tu usuario: actívalos solo cuando haga falta.
 - El chat solo escucha en `127.0.0.1` y únicamente acepta peticiones de su propia página (ver `CAMBIOS.md`).
 
+## Cuentas y proveedores
+
+Parley coordina las herramientas oficiales de línea de comandos (Claude Code, Gemini CLI y Codex CLI) que ya tienes instaladas y con sesión iniciada en tu equipo. Parley no incluye acceso a ningún modelo ni revende el servicio de nadie: cada mensaje lo procesa tu propia cuenta y consume su cuota según los planes y términos de cada proveedor, que debes revisar y cumplir.
+
+## Licencia Pro
+
+Las funciones Pro se activan con un archivo `licencia.json` firmado que Parley comprueba en tu equipo, sin internet, sin cuenta y sin enviar datos. Las protecciones de seguridad están siempre en la edición gratuita. Detalles en `licencia.py`.
+
 ## Marcas
 
-Claude es una marca de Anthropic, Gemini de Google y OpenRouter de OpenRouter, Inc. Parley no está afiliado a ninguna de ellas ni cuenta con su respaldo. Sus logos aparecen sin modificar, solo para identificar a cada IA en el chat; el origen de cada archivo está en `iconos/ias/ORIGEN.md`.
+Claude es una marca de Anthropic, Gemini de Google, Codex de OpenAI y OpenRouter de OpenRouter, Inc. Parley no está afiliado a ninguna de ellas ni cuenta con su respaldo. Sus logos aparecen sin modificar, solo para identificar a cada IA en el chat; el origen de cada archivo está en `iconos/ias/ORIGEN.md`.
 
 ## Pruebas
 

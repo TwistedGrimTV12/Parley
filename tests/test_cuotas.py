@@ -41,5 +41,71 @@ class CuotasGemini(unittest.TestCase):
             self.assertFalse(servidor.cuotas_gemini()["ok"])
 
 
+USO_CODEX = {
+    "plan_type": "plus",
+    "rate_limit": {
+        "limit_reached": True,
+        "primary_window": {"used_percent": 100, "limit_window_seconds": 18000, "reset_at": 1795918697},
+        "secondary_window": {"used_percent": 16, "limit_window_seconds": 604800, "reset_at": 1796447658},
+    },
+}
+
+
+class CuotasCodex(unittest.TestCase):
+    def correr(self, auth, respuesta=None, error=None):
+        import json, tempfile
+        import servidor
+        with tempfile.TemporaryDirectory() as tmp:
+            casa = Path(tmp)
+            if auth is not None:
+                (casa / ".codex").mkdir()
+                (casa / ".codex" / "auth.json").write_text(json.dumps(auth), encoding="utf-8")
+            abrir = mock.MagicMock()
+            if error:
+                abrir.side_effect = error
+            else:
+                cm = abrir.return_value.__enter__.return_value
+                cm.read.return_value = json.dumps(respuesta).encode()
+            with mock.patch.object(servidor, "HOME", casa), \
+                 mock.patch.object(servidor.urllib.request, "urlopen", abrir):
+                return servidor.cuotas_codex(), abrir
+
+    def test_lee_ventanas_de_5h_y_semanal_como_porcentaje_usado(self):
+        auth = {"tokens": {"access_token": "tok-secreto", "account_id": "cuenta-1"}}
+        d, abrir = self.correr(auth, USO_CODEX)
+        self.assertTrue(d["ok"])
+        self.assertEqual(d["plan"], "plus")
+        self.assertTrue(d["agotado"])
+        nombres = [l["nombre"] for l in d["limites"]]
+        self.assertEqual(nombres, ["Sesión actual (5 h)", "Semanal"])
+        self.assertEqual(d["limites"][0]["usado"], 100.0)
+        self.assertEqual(d["limites"][1]["reinicia"], 1796447658.0)
+        pet = abrir.call_args.args[0]
+        self.assertEqual(pet.get_header("Authorization"), "Bearer tok-secreto")
+        self.assertEqual(pet.get_header("Chatgpt-account-id"), "cuenta-1")
+        self.assertEqual(abrir.call_args.kwargs["timeout"], 15)
+
+    def test_sin_sesion_no_llama_a_la_red(self):
+        d, abrir = self.correr(None)
+        self.assertFalse(d["ok"])
+        abrir.assert_not_called()
+
+    def test_con_clave_api_en_vez_de_cuenta_explica_que_no_hay_limites(self):
+        d, abrir = self.correr({"auth_mode": "apikey", "OPENAI_API_KEY": "sk-x", "tokens": None})
+        self.assertFalse(d["ok"])
+        abrir.assert_not_called()
+
+    def test_error_de_red_no_filtra_el_token(self):
+        auth = {"tokens": {"access_token": "tok-secreto", "account_id": "c"}}
+        d, _ = self.correr(auth, error=OSError("tok-secreto rechazado"))
+        self.assertFalse(d["ok"])
+        self.assertNotIn("tok-secreto", d["error"])
+
+    def test_respuesta_rara_no_rompe(self):
+        auth = {"tokens": {"access_token": "t", "account_id": "c"}}
+        d, _ = self.correr(auth, {"rate_limit": {"primary_window": {"used_percent": "x"}}})
+        self.assertFalse(d["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

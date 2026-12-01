@@ -8,10 +8,11 @@ Esfuerzo: **S** = cambio pequeño, **M** = varias piezas, **L** = función grand
 
 ## Salidas rápidas
 
-### Aviso de uso de sesión y cuota semanal — S
-Avisar cuando se acerca el límite de la sesión actual y, en casos extremos, cuando el uso semanal pasa del 50 %.
-- Ya existe el cálculo de porcentaje de uso (`pintarUso` en `app.js` y el endpoint `/cuotas`); hoy solo cambia de color a partir del 75 % y 90 %.
-- Por decidir: umbral (¿fijo o configurable?) y tipo de aviso (banner, notificación del navegador o ambos).
+### Aviso de uso de sesión y cuota semanal — S (hecho)
+Avisa cuando la sesión actual (5 h) llega al 90 % y cuando el uso semanal pasa del 50 %. Cada aviso sale una vez por ventana de reinicio.
+- Hecho en la UI clásica (`avisos-uso.js`, toast de 12 s) y en Angular (`web/src/app/servicios/avisos-uso.ts`, toast y notificación del navegador si la pestaña está oculta). Ambas comparten la clave `avisos_uso`, así que no se repiten aunque las dos estén abiertas.
+- Decidido: umbrales fijos (90 % y 50 %), sin ajustes de usuario. El permiso de notificaciones se pide desde un botón del propio toast.
+- Pendiente: la notificación del navegador solo existe en Angular. Si la pestaña clásica consume el aviso primero, Angular no lo notifica.
 
 ### Ancho del chat y tipo de fuente — S
 Controles persistentes para ensanchar la columna del chat y cambiar la fuente.
@@ -21,7 +22,8 @@ Controles persistentes para ensanchar la columna del chat y cambiar la fuente.
 ### Parpadeo al pasar el cursor por tablas — S
 Al pasar el cursor sobre una celda de una tabla generada por una IA, la tabla parpadea. Se ha visto en Ubuntu con el gestor de ventanas BSPWM, así que depende del sistema.
 - Sospechosos: el `:hover` de `.md tbody tr` y el `backdrop-filter` de la cabecera, que fuerzan repintados.
-- Primero hay que reproducirlo; luego probar aislando la capa de la tabla (`contain`, `will-change` o quitando el desenfoque).
+- Estado: mitigado, pendiente de comprobar en BSPWM. Ya está aplicado en `estilos.css`: `contain: paint` en `.md .tabla`, `will-change: transform` en el `header` y el `:hover` de las filas solo con puntero real (`@media (hover: hover) and (pointer: fine)`). El propio CSS lo marca como «sin verificar».
+- Falta: abrir una tabla generada por una IA en BSPWM y pasar el cursor por las celdas. Si ya no parpadea, se da por hecho; si sigue, el siguiente paso es quitar el `backdrop-filter` de la cabecera (se pierde el desenfoque).
 
 ## Esfuerzo medio
 

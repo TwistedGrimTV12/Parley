@@ -327,6 +327,69 @@ test.describe('Barra lateral de conversaciones (/app/chat)', () => {
       page.getByRole('button', { name: `Renombrar «${CONVERSACIONES_BASE[0].titulo}»` }),
     ).toBeVisible();
   });
+
+  test('despliega proyectos fijados, filtra con «Ver todo» y recuerda al desfijar', async ({
+    page,
+    servidor,
+  }) => {
+    await page.goto(`${servidor.url}/app/chat`);
+
+    const seccionFijados = page.locator('section[aria-label="Fijados"]');
+    await expect(seccionFijados).toBeVisible();
+
+    const btnParley = seccionFijados.getByRole('button', { name: 'Parley', exact: true });
+    await btnParley.click();
+    await expect(seccionFijados.getByRole('button', { name: 'Plan de migración' })).toBeVisible();
+
+    await seccionFijados.getByRole('button', { name: 'Ver todas las conversaciones de «Parley»' }).click();
+    const filas = page.getByRole('list', { name: 'Lista de conversaciones' }).getByRole('listitem');
+    await expect(filas).toHaveCount(1);
+    await expect(filas.first()).toContainText('Plan de migración');
+
+    await seccionFijados.getByRole('button', { name: 'Desfijar proyecto «Parley»' }).click();
+    await expect(btnParley).toHaveCount(0);
+
+    await page.reload();
+    await expect(
+      page.locator('section[aria-label="Fijados"]').getByRole('button', { name: 'Parley', exact: true }),
+    ).toHaveCount(0);
+  });
+
+  test('pliega y despliega la barra y abre los paneles de Proyectos, Archivos y Ajustes', async ({
+    page,
+    servidor,
+  }) => {
+    await page.goto(`${servidor.url}/app/chat`);
+
+    await page.getByRole('button', { name: 'Proyectos' }).click();
+    await expect(page.getByRole('main')).toContainText('Fija los proyectos que más usas');
+
+    await page.getByRole('button', { name: 'Archivos' }).click();
+    await expect(page.getByRole('main')).toContainText('Archivos del espacio de trabajo');
+
+    await page.getByRole('button', { name: 'Ajustes' }).click();
+    await expect(page.getByRole('main')).toContainText('Ajustes rápidos');
+
+    await page.getByRole('button', { name: 'Plegar barra lateral' }).click();
+    await expect(page.getByRole('button', { name: 'Desplegar barra lateral' })).toBeVisible();
+    await expect(page.locator('section[aria-label="Recientes"]')).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Buscar conversaciones' }).click();
+    await expect(page.getByRole('searchbox', { name: 'Buscar conversaciones' })).toBeFocused();
+  });
+
+  test('«+ Nueva» abre /?chat=1 sin retomar la conversación anterior', async ({
+    page,
+    servidor,
+  }) => {
+    await page.goto(`${servidor.url}/app/chat`);
+    await page.evaluate(() => sessionStorage.setItem('conv', '1700000000003'));
+
+    await page.getByRole('button', { name: 'Nueva conversación' }).click();
+    await page.waitForURL(`${servidor.url}/?chat=1`);
+    const convGuardada = await page.evaluate(() => sessionStorage.getItem('conv'));
+    expect(convGuardada).toBeNull();
+  });
 });
 
 test.describe('Errores visibles en la fila', () => {

@@ -2,6 +2,7 @@
 descarga el zip y lo aplica sobre la carpeta del programa sin tocar los datos del usuario.
 Solo biblioteca estándar. Repo público: no hace falta ninguna credencial."""
 
+import ast
 import hashlib
 import hmac
 import io
@@ -17,8 +18,14 @@ import zipfile
 import zlib
 from pathlib import Path
 
-# «usuario/repositorio» en GitHub. Se puede cambiar con CHAT_IAS_REPO (útil para pruebas o forks).
-REPO = os.environ.get("CHAT_IAS_REPO", "TwistedGrimTV12/Parley")
+import licencia
+
+# Ancla de confianza incorporada al cliente; nunca se recibe de la red.
+REPO = "TwistedGrimTV12/Parley"
+# Introducir las claves PÚBLICAS generadas offline antes de distribuir.
+# Una sola clave: la versión puente sustituye la anterior por la nueva.
+CLAVES_RELEASE_HEX = ("083c9a21f2fbf676962bbbcee1a4f59a9268d6ffb76563b3d350d91016967233",)
+VERSION_RE = r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})"
 CARPETA = Path(__file__).resolve().parent
 # Lo que nunca se sobrescribe ni se borra: datos y ajustes de cada equipo.
 PROTEGIDOS = {"config.json", "uso.json", "conversaciones", "adjuntos", ".git", "__pycache__", ".github"}
@@ -32,7 +39,6 @@ HOSTS_PERMITIDOS = {
     "github.com",
     "objects.githubusercontent.com",
     "release-assets.githubusercontent.com",
-    "codeload.github.com",
 }
 TIEMPO = 15
 
@@ -41,22 +47,78 @@ class ErrorActualizacion(Exception):
     pass
 
 
+def leer_version(datos):
+    try:
+        texto = datos.decode("ascii")
+    except UnicodeError as e:
+        raise ErrorActualizacion("VERSION no es ASCII válido.") from e
+    if not re.fullmatch(VERSION_RE + r"(?:\r?\n)?", texto):
+        raise ErrorActualizacion("VERSION debe contener X.Y.Z canónico.")
+    return texto.rstrip("\r\n")
+
+
 def version_actual(carpeta=CARPETA):
     try:
-        return (Path(carpeta) / "VERSION").read_text(encoding="utf-8").strip() or "0.0.0"
-    except OSError:
-        return "0.0.0"
+        return leer_version((Path(carpeta) / "VERSION").read_bytes())
+    except OSError as e:
+        raise ErrorActualizacion("No se pudo leer VERSION local.") from e
 
 
 def numeros(version):
-    """'v1.2.10' -> (1, 2, 10). Sin sufijos raros: lo que no sea número se ignora."""
-    return tuple(int(n) for n in re.findall(r"\d+", str(version).split("-")[0])[:4]) or (0,)
+    if not isinstance(version, str) or not re.fullmatch(VERSION_RE, version):
+        raise ErrorActualizacion("Versión no canónica.")
+    return tuple(int(n) for n in version.split("."))
 
 
 def es_mas_nueva(nueva, actual):
-    a, b = numeros(nueva), numeros(actual)
-    largo = max(len(a), len(b))
-    return a + (0,) * (largo - len(a)) > b + (0,) * (largo - len(b))
+    return numeros(nueva) > numeros(actual)
+
+
+def nombre_release(tag):
+    if not isinstance(tag, str) or not re.fullmatch("v" + VERSION_RE, tag):
+        raise ErrorActualizacion("Tag de release no canónico.")
+    return f"Parley-{tag}.zip"
+
+
+def mensaje_release(tag, datos):
+    nombre = nombre_release(tag)
+    return f"parley-release-v1\n{tag}\n{nombre}\n{hashlib.sha256(datos).hexdigest()}\n".encode("ascii")
+
+
+def claves_release(textos=None):
+    textos = CLAVES_RELEASE_HEX if textos is None else textos
+    if not isinstance(textos, tuple) or len(textos) != 1:
+        raise ErrorActualizacion("Se exige exactamente una clave pública de releases.")
+    claves = []
+    for texto in textos:
+        if not isinstance(texto, str) or not re.fullmatch(r"[0-9a-f]{64}", texto):
+            raise ErrorActualizacion("Clave pública de releases inválida.")
+        clave = bytes.fromhex(texto)
+        # Rechaza puntos inválidos y de orden pequeño usando las primitivas existentes.
+        punto = licencia._descomprimir(clave)
+        if punto is None or licencia._comprimir(licencia._multiplicar(8, punto)) == b"\x01" + b"\x00" * 31:
+            raise ErrorActualizacion("Clave pública de releases inválida.")
+        claves.append(clave)
+    return claves
+
+
+def claves_del_cliente(datos):
+    """Lee la declaración literal del cliente firmado sin ejecutar su código.
+
+    Esto valida el formato de entrega; no analiza la seguridad del código firmado.
+    """
+    try:
+        arbol = ast.parse(datos)
+        declaraciones = [n for n in arbol.body if isinstance(n, ast.Assign)
+                         and any(isinstance(t, ast.Name) and t.id == "CLAVES_RELEASE_HEX"
+                                 for t in n.targets)]
+        if len(declaraciones) != 1:
+            raise ValueError("Declaración ausente o duplicada")
+        textos = ast.literal_eval(declaraciones[0].value)
+    except (SyntaxError, ValueError, TypeError, RecursionError) as e:
+        raise ErrorActualizacion("El cliente del paquete no declara una clave válida.") from e
+    claves_release(textos)
+    return textos
 
 
 def _validar_url(url):
@@ -115,75 +177,80 @@ def verificar_sha256(datos, esperado):
         raise ErrorActualizacion("La suma SHA-256 del paquete descargado no coincide.")
 
 
-def ultimo_release(repo=None):
-    repo = REPO if repo is None else repo
-    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo or ""):
-        raise ErrorActualizacion("Falta configurar el repositorio de GitHub (CHAT_IAS_REPO o REPO).")
+def ultimo_release():
     try:
-        r = json.loads(_pedir(f"https://api.github.com/repos/{repo}/releases/latest", 1_000_000))
-    except ValueError:
-        raise ErrorActualizacion("GitHub devolvió una respuesta que no entiendo.")
-    version = str(r.get("tag_name", "")).lstrip("v")
-    if not version:
-        raise ErrorActualizacion("El release no tiene versión.")
-    assets = [a for a in (r.get("assets") or []) if isinstance(a, dict)]
-    asset_zip = next((a for a in assets
-                      if str(a.get("name", "")).endswith(".zip") and a.get("browser_download_url")), None)
-    url = asset_zip["browser_download_url"] if asset_zip else r.get("zipball_url")
-    sha256 = None
-    sha256_url = None
-    if asset_zip:
-        digest = str(asset_zip.get("digest") or "")
-        if digest.lower().startswith("sha256:"):
-            sha256 = _parsear_sha256(digest)
-        nombre_sha = f"{asset_zip.get('name')}.sha256"
-        asset_sha = next((a for a in assets if a.get("name") == nombre_sha and a.get("browser_download_url")), None)
-        if asset_sha is None:
-            asset_sha = next((a for a in assets
-                              if str(a.get("name", "")).endswith(".zip.sha256") and a.get("browser_download_url")), None)
-        if asset_sha:
-            sha256_url = asset_sha["browser_download_url"]
-    return {
-        "version": version,
-        "url": url,
-        "sha256": sha256,
-        "sha256_url": sha256_url,
-        "notas": str(r.get("body") or "")[:2000],
-    }
+        r = json.loads(_pedir(f"https://api.github.com/repos/{REPO}/releases/latest", 1_000_000))
+    except ValueError as e:
+        raise ErrorActualizacion("GitHub devolvió una respuesta que no entiendo.") from e
+    if not isinstance(r, dict):
+        raise ErrorActualizacion("Respuesta de release inválida.")
+    tag = r.get("tag_name")
+    nombre = nombre_release(tag)
+    assets = r.get("assets")
+    if not isinstance(assets, list):
+        raise ErrorActualizacion("El release no tiene assets válidos.")
+    def unico(nombre):
+        encontrados = [a for a in assets if isinstance(a, dict) and a.get("name") == nombre]
+        if len(encontrados) != 1:
+            raise ErrorActualizacion(f"Se exige un único asset {nombre}.")
+        url = encontrados[0].get("browser_download_url")
+        _validar_url(url)
+        return url
+    return {"tag": tag, "version": tag[1:], "url": unico(nombre),
+            "firma_url": unico(nombre + ".sig"), "notas": str(r.get("body") or "")[:2000]}
 
 
-def comprobar(repo=None, carpeta=CARPETA):
-    """{'actual', 'ultima', 'hay_nueva', 'notas'}; lanza ErrorActualizacion si no se puede saber."""
-    r = ultimo_release(repo)
+def comprobar(carpeta=CARPETA):
     actual = version_actual(carpeta)
-    return {"actual": actual, "ultima": r["version"], "hay_nueva": bool(r["url"]) and es_mas_nueva(r["version"], actual),
-            "notas": r["notas"]}
+    try:
+        r = ultimo_release()
+    except ErrorActualizacion as e:
+        # El manejador HTTP puede conservar la versión sin releer VERSION.
+        e.actual = actual
+        raise
+    return {"actual": actual, "ultima": r["version"],
+            "hay_nueva": es_mas_nueva(r["version"], actual), "notas": r["notas"]}
 
 
-def _raiz_del_zip(nombres):
-    """Los zips de GitHub traen una carpeta superior; los nuestros, no. Devuelve el prefijo a quitar."""
-    tops = {n.split("/")[0] for n in nombres if n.strip("/")}
-    if len(tops) == 1 and all("/" in n for n in nombres if n.strip("/")) and "servidor.py" not in tops:
-        return tops.pop() + "/"
-    return ""
-
-
-def aplicar_zip(datos, carpeta=CARPETA):
+def aplicar_zip(datos, carpeta=CARPETA, *, version_esperada):
     """Extrae el zip a una carpeta temporal, comprueba que parece Parley y copia encima.
     Si algo falla antes de copiar, no se toca nada. Devuelve la lista de archivos escritos."""
+    global CLAVES_RELEASE_HEX
     try:
         z = zipfile.ZipFile(io.BytesIO(datos))
     except zipfile.BadZipFile:
         raise ErrorActualizacion("El archivo descargado no es un zip válido.")
     carpeta = Path(carpeta)
-    prefijo = _raiz_del_zip(z.namelist())
     with z, tempfile.TemporaryDirectory(prefix="chat-ias-upd-") as tmp:
         tmp = Path(tmp).resolve()
+        numeros(version_esperada)
+        versiones = [i for i in z.infolist() if i.filename == "VERSION"]
+        if len(versiones) != 1 or versiones[0].is_dir():
+            raise ErrorActualizacion("El zip exige una única VERSION regular en la raíz.")
+        vi = versiones[0]
+        tipo = stat.S_IFMT(vi.external_attr >> 16)
+        if tipo not in (0, stat.S_IFREG) or vi.file_size > 128:
+            raise ErrorActualizacion("VERSION no es un archivo regular válido.")
+        try:
+            with z.open(vi) as f:
+                interna = leer_version(f.read(129))
+        except (zipfile.BadZipFile, zlib.error, RuntimeError) as e:
+            raise ErrorActualizacion("VERSION no se puede leer del zip.") from e
+        if interna != version_esperada:
+            raise ErrorActualizacion("VERSION interna no coincide con el tag firmado.")
+        vistos = set()
         total_descomprimido = 0
         archivos = 0
         for info in z.infolist():
-            rel = info.filename[len(prefijo):] if info.filename.startswith(prefijo) else None
-            if not rel or info.is_dir():
+            rel = info.filename
+            partes = rel.rstrip("/").split("/")
+            if "\\" in rel or ":" in rel or any(p in ("", ".", "..") or p.endswith((".", " ")) for p in partes):
+                raise ErrorActualizacion(f"Ruta no canónica en el zip: {rel}")
+            identidad = rel.rstrip("/").casefold()
+            if identidad in vistos:
+                raise ErrorActualizacion(f"Entrada duplicada en el zip: {rel}")
+            vistos.add(identidad)
+            if info.is_dir():
                 continue
             if stat.S_ISLNK(info.external_attr >> 16):
                 raise ErrorActualizacion(f"El zip contiene un enlace simbólico no permitido: {info.filename}")
@@ -219,10 +286,18 @@ def aplicar_zip(datos, carpeta=CARPETA):
                 os.chmod(destino, 0o755)
         if not (tmp / "servidor.py").is_file() or not (tmp / "VERSION").is_file():
             raise ErrorActualizacion("El zip no parece de Parley (faltan servidor.py o VERSION).")
+        cliente = tmp / "actualizador.py"
+        if not cliente.is_file():
+            raise ErrorActualizacion("El paquete no incluye actualizador.py con su clave.")
+        claves_nuevas = claves_del_cliente(cliente.read_bytes())
         escritos = []
-        for origen in sorted(p for p in tmp.rglob("*") if p.is_file()):
+        # El cliente (con la clave nueva) se copia el último: si algo se corta antes,
+        # sigue instalado el cliente viejo y se puede reinstalar la misma puente.
+        for origen in sorted((p for p in tmp.rglob("*") if p.is_file()),
+                             key=lambda p: (str(p.relative_to(tmp)) == "actualizador.py",
+                                            str(p.relative_to(tmp)))):
             rel = origen.relative_to(tmp)
-            if rel.parts[0] in PROTEGIDOS:
+            if str(rel) == "VERSION" or rel.parts[0].casefold() in PROTEGIDOS:
                 continue
             destino = carpeta / rel
             destino.parent.mkdir(parents=True, exist_ok=True)
@@ -230,22 +305,29 @@ def aplicar_zip(datos, carpeta=CARPETA):
             shutil.copy2(origen, parcial)
             os.replace(parcial, destino)            # reemplazo atómico: nunca queda un archivo a medias
             escritos.append(str(rel))
-        return escritos
+        # Preparar VERSION sin publicarla; incluso la limpieza temporal puede fallar.
+        version_parcial = carpeta / "VERSION.nuevo"
+        shutil.copy2(tmp / "VERSION", version_parcial)
+        escritos.append("VERSION")
+    os.replace(version_parcial, carpeta / "VERSION")
+    # Retirar también la anterior en el proceso vivo, antes del reinicio.
+    CLAVES_RELEASE_HEX = claves_nuevas
+    return escritos
 
 
-def actualizar(repo=None, carpeta=CARPETA):
-    """Descarga el último release, verifica su SHA-256 y lo aplica. Devuelve {'version', 'archivos'}."""
-    r = ultimo_release(repo)
-    if not r["url"]:
-        raise ErrorActualizacion("El release no trae ningún zip.")
-    if not es_mas_nueva(r["version"], version_actual(carpeta)):
-        raise ErrorActualizacion("Ya tienes la última versión.")
-    esperado = r.get("sha256")
-    if not esperado:
-        if not r.get("sha256_url"):
-            raise ErrorActualizacion("El release no incluye verificación SHA-256.")
-        esperado = _parsear_sha256(_pedir(r["sha256_url"], 4096, "*/*").decode("utf-8", "replace"))
+def actualizar(carpeta=CARPETA):
+    """Verifica autenticidad y versión antes de escribir cualquier archivo."""
+    actual = version_actual(carpeta)
+    claves = claves_release()
+    r = ultimo_release()
+    if not es_mas_nueva(r["version"], actual):
+        raise ErrorActualizacion("Ya tienes la última versión o una posterior.")
+    firma = _pedir(r["firma_url"], 64, "*/*")
+    if len(firma) != 64:
+        raise ErrorActualizacion("La firma debe contener exactamente 64 bytes.")
     paquete = _pedir(r["url"], MAX_ZIP, "*/*")
-    verificar_sha256(paquete, esperado)
-    escritos = aplicar_zip(paquete, carpeta)
+    mensaje = mensaje_release(r["tag"], paquete)
+    if not any(licencia.verificar_firma(clave, mensaje, firma) for clave in claves):
+        raise ErrorActualizacion("La firma de la actualización no es válida.")
+    escritos = aplicar_zip(paquete, carpeta, version_esperada=r["version"])
     return {"version": r["version"], "archivos": escritos}

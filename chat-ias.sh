@@ -35,7 +35,8 @@ pid_vivo() {
 }
 
 responde() {
-  python3 -c "import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=0.5)" "$URL" >/dev/null 2>&1
+  # /salud contesta sin pedir el enlace secreto y sin entregar nada
+  python3 -c "import sys, urllib.request; urllib.request.urlopen(sys.argv[1] + 'salud', timeout=0.5)" "$URL" >/dev/null 2>&1
 }
 
 puerto_ocupado() {
@@ -49,18 +50,38 @@ navegador() {
   done
 }
 
+# Secreto del enlace de acceso: se crea una vez (archivo privado) y se reutiliza mientras exista.
+secreto() {
+  ARCHIVO_SECRETO=$ESTADO/acceso.key
+  if [ -r "$ARCHIVO_SECRETO" ] && [ "$(wc -c <"$ARCHIVO_SECRETO")" -ge 32 ]; then
+    SECRETO=$(cat "$ARCHIVO_SECRETO")
+  else
+    SECRETO=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
+    (umask 077; printf '%s\n' "$SECRETO" >"$ARCHIVO_SECRETO")
+  fi
+}
+
+# Enlace de un solo uso: archivo privado con su caducidad (30 s). El servidor lo canjea por la cookie y
+# lo borra; el secreto persistente (acceso.key) no va ni a la URL ni a la línea de comandos.
+enlace_unico() {
+  NONCE=$(python3 -c "import secrets; print(secrets.token_urlsafe(24))") || return 1
+  (umask 077; set -C; python3 -c "import time; print(int(time.time()) + 30)" >"$ESTADO/enlace-$NONCE") || return 1
+}
+
 abrir() {
   n=$(navegador)
-  if [ -z "$n" ]; then avisar "Abre $URL en tu navegador."; return; fi
+  enlace_unico || { avisar "No pude crear el enlace de acceso en $ESTADO."; return 1; }
+  if [ -z "$n" ]; then avisar "Abre $URL?t=$NONCE en tu navegador (vale una vez y caduca en 30 s)."; return; fi
   # Brave y Chromium lo abren como app: ventana propia, sin pestañas ni barra de direcciones.
   case $(basename "$n") in
-    brave* | chromium* | google-chrome* | vivaldi* | microsoft-edge*) setsid "$n" "--app=$URL" >/dev/null 2>&1 </dev/null & ;;
-    *) setsid "$n" "$URL" >/dev/null 2>&1 </dev/null & ;;
+    brave* | chromium* | google-chrome* | vivaldi* | microsoft-edge*) setsid "$n" "--app=$URL?t=$NONCE" >/dev/null 2>&1 </dev/null & ;;
+    *) setsid "$n" "$URL?t=$NONCE" >/dev/null 2>&1 </dev/null & ;;
   esac
 }
 
 iniciar() {
-  mkdir -p "$ESTADO"
+  mkdir -p "$ESTADO" && chmod 700 "$ESTADO" 2>/dev/null
+  secreto
   if pid_vivo; then abrir; return 0; fi
   rm -f "$PIDF"
   if puerto_ocupado; then
@@ -69,6 +90,8 @@ iniciar() {
   fi
   cd "$RAIZ" || return 1
   # setsid: grupo de procesos propio, para poder apagar luego el servidor y las IAs que haya lanzado.
+  # log y pid privados (0600) sin cambiar el umask del servidor ni de las IAs que lance
+  (umask 077; : >>"$LOG"; : >"$PIDF") && chmod 600 "$LOG" "$PIDF"
   setsid python3 "$RAIZ/servidor.py" >>"$LOG" 2>&1 </dev/null &
   echo $! >"$PIDF"
   i=0

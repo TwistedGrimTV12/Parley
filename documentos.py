@@ -7,6 +7,7 @@ diff +N −M). Las copias «antes» de lo modificado se guardan en `.versiones/<
 Si la IA edita un adjunto del usuario (`adjuntos/…`), el original se restaura y la versión editada queda
 en `archivos modificados/`, así nunca se pierde lo que subió el usuario.
 """
+from collections import deque
 import os
 import secrets
 import shutil
@@ -19,6 +20,10 @@ MAX_ARCHIVOS = 5000                 # archivos que se miran en la carpeta de tra
 MAX_COPIA = 2 * 1024 * 1024         # solo se copian (para el diff) los archivos de hasta 2 MB
 MAX_COPIA_TOTAL = 64 * 1024 * 1024  # y como mucho 64 MB por instantánea
 MAX_DOCUMENTOS = 30                 # tarjetas por turno
+MAX_PROFUNDIDAD_ARBOL = 3           # niveles de carpetas por defecto en el explorador
+MAX_NODOS_ARBOL = 500               # límite de nodos por respuesta del explorador
+MAX_PROFUNDIDAD_LIMITE = 10         # cota máxima aceptada por parámetro
+MAX_NODOS_LIMITE = 2000             # cota máxima aceptada por parámetro
 DIRS_IGNORADOS = {"node_modules", "__pycache__", "venv", "env", "archivos modificados"}
 CARPETA_VERSIONES = ".versiones"
 CARPETA_MODIFICADOS = "archivos modificados"
@@ -190,3 +195,137 @@ def vista(trabajo, rel, version=None, antes=None):
             p.name, extractores.texto_para_diff(p.name, previa.read_bytes()),
             extractores.texto_para_diff(p.name, crudo))
     return r
+
+
+def _carpeta_segura(trabajo, rel=""):
+    """Resuelve `rel` como subcarpeta dentro de `trabajo`, o None si sale, es oculta, ignorada o enlace."""
+    if rel is None:
+        rel = ""
+    if "\x00" in rel:
+        return None
+    trabajo_real = Path(trabajo).resolve()
+    if not trabajo_real.is_dir():
+        return None
+    if rel in ("", "."):
+        return trabajo_real, trabajo_real, ""
+    if rel.startswith("/") or Path(rel).is_absolute():
+        return None
+    partes = [p for p in Path(rel).parts if p not in ("", ".")]
+    if not partes:
+        return trabajo_real, trabajo_real, ""
+    cur = trabajo_real
+    for parte in partes:
+        if parte == ".." or _ignorado(parte):
+            return None
+        cur = cur / parte
+        if cur.is_symlink():
+            return None
+    try:
+        p = cur.resolve()
+        rel_norm = p.relative_to(trabajo_real).as_posix()
+    except (OSError, ValueError):
+        return None
+    if not p.is_dir():
+        return None
+    return trabajo_real, p, rel_norm
+
+
+def _entradas_carpeta(carpeta):
+    """Lista entradas visibles de `carpeta` ordenadas: carpetas primero y luego archivos por nombre."""
+    entradas = []
+    try:
+        with os.scandir(carpeta) as it:
+            for e in it:
+                if _ignorado(e.name) or e.is_symlink():
+                    continue
+                try:
+                    es_dir = e.is_dir(follow_symlinks=False)
+                    es_file = e.is_file(follow_symlinks=False)
+                    if not es_dir and not es_file:
+                        continue
+                    tamano = None if es_dir else e.stat(follow_symlinks=False).st_size
+                except OSError:
+                    continue
+                entradas.append((es_dir, e.name, Path(e.path), tamano))
+    except OSError:
+        return []
+    entradas.sort(key=lambda item: (not item[0], item[1].lower(), item[1]))
+    return entradas
+
+
+def _tiene_hijos(carpeta):
+    """True si `carpeta` contiene al menos un archivo o subcarpeta no ignorado."""
+    try:
+        with os.scandir(carpeta) as it:
+            for e in it:
+                if _ignorado(e.name) or e.is_symlink():
+                    continue
+                try:
+                    if e.is_dir(follow_symlinks=False) or e.is_file(follow_symlinks=False):
+                        return True
+                except OSError:
+                    continue
+    except OSError:
+        return False
+    return False
+
+
+def arbol(trabajo, ruta="", profundidad=MAX_PROFUNDIDAD_ARBOL, max_nodos=MAX_NODOS_ARBOL):
+    """Árbol de la carpeta de trabajo en anchura, con tope de profundidad y nodos y sin carpetas ignoradas."""
+    res = _carpeta_segura(trabajo, ruta)
+    if not res:
+        return None
+    _, carpeta_raiz, rel_raiz = res
+    profundidad = max(1, min(int(profundidad), MAX_PROFUNDIDAD_LIMITE))
+    max_nodos = max(1, min(int(max_nodos), MAX_NODOS_LIMITE))
+
+    raiz_hijos = []
+    cola = deque([(carpeta_raiz, rel_raiz, raiz_hijos, 1, None)])
+    total = 0
+    truncado_global = False
+
+    while cola:
+        if total >= max_nodos:
+            for p_rem, _, _, _, nodo_rem in cola:
+                if nodo_rem is not None and _tiene_hijos(p_rem):
+                    nodo_rem["truncado"] = True
+                    truncado_global = True
+            break
+        path_dir, rel_dir, lista_dest, nivel, nodo_padre = cola.popleft()
+        for es_dir, nombre, path_entry, tamano in _entradas_carpeta(path_dir):
+            if total >= max_nodos:
+                if nodo_padre is not None:
+                    nodo_padre["truncado"] = True
+                truncado_global = True
+                break
+            rel_item = f"{rel_dir}/{nombre}" if rel_dir else nombre
+            total += 1
+            if es_dir:
+                nodo = {
+                    "nombre": nombre,
+                    "ruta": rel_item,
+                    "tipo": "carpeta",
+                    "tamano": None,
+                    "hijos": [],
+                    "truncado": False,
+                }
+                lista_dest.append(nodo)
+                if nivel < profundidad:
+                    cola.append((path_entry, rel_item, nodo["hijos"], nivel + 1, nodo))
+                elif _tiene_hijos(path_entry):
+                    nodo["truncado"] = True
+                    truncado_global = True
+            else:
+                lista_dest.append({
+                    "nombre": nombre,
+                    "ruta": rel_item,
+                    "tipo": "archivo",
+                    "tamano": tamano,
+                })
+
+    return {
+        "raiz": rel_raiz,
+        "nodos": raiz_hijos,
+        "total_nodos": total,
+        "truncado": truncado_global,
+    }

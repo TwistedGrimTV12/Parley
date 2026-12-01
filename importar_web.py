@@ -40,6 +40,27 @@ class ErrorExportacion(Exception):
     pass
 
 
+def _escribir_privado(ruta, texto):
+    """Escribe en <ruta>.tmp con 0600 (POSIX) y lo renombra sobre ruta."""
+    tmp = ruta.with_suffix(".tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        if os.name != "nt":
+            os.fchmod(f.fileno(), 0o600)   # el .tmp pudo existir antes con otro modo
+        f.write(texto)
+    tmp.replace(ruta)
+
+
+def _carpeta_privada(carpeta):
+    """Crea la carpeta con 0700 en POSIX."""
+    carpeta.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if os.name != "nt":
+        try:
+            os.chmod(carpeta, 0o700)
+        except OSError:
+            pass
+
+
 def ts(valor):
     try:
         return datetime.fromisoformat(str(valor).replace("Z", "+00:00")).timestamp()
@@ -254,21 +275,21 @@ def guardar_proyecto(p, carpeta):
     docs = [d for d in p.get("docs") or [] if isinstance(d, dict) and str(d.get("content") or "").strip()]
     if not (instrucciones or descripcion or docs):
         return False
-    carpeta.mkdir(parents=True, exist_ok=True)
+    _carpeta_privada(carpeta)
     partes = [f"# {p.get('name') or 'Proyecto'}"]
     if descripcion:
         partes.append(descripcion)
     if instrucciones:
         partes.append("## Instrucciones del proyecto\n\n" + instrucciones)
-    (carpeta / "INSTRUCCIONES.md").write_text("\n\n".join(partes) + "\n", encoding="utf-8")
+    _escribir_privado(carpeta / "INSTRUCCIONES.md", "\n\n".join(partes) + "\n")
     usados = set()
     for i, d in enumerate(docs):
         nombre = limpio(d.get("filename"), f"documento-{i + 1}.txt")
         while nombre.lower() in usados:
             nombre = f"{i + 1}-{nombre}"
         usados.add(nombre.lower())
-        (carpeta / "documentos").mkdir(exist_ok=True)
-        (carpeta / "documentos" / nombre).write_text(str(d["content"])[:MAX_DOC], encoding="utf-8")
+        _carpeta_privada(carpeta / "documentos")
+        _escribir_privado(carpeta / "documentos" / nombre, str(d["content"])[:MAX_DOC])
     return True
 
 
@@ -310,9 +331,7 @@ def importar(origenes, destino, trabajo, simular=False, avisar=print):
                 avisar(f"{'[simulado] ' if simular else ''}actualizada  "
                        f"{'[' + nueva['proyecto'] + '] ' if nueva.get('proyecto') else ''}{nueva.get('titulo')}")
                 if not simular:
-                    tmp = archivo.with_suffix(".tmp")
-                    tmp.write_text(json.dumps(nueva, ensure_ascii=False), encoding="utf-8")
-                    tmp.replace(archivo)
+                    _escribir_privado(archivo, json.dumps(nueva, ensure_ascii=False))
             continue
         if not datos:
             r["vacias"] += 1
@@ -323,14 +342,12 @@ def importar(origenes, destino, trabajo, simular=False, avisar=print):
                f"{'[' + datos['proyecto'] + '] ' if 'proyecto' in datos else ''}{datos['titulo']}")
         if simular:
             continue
-        destino.mkdir(parents=True, exist_ok=True)
+        _carpeta_privada(destino)
         id_ = int((datos["creada"] or datos["actualizada"] or 1) * 1000)
         while (destino / f"{id_}.json").exists():
             id_ += 1
         datos = {"id": str(id_), **datos}
-        tmp = destino / f"{id_}.tmp"
-        tmp.write_text(json.dumps(datos, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(destino / f"{id_}.json")
+        _escribir_privado(destino / f"{id_}.json", json.dumps(datos, ensure_ascii=False))
     for p in lista_proyectos:
         carpeta = trabajo / "proyectos-claude" / limpio(p.get("name"), "proyecto")
         if not simular and guardar_proyecto(p, carpeta):

@@ -1,0 +1,6 @@
+# Falsos positivos: tokens inventados que usa test_consentimiento_terceros.py
+# para comprobar que redactar_secretos() los oculta. No son credenciales reales.
+7092b942cc378b66038dbe0b9c89c1a02acdb6be:tests/test_consentimiento_terceros.py:slack-legacy-workspace-token:197
+7092b942cc378b66038dbe0b9c89c1a02acdb6be:tests/test_consentimiento_terceros.py:slack-legacy-workspace-token:198
+7092b942cc378b66038dbe0b9c89c1a02acdb6be:tests/test_consentimiento_terceros.py:private-key:200
+7092b942cc378b66038dbe0b9c89c1a02acdb6be:tests/test_consentimiento_terceros.py:aws-access-token:213

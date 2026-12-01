@@ -20,7 +20,9 @@
   <div class="usos" id="usos" role="button" tabindex="0" aria-haspopup="dialog" aria-expanded="false" aria-controls="cuotas" title="Ver límites de uso del plan">
     <div class="uso claude" id="uso-claude" title="Claude: sin datos todavía"><span class="uso-n"><span class="uso-punto"></span>Claude</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-claude" title="Claude: tiempo acumulado en esta conversación">⏱ 0s</span></div>
     <div class="uso gemini" id="uso-gemini" title="Gemini: sin datos todavía"><span class="uso-n"><span class="uso-punto"></span>Gemini</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-gemini" title="Gemini: tiempo acumulado en esta conversación">⏱ 0s</span></div>
+    <div class="uso codex" id="uso-codex" title="Codex: sin datos todavía" hidden><span class="uso-n"><span class="uso-punto"></span>Codex</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-codex" title="Codex: tiempo acumulado en esta conversación">⏱ 0s</span></div>
     <div class="uso deepseek" id="uso-deepseek" title="OpenRouter free: sin datos todavía" hidden><span class="uso-n"><span class="uso-punto"></span>OpenRouter</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-deepseek" title="OpenRouter free: tiempo acumulado en esta conversación">⏱ 0s</span></div>
+    <div class="uso aistudio" id="uso-aistudio" title="Gemini AI Studio: sin datos todavía" hidden><span class="uso-n"><span class="uso-punto"></span>AI Studio</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-aistudio" title="Gemini AI Studio: tiempo acumulado en esta conversación">⏱ 0s</span></div>
   </div>
   <div class="header-acciones">
     <div class="tema-selector" id="tema-selector" role="group" aria-label="Tema de color">
@@ -72,7 +74,7 @@
         <p class="aj-aviso" id="aj-reiniciar" hidden>⚠️ El servidor abierto es la versión anterior y no guardará el esfuerzo.
           Usa «Detener Parley» en el menú de aplicaciones y vuelve a abrir «Parley».</p>
       </div>
-      <input id="claude_modelo_otro" class="aj-otro" placeholder="¿Otro modelo? Escribe su ID (ej. claude-opus-5-5)">
+      <input id="claude_modelo_otro" class="aj-otro" aria-label="ID de otro modelo de Claude" placeholder="¿Otro modelo? Escribe su ID (ej. claude-opus-5-5)">
     </section>
 
     <section class="aj-ia gemini">
@@ -83,7 +85,19 @@
         <p class="aj-paso">2. Elige el nivel <span class="aj-ayuda">igual que en Claude: más alto = más razonamiento, más lento</span></p>
         <div class="segmentos" id="gemini-nivel"></div>
       </div>
-      <input id="gemini_modelo_otro" class="aj-otro" placeholder="¿Otro modelo? Escribe el ID que muestra «agy models»">
+      <input id="gemini_modelo_otro" class="aj-otro" aria-label="ID de otro modelo de Gemini" placeholder="¿Otro modelo? Escribe el ID que muestra «agy models»">
+    </section>
+
+    <section class="aj-ia codex">
+      <h3><span class="aj-logo"><img src="/iconos/ias/codex.svg" alt="" width="20" height="20"></span> Codex <small>(ChatGPT)</small></h3>
+      <p class="aj-aviso" id="codex-sin-bin" hidden>No encuentro <code>codex</code> en el equipo. Instala Codex CLI y ejecuta <code>codex login</code> para usarlo aquí.</p>
+      <p class="aj-paso">1. Elige el modelo</p>
+      <div class="tarjetas" id="codex-tarjetas"></div>
+      <div id="codex-esfuerzo-bloque">
+        <p class="aj-paso">2. Elige el esfuerzo <span class="aj-ayuda">igual que en Claude: más esfuerzo = razona más en tareas difíciles, pero tarda más</span></p>
+        <div class="segmentos" id="codex-esfuerzo"></div>
+      </div>
+      <input id="codex_modelo_otro" class="aj-otro" aria-label="ID de otro modelo de Codex" placeholder="¿Otro modelo? Escribe su ID (ej. gpt-6.2-sol)">
     </section>
 
     <section class="aj-ia deepseek">
@@ -95,15 +109,53 @@
         <div class="segmentos" id="deepseek-esfuerzo"></div>
       </div>
     </section>
+
+    <section class="aj-ia aistudio">
+      <h3><span class="aj-logo"><img src="/iconos/ias/aistudio.svg" alt="" width="20" height="20"></span> Gemini AI Studio <small>(vía OmniRoute · solo texto)</small></h3>
+      <p class="aj-aviso aj-info-ds">Solo texto: opina y razona, pero no lee ni edita archivos. Usa cuota gratuita de Google AI Studio vía OmniRoute.</p>
+      <p class="aj-aviso" id="aistudio-sin-clave" hidden>Falta la API key gratuita de Google AI Studio en OmniRoute (<code>omniroute providers add gemini --credential-stdin</code>).</p>
+      <p class="aj-paso">1. Elige el modelo</p>
+      <div class="tarjetas" id="aistudio-tarjetas"></div>
+      <div id="aistudio-esfuerzo-bloque">
+        <p class="aj-paso">2. Razonamiento <span class="aj-ayuda">opcional: por defecto no se envía; si eliges uno, limita el pensamiento en modelos compatibles</span></p>
+        <div class="segmentos" id="aistudio-esfuerzo"></div>
+      </div>
+      <input id="aistudio_modelo_otro" class="aj-otro" aria-label="ID de otro modelo de Gemini AI Studio" placeholder="¿Otro modelo? Escribe su ID (ej. gemini/gemini-2.5-flash)">
+    </section>
   </div>
 
   <div class="aj-extras">
     <section class="aj-permisos">
       <h3>Permisos</h3>
+      <p class="aj-ayuda">Se aplican durante esta sesión. Al reiniciar Parley vuelven a los valores iniciales: Claude y Codex pueden editar; Gemini usa el modo plan, sin acceso ampliado ni modo sin restricciones.</p>
       <label class="interruptor"><input type="checkbox" id="claude_puede_editar"><span></span> Claude puede crear y editar archivos sin preguntarme</label>
-      <label class="interruptor"><input type="checkbox" id="gemini_puede_editar"><span></span> Gemini puede crear y editar archivos sin preguntarme</label>
-      <label class="interruptor"><input type="checkbox" id="acceso_pc"><span></span> Las dos IAs ven toda mi carpeta de usuario</label>
+      <label class="interruptor peligro"><input type="checkbox" id="gemini_puede_editar"><span></span> ⚠️ Gemini puede editar archivos y ejecutar comandos sin sandbox</label>
+      <label class="interruptor"><input type="checkbox" id="codex_puede_editar"><span></span> Codex puede crear y editar archivos sin preguntarme</label>
+      <label class="interruptor"><input type="checkbox" id="acceso_pc"><span></span> Las IAs con herramientas ven toda mi carpeta de usuario</label>
       <label class="interruptor peligro"><input type="checkbox" id="sin_permisos"><span></span> ⚠️ Sin restricciones: pueden ejecutar cualquier comando en mi PC</label>
+      <label class="interruptor peligro" id="fila-windows-shell" hidden title="En Windows no hay sandbox del sistema. Si activas esto, las IAs podrán ejecutar comandos en tu equipo sin aislamiento (también desbloquea la edición de Gemini)."><input type="checkbox" id="windows_permitir_shell"><span></span> ⚠️ Windows sin sandbox: permitir ejecutar comandos (acceso al PC o edición de Gemini)</label>
+      <p class="aj-ayuda" id="aviso-gemini-plan" role="status" aria-live="polite" hidden></p>
+      <p class="aj-ayuda" id="aviso-aislamiento" hidden></p>
+      <div class="aj-capacidades" id="bloque-capacidades" hidden>
+        <div class="aj-cap-cab">
+          <span class="aj-cap-titulo">Qué puede hacer cada IA ahora</span>
+          <span class="aj-cap-pendiente" id="capacidades-pendiente" hidden>Cambios sin guardar — pulsa Guardar para actualizar</span>
+        </div>
+        <div class="aj-cap-lista" id="lista-capacidades" role="list"></div>
+      </div>
+    </section>
+
+    <section class="aj-privacidad">
+      <h3>Privacidad</h3>
+      <p class="aj-ayuda">OpenRouter free y Gemini AI Studio envían el texto de la conversación (sin adjuntos) a un proveedor externo a través de OmniRoute. Se ocultan patrones conocidos de claves, pero no todo lo sensible. El permiso dura esta sesión: al reiniciar Parley se vuelve a desactivar.</p>
+      <label class="interruptor"><input type="checkbox" id="consentimiento_terceros"><span></span> Permitir enviar conversaciones a proveedores externos</label>
+    </section>
+
+    <section class="aj-recursos">
+      <h3>Recursos del equipo</h3>
+      <p class="aj-ayuda">Cuánto cuida Parley tu RAM y tu CPU cuando las IAs trabajan.</p>
+      <div class="segmentos" id="recursos-perfil" role="group" aria-label="Perfil de recursos"></div>
+      <p class="aj-ayuda" id="recursos-detalle" aria-live="polite"></p>
     </section>
 
     <section class="aj-apariencia">
@@ -114,9 +166,42 @@
         <button type="button" data-tema-opcion="claro" aria-pressed="false">Claro</button>
         <button type="button" data-tema-opcion="oscuro" aria-pressed="false">Oscuro</button>
       </div>
+      <p class="aj-etiqueta">Ancho del chat</p>
+      <div class="segmentos" id="ancho-ajustes" role="group" aria-label="Ancho del chat">
+        <button type="button" data-valor="estrecho" aria-pressed="false">Estrecho</button>
+        <button type="button" data-valor="normal" aria-pressed="true">Normal</button>
+        <button type="button" data-valor="ancho" aria-pressed="false">Ancho</button>
+        <button type="button" data-valor="completo" aria-pressed="false">Completo</button>
+      </div>
+      <p class="aj-etiqueta">Fuente</p>
+      <div class="segmentos" id="fuente-ajustes" role="group" aria-label="Fuente">
+        <button type="button" data-valor="inter" aria-pressed="true">Inter</button>
+        <button type="button" data-valor="sistema" aria-pressed="false">Sistema</button>
+        <button type="button" data-valor="serif" aria-pressed="false">Serif</button>
+        <button type="button" data-valor="mono" aria-pressed="false">Monoespaciada</button>
+      </div>
+      <p class="aj-etiqueta">Idioma de la interfaz</p>
+      <div class="segmentos" id="idioma-ajustes" role="group" aria-label="Idioma de la interfaz">
+        <button type="button" data-valor="es" aria-pressed="true">Español</button>
+        <button type="button" data-valor="en" aria-pressed="false">English</button>
+      </div>
+      <p class="aj-etiqueta">Las IAs responden en</p>
+      <div class="segmentos" id="idioma-ias-ajustes" role="group" aria-label="Las IAs responden en">
+        <button type="button" data-valor="" aria-pressed="true">Como les escribo</button>
+        <button type="button" data-valor="en" aria-pressed="false">English</button>
+      </div>
       <div class="aj-asistente-fila">
         <a id="aj-asistente" class="aj-asistente-link" href="/app/">Asistente de instalación y diagnóstico →</a>
       </div>
+    </section>
+
+    <section class="aj-skills">
+      <h3>Skills fijas</h3>
+      <p class="aj-ayuda">Se aplican a todos tus mensajes hasta que las quites. Máximo 8.</p>
+      <div id="skills-fijas-lista" class="skills-fijas-lista"></div>
+      <input id="skills-fijas-nueva" class="aj-otro" list="skills-fijas-opciones" autocomplete="off" aria-label="Añadir skill fija" placeholder="Añadir skill… (escribe para buscar)">
+      <datalist id="skills-fijas-opciones"></datalist>
+      <p class="aj-aviso" id="skills-fijas-error" hidden></p>
     </section>
   </div>
 
@@ -129,11 +214,11 @@
 <div id="panel-historial" hidden role="dialog" aria-modal="true" aria-labelledby="hist-titulo">
   <div class="aj-cabecera">
     <h2 id="hist-titulo">Conversaciones</h2>
-    <input id="hist-buscar" type="search" placeholder="Buscar por título…" autocomplete="off">
+    <input id="hist-buscar" type="search" aria-label="Buscar conversaciones por título" placeholder="Buscar por título…" autocomplete="off">
     <button id="cerrar-historial" class="aj-cerrar" type="button" title="Cerrar" aria-label="Cerrar historial">✕</button>
   </div>
   <div id="hist-barra">
-    <select id="hist-proyecto" title="Ver solo un proyecto"></select>
+    <select id="hist-proyecto" aria-label="Filtrar por proyecto" title="Ver solo un proyecto"></select>
     <button id="hist-importar" type="button" title="Elige el ZIP (o los ZIP conversations-000 y projects-000) de claude.ai → Ajustes → Privacidad → Exportar datos">⬇ Importar de claude.ai</button>
     <input type="file" id="hist-zip" accept=".zip,.json" multiple hidden>
   </div>
@@ -159,26 +244,31 @@
         <button id="guardadas-enviar" type="button">Enviar ahora</button>
       </div>
       <div id="previas"></div>
-      <textarea id="texto" rows="1" placeholder="Escribe tu mensaje…  (/ skills · Enter envía · Shift+Enter nueva línea)"></textarea>
+      <textarea id="texto" rows="1" aria-label="Mensaje para las IAs" placeholder="Escribe tu mensaje…  (/ skills · Enter envía · Shift+Enter nueva línea)"></textarea>
       <div class="compositor-acciones">
         <div class="compositor-izq">
           <button id="adjuntar" type="button" title="Adjuntar archivos (o arrástralos aquí)" aria-label="Adjuntar archivos">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
           </button>
           <input type="file" id="archivo" multiple hidden>
-          <select id="quien" title="Quién responde">
+          <select id="quien" aria-label="Quién responde" title="Quién responde">
             <option value="todos" hidden>Responden los tres</option>
             <option value="ambos">Responden los dos</option>
             <option value="claude">Solo Claude</option>
             <option value="gemini">Solo Gemini</option>
+            <option value="codex" hidden>Solo Codex</option>
             <option value="deepseek" hidden>Solo OpenRouter free</option>
+            <option value="aistudio" hidden>Solo Gemini AI Studio</option>
+            <option value="seleccion" hidden>Equipo elegido</option>
           </select>
-          <select id="modo" title="Modo de trabajo: cómo se reparten el trabajo las IAs">
+          <div id="quien-chips" class="quien-chips" role="group" aria-label="Quién trabaja en esta ronda (pulsa para activar o quitar)"></div>
+          <select id="modo" aria-label="Modo de trabajo" title="Modo de trabajo: cómo se reparten el trabajo las IAs">
             <option value="libre">Modo libre</option>
             <option value="revisar">Ejecutar y revisar</option>
             <option value="consejo">Consejo (nadie edita)</option>
           </select>
           <button id="debatir" type="button" title="Que cada uno opine sobre lo que dijo el otro">Que conversen entre ellos</button>
+          <p id="equipo-resumen" class="equipo-resumen" aria-live="polite"></p>
         </div>
         <div class="compositor-der">
           <button id="parar" type="button" title="Cortar a la IA que está respondiendo (y que no hable la siguiente)" hidden>⏹ Parar</button>
@@ -188,8 +278,11 @@
     </div>
     <div id="barra-modelos">
       <button class="modelo-rapido" type="button" data-ia="claude" title="Cambiar el modelo de Claude"><span class="mr-punto claude"></span>Claude · <span id="mr-claude">por defecto</span> ▾</button>
-      <button class="modelo-rapido" type="button" data-ia="gemini" title="Cambiar el modelo de Gemini"><span class="mr-punto gemini"></span>Gemini · <span id="mr-gemini">por defecto</span> ▾</button>
+      <button class="modelo-rapido" type="button" data-ia="gemini" title="Cambiar el modelo de Gemini"><span class="mr-punto gemini"></span>Gemini · <span id="mr-gemini">por defecto</span><span id="mr-gemini-plan" hidden> 🔒</span> ▾</button>
+      <button class="modelo-rapido" type="button" data-ia="codex" title="Cambiar el modelo de Codex"><span class="mr-punto codex"></span><span id="mr-codex">Codex · por defecto</span> ▾</button>
       <button class="modelo-rapido" type="button" data-ia="deepseek" title="Ajustar razonamiento de OpenRouter free"><span class="mr-punto deepseek"></span><span id="mr-deepseek">OpenRouter free</span> ▾</button>
+      <button class="modelo-rapido" type="button" data-ia="aistudio" title="Cambiar modelo de Gemini AI Studio"><span class="mr-punto aistudio"></span><span id="mr-aistudio">AI Studio</span> ▾</button>
+      <span id="skills-fijas-barra" class="skills-fijas-barra" aria-label="Skills fijas (clic para quitar)" hidden></span>
       <span class="pista"><kbd>/</kbd> skills y acciones</span>
     </div>
   </div>
@@ -210,6 +303,11 @@
   <div id="doc-cuerpo"></div>
 </aside>
 <script src="/panel-documentos.js"></script>
+<script src="/i18n.js"></script>
+<script src="/avisos-uso.js"></script>
 <script src="/app.js"></script>
+<script src="/apariencia.js"></script>
+<script src="/skills-fijas.js"></script>
+<script src="/quien-chips.js"></script>
 </body>
 </html>

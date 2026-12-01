@@ -1,0 +1,11 @@
+<div class="toasts" aria-live="polite">
+  @for (t of servicio.toasts(); track t.id) {
+    <div class="toast" [class.toast--error]="t.tipo === 'error'" role="status">
+      <span class="toast__texto">{{ t.texto }}</span>
+      @if (t.accion; as accion) {
+        <button type="button" class="toast__accion" (click)="accion.ejecutar()">{{ accion.texto }}</button>
+      }
+      <button type="button" class="toast__cerrar" [attr.aria-label]="textos.cerrarAviso" (click)="servicio.cerrar(t.id)">×</button>
+    </div>
+  }
+</div>

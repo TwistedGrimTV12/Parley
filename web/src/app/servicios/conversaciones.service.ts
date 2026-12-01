@@ -8,6 +8,8 @@ export const SIN_PROYECTO = '\u0000sin';
 
 const CLAVE_PROYECTO = 'proyecto';
 const CLAVE_CONVERSACION = 'conv';
+const CLAVE_FIJADOS = 'parley.proyectos_fijados';
+const MAX_FIJADOS_POR_DEFECTO = 5;
 
 export interface Conversacion {
   id: string;
@@ -16,6 +18,12 @@ export interface Conversacion {
   mensajes: number;
   respondiendo: boolean;
   proyecto: string;
+}
+
+export interface ProyectoResumen {
+  nombre: string;
+  fijado: boolean;
+  conversaciones: Conversacion[];
 }
 
 export type FormatoExport = 'md' | 'json';
@@ -36,6 +44,35 @@ function escribirSesion(clave: string, valor: string): void {
   }
 }
 
+function borrarSesion(clave: string): void {
+  try {
+    sessionStorage.removeItem(clave);
+  } catch {
+    // Almacenamiento restringido.
+  }
+}
+
+/** Devuelve `null` si el usuario todavía no personalizó sus proyectos fijados. */
+function leerFijados(): string[] | null {
+  try {
+    const crudo = localStorage.getItem(CLAVE_FIJADOS);
+    if (crudo === null) return null;
+    const datos: unknown = JSON.parse(crudo);
+    if (!Array.isArray(datos)) return null;
+    return datos.filter((x): x is string => typeof x === 'string' && x !== '');
+  } catch {
+    return null;
+  }
+}
+
+function escribirFijados(nombres: string[]): void {
+  try {
+    localStorage.setItem(CLAVE_FIJADOS, JSON.stringify(nombres));
+  } catch {
+    // Almacenamiento restringido: los fijados viven solo en memoria.
+  }
+}
+
 @Injectable({ providedIn: 'root' })
 export class ConversacionesService {
   private readonly api = inject(ApiService);
@@ -48,12 +85,39 @@ export class ConversacionesService {
   readonly error = signal<string | null>(null);
   /** Último resultado de una acción, para anunciarlo a lectores de pantalla (no se pinta). */
   readonly aviso = signal('');
+  /** `null` = aún sin preferencia guardada (se fijan automáticamente los primeros proyectos). */
+  private readonly fijadosGuardados = signal<string[] | null>(leerFijados());
 
   readonly proyectos = computed(() =>
     [...new Set(this.lista().map((c) => c.proyecto).filter((p) => p !== ''))].sort((a, b) =>
       a.localeCompare(b, 'es'),
     ),
   );
+
+  /** Proyectos fijados efectivos, filtrados a los que aún existen. */
+  readonly proyectosFijados = computed(() => {
+    const todos = this.proyectos();
+    const guardados = this.fijadosGuardados();
+    if (guardados === null) return todos.slice(0, MAX_FIJADOS_POR_DEFECTO);
+    const existentes = new Set(todos);
+    return guardados.filter((p) => existentes.has(p));
+  });
+
+  readonly proyectosResumen = computed<ProyectoResumen[]>(() => {
+    const fijadosSet = new Set(this.proyectosFijados());
+    const porProyecto = new Map<string, Conversacion[]>();
+    for (const c of this.lista()) {
+      if (c.proyecto === '') continue;
+      const grupo = porProyecto.get(c.proyecto);
+      if (grupo) grupo.push(c);
+      else porProyecto.set(c.proyecto, [c]);
+    }
+    return this.proyectos().map((nombre) => ({
+      nombre,
+      fijado: fijadosSet.has(nombre),
+      conversaciones: porProyecto.get(nombre) ?? [],
+    }));
+  });
 
   /** «Sin proyecto» solo tiene sentido si hay proyectos y alguna conversación suelta (como en el chat viejo). */
   readonly haySueltas = computed(
@@ -87,6 +151,22 @@ export class ConversacionesService {
   elegirFiltro(valor: string): void {
     this.proyectoFiltro.set(valor);
     escribirSesion(CLAVE_PROYECTO, valor);
+  }
+
+  alternarFijado(proyecto: string): void {
+    if (proyecto === '') return;
+    const actuales = this.proyectosFijados();
+    const yaFijado = actuales.includes(proyecto);
+    const siguientes = yaFijado
+      ? actuales.filter((p) => p !== proyecto)
+      : [...actuales, proyecto];
+    this.fijadosGuardados.set(siguientes);
+    escribirFijados(siguientes);
+    this.aviso.set(
+      yaFijado
+        ? TEXTOS_ES.conversaciones.avisoDesfijado(proyecto)
+        : TEXTOS_ES.conversaciones.avisoFijado(proyecto),
+    );
   }
 
   async renombrar(id: string, titulo: string): Promise<void> {
@@ -128,6 +208,11 @@ export class ConversacionesService {
   abrir(id: string): void {
     escribirSesion(CLAVE_CONVERSACION, id);
     // Con «?chat=1» el chat viejo no redirige al instalador si falta algún CLI.
+    this.navegador.ir('/?chat=1');
+  }
+
+  nueva(): void {
+    borrarSesion(CLAVE_CONVERSACION);
     this.navegador.ir('/?chat=1');
   }
 

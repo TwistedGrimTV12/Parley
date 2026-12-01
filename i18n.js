@@ -1,0 +1,251 @@
+// Idioma de la interfaz clásica (español por defecto, English opcional).
+// Funciona por coincidencia exacta del texto en español: cada texto de la interfaz que esté en EN se
+// traduce al vuelo; lo que no esté se queda en español. No toca la conversación (#chat), ni los
+// documentos, ni los títulos del historial. En español no hace nada. Al cambiar de idioma se recarga la página.
+(function (raiz) {
+  "use strict";
+
+  const EN = {
+    // --- cabecera y paneles
+    "Comprobando…": "Checking…",
+    "Ver límites de uso del plan": "View plan usage limits",
+    "Tema de color": "Colour theme",
+    "Tema automático (según el sistema)": "Automatic theme (follows the system)",
+    "Tema automático": "Automatic theme",
+    "Tema claro": "Light theme",
+    "Tema oscuro": "Dark theme",
+    "Ver y reanudar conversaciones anteriores (/resume)": "View and resume earlier conversations (/resume)",
+    "Historial": "History",
+    "Empieza una conversación nueva; la actual queda en el historial": "Start a new conversation; the current one stays in the history",
+    "Nueva": "New",
+    "Ajustes": "Settings",
+    "Límites de uso": "Usage limits",
+    "Actualizar": "Refresh",
+    "ID de otro modelo de Claude": "Custom Claude model ID",
+    "ID de otro modelo de Gemini": "Custom Gemini model ID",
+    "ID de otro modelo de Codex": "Custom Codex model ID",
+    "ID de otro modelo de Gemini AI Studio": "Custom Gemini AI Studio model ID",
+    "Añadir skill fija": "Add a pinned skill",
+    "Buscar conversaciones por título": "Search conversations by title",
+    "Filtrar por proyecto": "Filter by project",
+    "Mensaje para las IAs": "Message for the AIs",
+    "Modo de trabajo": "Work mode",
+    // --- ajustes: modelos
+    "Consultando modelos disponibles…": "Checking available models…",
+    "Cerrar sin guardar": "Close without saving",
+    "Cerrar ajustes": "Close settings",
+    "1. Elige el modelo": "1. Choose the model",
+    "Versiones anteriores": "Earlier versions",
+    "2. Elige el esfuerzo": "2. Choose the effort",
+    "más esfuerzo = piensa más y responde mejor en tareas difíciles, pero tarda más y gasta más":
+      "more effort = thinks longer and answers better on hard tasks, but is slower and uses more",
+    "⚠️ El servidor abierto es la versión anterior y no guardará el esfuerzo. Usa «Detener Parley» en el menú de aplicaciones y vuelve a abrir «Parley».":
+      "⚠️ The running server is an older version and will not save the effort. Use “Stop Parley” in the applications menu and open “Parley” again.",
+    "¿Otro modelo? Escribe su ID (ej. claude-opus-5-5)": "Another model? Type its ID (e.g. claude-opus-5-5)",
+    "2. Elige el nivel": "2. Choose the level",
+    "igual que en Claude: más alto = más razonamiento, más lento": "same as Claude: higher = more reasoning, slower",
+    "¿Otro modelo? Escribe el ID que muestra «agy models»": "Another model? Type the ID shown by “agy models”",
+    "(vía OmniRoute · solo texto)": "(via OmniRoute · text only)",
+    "Solo texto: opina y razona, pero no lee ni edita archivos. Tu conversación viaja a OpenRouter a través de OmniRoute; evítalo con código privado.":
+      "Text only: gives opinions and reasons, but does not read or edit files. Your conversation goes to OpenRouter through OmniRoute; avoid it with private code.",
+    "Privacidad": "Privacy",
+    "OpenRouter free y Gemini AI Studio envían el texto de la conversación (sin adjuntos) a un proveedor externo a través de OmniRoute. Se ocultan patrones conocidos de claves, pero no todo lo sensible. El permiso dura esta sesión: al reiniciar Parley se vuelve a desactivar.":
+      "OpenRouter free and Gemini AI Studio send the conversation text (without attachments) to an external provider through OmniRoute. Known key patterns are hidden, but not everything sensitive. The permission lasts for this session: restarting Parley turns it off again.",
+    "Permitir enviar conversaciones a proveedores externos": "Allow sending conversations to external providers",
+    "OpenRouter free y Gemini AI Studio son proveedores externos: el texto de esta conversación (sin adjuntos) se enviará a OpenRouter o a Google a través de OmniRoute.":
+      "OpenRouter free and Gemini AI Studio are external providers: the text of this conversation (without attachments) will be sent to OpenRouter or Google through OmniRoute.",
+    "Se ocultan patrones conocidos de claves y contraseñas, pero no todo lo sensible. No lo uses con código privado ni con datos confidenciales.":
+      "Known key and password patterns are hidden, but not everything sensitive. Do not use it with private code or confidential data.",
+    "¿Aceptas enviar la conversación a proveedores externos?": "Do you accept sending the conversation to external providers?",
+    "🔒 No se envió nada: no aceptaste enviar la conversación a un proveedor externo (OpenRouter free / Gemini AI Studio).":
+      "🔒 Nothing was sent: you did not accept sending the conversation to an external provider (OpenRouter free / Gemini AI Studio).",
+    "OmniRoute no responde en": "OmniRoute is not responding at",
+    ". Arranca OmniRoute para usar OpenRouter free en el chat.": ". Start OmniRoute to use OpenRouter free in the chat.",
+    "1. Razonamiento": "1. Reasoning",
+    "piensa paso a paso antes de responder (puedes bajarlo o desactivarlo)": "thinks step by step before answering (you can lower or turn it off)",
+    "Solo texto: opina y razona, pero no lee ni edita archivos. Usa cuota gratuita de Google AI Studio vía OmniRoute.":
+      "Text only: gives opinions and reasons, but does not read or edit files. Uses the free Google AI Studio quota via OmniRoute.",
+    "Falta la API key gratuita de Google AI Studio en OmniRoute (": "The free Google AI Studio API key is missing in OmniRoute (",
+    "2. Razonamiento": "2. Reasoning",
+    "opcional: por defecto no se envía; si eliges uno, limita el pensamiento en modelos compatibles":
+      "optional: not sent by default; if you pick one it limits thinking on compatible models",
+    "¿Otro modelo? Escribe su ID (ej. gemini/gemini-2.5-flash)": "Another model? Type its ID (e.g. gemini/gemini-2.5-flash)",
+    "Bajo": "Low", "Medio": "Medium", "Alto": "High", "Muy alto": "Very high", "Máximo": "Max",
+    "Desactivado": "Off", "Por defecto": "Default", "Ninguno": "None", "Mínimo": "Minimal",
+    "por defecto": "default",
+    "El recomendado de tu cuenta": "The one recommended for your account",
+    "Equilibrado: trabajo complejo y del día a día": "Balanced: complex and everyday work",
+    "Más rápido y económico, para tareas simples": "Faster and cheaper, for simple tasks",
+    "El más potente, para los retos más difíciles": "The most powerful, for the hardest challenges",
+    "El más rápido, para respuestas cortas": "The fastest, for short answers",
+    // --- ajustes: permisos, recursos, apariencia
+    "Permisos": "Permissions",
+    "Claude puede crear y editar archivos sin preguntarme": "Claude can create and edit files without asking me",
+    "Gemini puede crear y editar archivos sin preguntarme": "Gemini can create and edit files without asking me",
+    "Las dos IAs ven toda mi carpeta de usuario": "Both AIs can see my whole user folder",
+    "⚠️ Sin restricciones: pueden ejecutar cualquier comando en mi PC": "⚠️ No restrictions: they can run any command on my PC",
+    "⚠️ Windows sin sandbox: permitir ejecutar comandos (acceso al PC o edición de Gemini)": "⚠️ Windows without sandbox: allow running commands (PC access or Gemini editing)",
+    "En Windows no hay sandbox del sistema. Si activas esto, las IAs podrán ejecutar comandos en tu equipo sin aislamiento (también desbloquea la edición de Gemini).":
+      "Windows has no system sandbox. If you turn this on, the AIs can run commands on your computer without isolation (it also unlocks Gemini editing).",
+    "🔒 Gemini sigue en modo plan porque en Windows no hay aislamiento del sistema: sin sandbox, editar también le daría comandos libres. Activa el permiso de comandos en Windows (o «Sin restricciones») solo si aceptas ese riesgo.":
+      "🔒 Gemini stays in plan mode because Windows has no system isolation: without a sandbox, editing would also give it unrestricted commands. Turn on the Windows command permission (or “No restrictions”) only if you accept that risk.",
+    "🔒 Gemini sigue en modo plan porque falta el aislamiento del sistema (bubblewrap): sin sandbox, editar también le daría comandos libres. Instala bubblewrap o activa «Sin restricciones» solo si aceptas ese riesgo.":
+      "🔒 Gemini stays in plan mode because system isolation (bubblewrap) is missing: without a sandbox, editing would also give it unrestricted commands. Install bubblewrap or turn on “No restrictions” only if you accept that risk.",
+    "Cambiar el modelo de Gemini. Modo plan (sin aislamiento del sistema): la edición está pedida pero degradada para evitar comandos sin sandbox.":
+      "Change Gemini's model. Plan mode (no system isolation): editing is requested but downgraded to prevent commands without a sandbox.",
+    "🛡️ Aislamiento del sistema activo: sin «acceso al PC», las IAs solo ven la carpeta de trabajo (tu carpeta personal y secretos quedan ocultos) y no pueden cambiar el programa ni los permisos de las CLI.":
+      "🛡️ System isolation active: without “PC access”, the AIs only see the working folder (your personal folder and secrets stay hidden) and cannot change the app or CLI permissions.",
+    "Qué puede hacer cada IA ahora": "What each AI can do right now",
+    "Cambios sin guardar — pulsa Guardar para actualizar": "Unsaved changes — click Save to refresh",
+    "Recursos del equipo": "System resources",
+    "Cuánto cuida Parley tu RAM y tu CPU cuando las IAs trabajan.": "How much Parley protects your RAM and CPU while the AIs work.",
+    "Perfil de recursos": "Resource profile",
+    "Ligero": "Light", "Sin límites": "Unlimited",
+    "Una IA a la vez, prioridad mínima y pocos hilos. Espera si queda poca RAM. Para equipos justos o si trabajas con otras cosas abiertas.":
+      "One AI at a time, lowest priority and few threads. Waits if RAM is low. For modest machines or when you have other things open.",
+    "Hasta 3 IAs a la vez según tus núcleos y prioridad baja. Si hay más turnos, esperan en cola.":
+      "Up to 3 AIs at once depending on your cores, at low priority. Extra turns wait in a queue.",
+    "Sin cola ni prioridad baja ni aviso de memoria. Con varias conversaciones o tareas pesadas puede saturar tu equipo.":
+      "No queue, no low priority, no memory warning. With several conversations or heavy tasks it can overload your machine.",
+    "Skills fijas": "Pinned skills",
+    "Se aplican a todos tus mensajes hasta que las quites. Máximo 8.": "They apply to all your messages until you remove them. Maximum 8.",
+    "Añadir skill… (escribe para buscar)": "Add a skill… (type to search)",
+    "Apariencia": "Appearance",
+    "Se aplica al instante y se recuerda en este navegador.": "Applied instantly and remembered in this browser.",
+    "Tema de la interfaz": "Interface theme",
+    "Auto": "Auto", "Claro": "Light", "Oscuro": "Dark",
+    "Ancho del chat": "Chat width",
+    "Estrecho": "Narrow", "Ancho": "Wide", "Completo": "Full",
+    "Fuente": "Font",
+    "Sistema": "System", "Serif": "Serif", "Monoespaciada": "Monospace",
+    "Idioma de la interfaz": "Interface language",
+    "Las IAs responden en": "The AIs reply in",
+    "Como les escribo": "The language I write in",
+    "Asistente de instalación y diagnóstico →": "Setup and diagnostics assistant →",
+    "Guardar": "Save",
+    // --- historial
+    "Conversaciones": "Conversations",
+    "Buscar por título…": "Search by title…",
+    "Cerrar": "Close",
+    "Cerrar historial": "Close history",
+    "Ver solo un proyecto": "Show only one project",
+    "⬇ Importar de claude.ai": "⬇ Import from claude.ai",
+    // --- compositor
+    "Conversación": "Conversation",
+    "Enviar ahora": "Send now",
+    "Escribe tu mensaje… (/ skills · Enter envía · Shift+Enter nueva línea)": "Write your message… (/ skills · Enter sends · Shift+Enter new line)",
+    "Adjuntar archivos (o arrástralos aquí)": "Attach files (or drag them here)",
+    "Adjuntar archivos": "Attach files",
+    "Quién responde": "Who replies",
+    "Responden los tres": "All three reply", "Responden los cuatro": "All four reply", "Responden los dos": "Both reply",
+    "Claude y Gemini": "Claude and Gemini",
+    "Solo Claude": "Claude only", "Solo Gemini": "Gemini only",
+    "Solo OpenRouter free": "OpenRouter free only", "Solo Gemini AI Studio": "Gemini AI Studio only",
+    "Todos": "Everyone", "Claude + Gemini": "Claude + Gemini", "Los dos": "Both",
+    "Modo de trabajo: cómo se reparten el trabajo las IAs": "Work mode: how the AIs share the work",
+    "Modo libre": "Free mode", "Ejecutar y revisar": "Run and review", "Consejo (nadie edita)": "Council (nobody edits)",
+    "Que conversen entre ellos": "Let them talk to each other",
+    "Que cada uno opine sobre lo que dijo el otro": "Let each one comment on what the other said",
+    "⏹ Parar": "⏹ Stop",
+    "Cortar a la IA que está respondiendo (y que no hable la siguiente)": "Stop the AI that is replying (and don't let the next one speak)",
+    "Enviar": "Send",
+    "Cambiar el modelo de Claude": "Change Claude's model",
+    "Cambiar el modelo de Gemini": "Change Gemini's model",
+    "Ajustar razonamiento de OpenRouter free": "Adjust OpenRouter free reasoning",
+    "Cambiar modelo de Gemini AI Studio": "Change Gemini AI Studio's model",
+    "skills y acciones": "skills and actions",
+    "Skills fijas (clic para quitar)": "Pinned skills (click to remove)",
+    // --- documento
+    "Documento": "Document",
+    "Arrastra para cambiar el ancho": "Drag to change the width",
+    "Descargar": "Download",
+    "Cerrar (Esc)": "Close (Esc)",
+    "Vista previa": "Preview",
+    "Texto": "Text",
+    "Cambios": "Changes",
+    // --- frases con variables (las usan los scripts con t())
+    "{ia}: llevas el {pct} % de la sesión de 5 h.": "{ia}: you have used {pct} % of the 5 h session.",
+    "{ia}: ya usaste el {pct} % del límite semanal.": "{ia}: you have already used {pct} % of the weekly limit.",
+    "Se restablece en {cuando}.": "It resets in {cuando}.",
+    "Activar avisos del navegador": "Turn on browser notifications",
+    "Parley: aviso de uso": "Parley: usage warning",
+    "No se pudo guardar: {motivo}": "Could not save: {motivo}",
+    "Esa skill no existe.": "That skill does not exist.",
+    "Quitar {nombre}": "Remove {nombre}",
+  };
+
+  const norm = s => s.replace(/\s+/g, " ").trim();
+  let idioma = "es";
+  try { idioma = localStorage.getItem("idioma") === "en" ? "en" : "es"; } catch { /* sin almacenamiento: español */ }
+
+  function plantilla(texto, vars) {
+    return vars ? texto.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m)) : texto;
+  }
+  // t("frase en español {x}", { x }) → la frase en el idioma elegido.
+  function t(es, vars) {
+    return plantilla(idioma === "en" && EN[es] ? EN[es] : es, vars);
+  }
+
+  // --- traducción del DOM (solo en inglés)
+  const ZONAS = "#chat, #doc-cuerpo, #hist-lista";      // contenido del usuario o de las IAs: no se traduce
+  const SIN_TEXTO = "script, style, textarea";           // su texto no es de interfaz (pero sí sus atributos)
+  const ATRIBUTOS = ["title", "placeholder", "aria-label"];
+
+  function traducirTexto(nodo) {
+    const original = nodo.nodeValue;
+    const clave = norm(original);
+    const ingles = clave && EN[clave];
+    if (!ingles) return;
+    const nuevo = original.replace(original.trim(), ingles);   // conserva espacios de los bordes
+    if (nuevo !== original) nodo.nodeValue = nuevo;
+  }
+  function traducirAtributos(el) {
+    for (const a of ATRIBUTOS) {
+      const v = el.getAttribute(a);
+      const ingles = v && EN[norm(v)];
+      if (ingles && ingles !== v) el.setAttribute(a, ingles);
+    }
+  }
+  const textoTraducible = n => n.parentElement && !n.parentElement.closest(ZONAS + ", " + SIN_TEXTO);
+  function recorrer(raizNodo) {
+    if (raizNodo.nodeType === Node.TEXT_NODE) {
+      if (textoTraducible(raizNodo)) traducirTexto(raizNodo);
+      return;
+    }
+    if (raizNodo.nodeType !== Node.ELEMENT_NODE || raizNodo.closest(ZONAS)) return;
+    traducirAtributos(raizNodo);
+    const it = document.createTreeWalker(raizNodo, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    for (let n = it.nextNode(); n; n = it.nextNode()) {
+      if (n.nodeType === Node.TEXT_NODE) { if (textoTraducible(n)) traducirTexto(n); }
+      else traducirAtributos(n);
+    }
+  }
+
+  function activarIngles() {
+    document.documentElement.lang = "en";
+    recorrer(document.body);
+    new MutationObserver(lista => {
+      for (const m of lista) {
+        if (m.type === "childList") m.addedNodes.forEach(recorrer);
+        else if (m.type === "characterData") recorrer(m.target);
+        else if (m.type === "attributes") recorrer(m.target);
+      }
+    }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATRIBUTOS });
+  }
+
+  function fijarIdioma(nuevo) {
+    nuevo = nuevo === "en" ? "en" : "es";
+    if (nuevo === idioma) return;
+    try { localStorage.setItem("idioma", nuevo); } catch { /* sin almacenamiento: no se podrá recordar */ }
+    location.reload();
+  }
+
+  const api = { t, EN, norm, idioma: () => idioma, fijarIdioma };
+  if (typeof module !== "undefined" && module.exports) { module.exports = api; return; }
+  raiz.t = t;
+  raiz.Idioma = api;
+  if (idioma === "en") {
+    if (document.body) activarIngles();
+    else document.addEventListener("DOMContentLoaded", activarIngles);
+  }
+})(typeof window !== "undefined" ? window : globalThis);

@@ -29,6 +29,7 @@ describe('ConversacionesService', () => {
 
   beforeEach(() => {
     sessionStorage.clear();
+    localStorage.clear();
     get = vi.fn();
     post = vi.fn();
     ir = vi.fn();
@@ -38,6 +39,7 @@ describe('ConversacionesService', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     sessionStorage.clear();
+    localStorage.clear();
   });
 
   describe('cargar', () => {
@@ -385,6 +387,63 @@ describe('ConversacionesService', () => {
       post.mockRejectedValue(new Error('Hay una IA respondiendo…'));
       await expect(s.borrar('a')).rejects.toThrow();
       expect(s.aviso()).toBe('');
+    });
+  });
+
+  describe('nueva conversación y proyectos fijados', () => {
+    it('nueva() limpia sessionStorage["conv"] y navega a /?chat=1', () => {
+      sessionStorage.setItem('conv', 'vieja');
+      const s = crear();
+      s.nueva();
+      expect(sessionStorage.getItem('conv')).toBeNull();
+      expect(ir).toHaveBeenCalledWith('/?chat=1');
+    });
+
+    it('sin preferencia guardada fija automáticamente hasta los 5 primeros proyectos', async () => {
+      get.mockResolvedValue({
+        conversaciones: [
+          conv('1', 'a', 'P1'),
+          conv('2', 'b', 'P2'),
+          conv('3', 'c', 'P3'),
+          conv('4', 'd', 'P4'),
+          conv('5', 'e', 'P5'),
+          conv('6', 'f', 'P6'),
+        ],
+      });
+      const s = crear();
+      await s.cargar();
+      expect(s.proyectosFijados()).toEqual(['P1', 'P2', 'P3', 'P4', 'P5']);
+    });
+
+    it('alternarFijado desfija, vuelve a fijar, persiste en localStorage y anuncia', async () => {
+      get.mockResolvedValue({
+        conversaciones: [conv('1', 'a', 'Alfa'), conv('2', 'b', 'Beta')],
+      });
+      const s = crear();
+      await s.cargar();
+
+      s.alternarFijado('Alfa');
+      expect(s.proyectosFijados()).toEqual(['Beta']);
+      expect(JSON.parse(localStorage.getItem('parley.proyectos_fijados')!)).toEqual(['Beta']);
+      expect(s.aviso()).toBe('Proyecto «Alfa» quitado de fijados.');
+
+      s.alternarFijado('Alfa');
+      expect(s.proyectosFijados()).toEqual(['Beta', 'Alfa']);
+      expect(s.aviso()).toBe('Proyecto «Alfa» fijado.');
+    });
+
+    it('filtra fijados guardados que ya no existen en la lista', async () => {
+      localStorage.setItem('parley.proyectos_fijados', JSON.stringify(['Fantasma', 'Beta']));
+      get.mockResolvedValue({
+        conversaciones: [conv('1', 'a', 'Alfa'), conv('2', 'b', 'Beta')],
+      });
+      const s = crear();
+      await s.cargar();
+      expect(s.proyectosFijados()).toEqual(['Beta']);
+      expect(s.proyectosResumen().map((p) => [p.nombre, p.fijado, p.conversaciones.length])).toEqual([
+        ['Alfa', false, 1],
+        ['Beta', true, 1],
+      ]);
     });
   });
 });

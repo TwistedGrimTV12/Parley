@@ -8,7 +8,7 @@
   color-scheme: dark;
 
   /* Tipografía (misma pila en la app actual y en Angular) */
-  --fuente: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --fuente: 'Inter', 'Noto Sans', 'Liberation Sans', -apple-system, 'Segoe UI', Roboto, system-ui, sans-serif;
   --fuente-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, monospace;
 
   /* Superficies: marrón-grafito cálido, sin negro puro */
@@ -40,6 +40,7 @@
   --acento-hover: #4a6429;
   --acento-suave: rgba(138, 170, 84, 0.18);
   --acento-texto: #ffffff;
+  --ia-acento-texto: #1a1712;
   --acento-linea: #8fae58;
 
   /* «Tú»: arena sobre tinta, neutro, no compite con ninguna IA */
@@ -57,9 +58,15 @@
   --gemini: #6ea8ff;
   --gemini-suave: rgba(110, 168, 255, 0.14);
   --gemini-borde: rgba(110, 168, 255, 0.36);
+  --codex: #4ad295;
+  --codex-suave: rgba(74, 210, 149, 0.14);
+  --codex-borde: rgba(74, 210, 149, 0.36);
   --deepseek: #38d1bd;
   --deepseek-suave: rgba(56, 209, 189, 0.13);
   --deepseek-borde: rgba(56, 209, 189, 0.34);
+  --aistudio: #f5b942;
+  --aistudio-suave: rgba(245, 185, 66, 0.14);
+  --aistudio-borde: rgba(245, 185, 66, 0.36);
 
   /* Tile del avatar: claro fijo en ambos temas para que los logos se vean tal cual */
   --tile-fondo: #f6f1e6;
@@ -134,6 +141,7 @@
     --acento-hover: #3d5823;
     --acento-suave: rgba(75, 106, 44, 0.11);
     --acento-texto: #ffffff;
+    --ia-acento-texto: #ffffff;
     --acento-linea: #4b6a2c;
 
     --tu-fondo: #ece3d0;
@@ -149,9 +157,15 @@
     --gemini: #2457c9;
     --gemini-suave: rgba(36, 87, 201, 0.09);
     --gemini-borde: rgba(36, 87, 201, 0.28);
+    --codex: #107e55;
+    --codex-suave: rgba(16, 126, 85, 0.09);
+    --codex-borde: rgba(16, 126, 85, 0.3);
     --deepseek: #0f766e;
     --deepseek-suave: rgba(15, 118, 110, 0.09);
     --deepseek-borde: rgba(15, 118, 110, 0.3);
+    --aistudio: #a65600;
+    --aistudio-suave: rgba(184, 98, 0, 0.1);
+    --aistudio-borde: rgba(184, 98, 0, 0.3);
 
     --tile-fondo: #fffdf8;
     --tile-borde: rgba(60, 40, 10, 0.16);
@@ -214,6 +228,7 @@
   --acento-hover: #3d5823;
   --acento-suave: rgba(75, 106, 44, 0.11);
   --acento-texto: #ffffff;
+  --ia-acento-texto: #ffffff;
   --acento-linea: #4b6a2c;
 
   --tu-fondo: #ece3d0;
@@ -229,9 +244,15 @@
   --gemini: #2457c9;
   --gemini-suave: rgba(36, 87, 201, 0.09);
   --gemini-borde: rgba(36, 87, 201, 0.28);
+  --codex: #107e55;
+  --codex-suave: rgba(16, 126, 85, 0.09);
+  --codex-borde: rgba(16, 126, 85, 0.3);
   --deepseek: #0f766e;
   --deepseek-suave: rgba(15, 118, 110, 0.09);
   --deepseek-borde: rgba(15, 118, 110, 0.3);
+  --aistudio: #a65600;
+  --aistudio-suave: rgba(184, 98, 0, 0.1);
+  --aistudio-borde: rgba(184, 98, 0, 0.3);
 
   --tile-fondo: #fffdf8;
   --tile-borde: rgba(60, 40, 10, 0.16);
@@ -262,3 +283,13 @@
   --seleccion-fondo: rgba(75, 106, 44, 0.22);
   --seleccion-texto: #120e09;
 }
+
+
+/* Ajustes de apariencia elegidos por el usuario (ver apariencia.js y tema-inicial.js).
+   Sin atributo = valores por defecto de :root (ancho 880 px, fuente Inter). */
+:root[data-ancho="estrecho"] { --ancho-col: 720px; }
+:root[data-ancho="ancho"]    { --ancho-col: 1120px; }
+:root[data-ancho="completo"] { --ancho-col: 100%; }
+:root[data-fuente="sistema"] { --fuente: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+:root[data-fuente="serif"]   { --fuente: Georgia, 'Iowan Old Style', 'Times New Roman', serif; }
+:root[data-fuente="mono"]    { --fuente: var(--fuente-mono); }
