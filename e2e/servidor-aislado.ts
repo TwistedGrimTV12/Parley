@@ -164,6 +164,12 @@ export const test = base.extend<{
       );
     }
 
+    const carpetaBin = path.join(baseTmp, 'bin');
+    fs.mkdirSync(carpetaBin, { recursive: true });
+    for (const nombre of ['claude', 'agy']) {
+      fs.writeFileSync(path.join(carpetaBin, nombre), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    }
+
     const puerto = await puertoLibre();
     const url = `http://127.0.0.1:${puerto}`;
     const logs: string[] = [];
@@ -180,6 +186,7 @@ export const test = base.extend<{
       cwd: RAIZ_REPO,
       env: {
         ...process.env,
+        PATH: `${carpetaBin}${path.delimiter}${process.env.PATH ?? ''}`,
         PYTHONUNBUFFERED: '1',
         CHAT_IAS_PUERTO: String(puerto),
         CHAT_IAS_ESTADO: carpetaEstado,
