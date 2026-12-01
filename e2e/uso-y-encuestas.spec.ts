@@ -166,6 +166,89 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
     });
   });
 
+  test.describe('pregunta tras agotar las continuaciones automáticas', () => {
+    const LIMITE =
+      '⏱️ Gemini llegó al límite de 10 minutos tras 3 continuaciones automáticas y se detuvo.\n\n' +
+      '❓ ¿Quieres que Gemini siga desde donde se quedó?\n' +
+      '🔘 Sí, continuar — retomar la tarea (hasta 3 continuaciones más)\n' +
+      '🔘 Parar aquí — dejarlo en este punto y revisar lo hecho';
+
+    async function preparar(page, servidor, modo: string, rol = '') {
+      const enviados: string[] = [];
+      const rondas: { ias: string[]; modo: string }[] = [];
+      await page.route('**/mensaje', async (r) => {
+        enviados.push(JSON.parse(r.request().postData() || '{}').texto);
+        await r.fulfill({ json: { conv: 'conv-prueba' } });
+      });
+      await page.route('**/ronda', async (r) => {
+        rondas.push(JSON.parse(r.request().postData() || '{}'));
+        await r.fulfill({ json: { ok: true } });
+      });
+      await page.route('**/ronda/eventos*', (r) =>
+        r.fulfill({ contentType: 'application/x-ndjson', body: '{"t":"ronda_fin"}\n' }),
+      );
+      await page.goto(`${servidor.url}/?chat=1`);
+      // Se espera a que acabe el arranque (deja el foco en #texto tras mirar si había una conversación que
+      // reabrir); si no, puede intentar reabrir 'conv-prueba' cuando ya está guardada y dar un 404.
+      await expect(page.locator('#texto')).toBeFocused();
+      // varias IAs seleccionadas: la respuesta no debe arrancar a todo el equipo. Se espera a que los botones
+      // de equipo (quien-chips.js) terminen de pintarse; si no, pueden reescribir #quien después.
+      for (const ia of ['claude', 'gemini'])
+        await expect(page.locator(`.quien-chip[data-valor="${ia}"]`)).toHaveAttribute('aria-checked', 'true');
+      await page.evaluate(
+        ([texto, modo, rol]) => {
+          (document.getElementById('modo') as HTMLSelectElement).value = modo;
+          // @ts-expect-error globales de app.js (script clásico)
+          burbuja('Tú', 'Haz la tarea larga');
+          // @ts-expect-error
+          burbuja('Gemini', texto, { rol });
+        },
+        [LIMITE, modo, rol],
+      );
+      return { enviados, rondas };
+    }
+
+    test('«Parar aquí» cierra la pregunta sin abrir otra ronda', async ({ page, servidor }) => {
+      const { enviados, rondas } = await preparar(page, servidor, 'libre');
+      await page.locator('.encuesta').getByRole('button', { name: /Parar aquí/ }).click();
+      await expect.poll(() => enviados.length).toBe(1);
+      expect(enviados[0]).toBe('Parar aquí');
+      await expect(page.locator('.encuesta')).toHaveClass(/cerrada/);
+      await expect(page.locator('#enviar')).toBeEnabled();
+      expect(rondas).toHaveLength(0);
+    });
+
+    test('«Sí, continuar» retoma solo con la IA que se cortó', async ({ page, servidor }) => {
+      const { enviados, rondas } = await preparar(page, servidor, 'libre');
+      await page.locator('.encuesta').getByRole('button', { name: /Sí, continuar/ }).click();
+      await expect.poll(() => rondas.length).toBe(1);
+      expect(enviados[0]).toBe('Sí, continuar');
+      expect(rondas[0].ias).toEqual(['gemini']);
+      expect(rondas[0].modo).toBe('libre');
+    });
+
+    test('si la que se cortó era la ejecutora, continúa ella y el resto vuelve a revisar', async ({
+      page,
+      servidor,
+    }) => {
+      const { rondas } = await preparar(page, servidor, 'revisar', 'ejecutor');
+      await page.locator('.encuesta').getByRole('button', { name: /Sí, continuar/ }).click();
+      await expect.poll(() => rondas.length).toBe(1);
+      expect(rondas[0].ias[0]).toBe('gemini');
+      expect(rondas[0].ias).toContain('claude');
+      expect(rondas[0].modo).toBe('revisar');
+    });
+
+    test('con texto propio además de la respuesta, responde el equipo elegido', async ({ page, servidor }) => {
+      const { rondas } = await preparar(page, servidor, 'libre');
+      await page.locator('#texto').fill('Y que Claude revise lo hecho');
+      await page.locator('.encuesta').getByRole('button', { name: /Parar aquí/ }).click();
+      await page.locator('#enviar').click();
+      await expect.poll(() => rondas.length).toBe(1);
+      expect(rondas[0].ias).toEqual(expect.arrayContaining(['claude', 'gemini']));
+    });
+  });
+
   test('«Nueva» quita la barra de respuestas guardadas', async ({ page, servidor }) => {
     await page.goto(`${servidor.url}/?chat=1`);
     await page.evaluate(() => {
