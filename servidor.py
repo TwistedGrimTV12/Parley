@@ -186,6 +186,9 @@ def barrer_enlaces(estado=None):
             pass
 
 
+_candado_canje = threading.Lock()   # en Windows `os.replace` falla si dos hilos tocan el mismo archivo a la vez
+
+
 def canjear_enlace_unico(nonce, estado=None):
     """True si `nonce` era un enlace vigente. Se gasta aunque haya caducado; si dos peticiones lo intentan
     a la vez, `os.replace` solo deja pasar a una."""
@@ -196,7 +199,8 @@ def canjear_enlace_unico(nonce, estado=None):
     origen = carpeta / f"enlace-{nonce}"
     propio = carpeta / f"canjeado-{secrets.token_hex(8)}"
     try:
-        os.replace(origen, propio)
+        with _candado_canje:
+            os.replace(origen, propio)
     except OSError:
         return False
     try:

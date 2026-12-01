@@ -101,12 +101,13 @@ class PermisosEnWindows(unittest.TestCase):
         cfg = tmp / "config.json"
         cfg.write_text("{}")
         os.chmod(cfg, 0o644)
+        antes = modo(cfg)   # en Windows chmod solo maneja el bit de solo lectura: no vuelve 0o644
         with mock.patch.object(servidor, "ARCHIVO_CONFIG", cfg), \
                 mock.patch.object(servidor.os, "name", "nt"), \
                 mock.patch.object(servidor.os, "chmod") as chmod:
             servidor.endurecer_permisos_existentes()
         chmod.assert_not_called()
-        self.assertEqual(modo(cfg), 0o644)
+        self.assertEqual(modo(cfg), antes)
 
 
 class _Aislado(unittest.TestCase):

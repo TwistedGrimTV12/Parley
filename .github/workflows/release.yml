@@ -14,6 +14,17 @@ jobs:
     env:
       NG_BUILD_MAX_WORKERS: "4"
     steps:
+      - name: Comprobar que el tag está en la historia de main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          estado=$(gh api "repos/${GH_REPO}/compare/main...${GITHUB_SHA}" --jq .status)
+          case "$estado" in
+            identical|behind) echo "El tag está en main ($estado)." ;;
+            *) echo "::error::El tag ${GITHUB_REF_NAME} no está en la historia de main (estado: $estado)."; exit 1 ;;
+          esac
+
       - name: Descargar código
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -113,6 +124,7 @@ jobs:
   borrador:
     needs: release
     runs-on: ubuntu-latest
+    environment: publicacion
     permissions:
       contents: write
     steps:

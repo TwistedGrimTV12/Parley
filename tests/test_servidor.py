@@ -613,6 +613,12 @@ class NoSeMezclanConversaciones(Base):
     """Bug real: con dos ventanas abiertas, los mensajes y respuestas de una acababan en la conversación de la
     otra (el servidor tenía una sola «conversación actual» para todas las ventanas)."""
 
+    def setUp(self):
+        super().setUp()
+        # Aquí se prueba el aislamiento y el paralelismo de conversaciones, no la cola de recursos. Con el perfil
+        # «normal» un runner de CI de 2-4 núcleos limita a 1 IA a la vez y los turnos se ponen en fila.
+        servidor.guardar_config({**servidor.leer_config(), "recursos": "sin_limites"})
+
     def test_dos_ventanas_a_la_vez_cada_una_con_lo_suyo(self):
         h = self.propias()
         bench = self.nueva(h, "benchmarking")                 # ventana A

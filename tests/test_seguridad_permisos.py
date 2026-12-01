@@ -110,7 +110,9 @@ class AislamientoDeTurnos(Base):
         for responder, ia, permiso in casos:
             base = {**servidor.leer_config(), 'sin_permisos': False}
             with self.subTest(ia=ia, caso='con permiso de edición'):
-                kw = self._kwargs(responder, {**base, permiso: True})
+                # Con aislamiento activo (en Windows nunca lo hay y Gemini bajaría a modo plan).
+                with mock.patch.object(servidor.aislamiento, 'diagnostico', return_value={'activo': True}):
+                    kw = self._kwargs(responder, {**base, permiso: True})
                 self.assertEqual((kw['ia'], kw['solo_lectura']), (ia, False))
             with self.subTest(ia=ia, caso='sin permiso de edición'):
                 kw = self._kwargs(responder, {**base, permiso: False})
