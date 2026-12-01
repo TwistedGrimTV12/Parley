@@ -594,11 +594,23 @@ def reiniciar_servidor():
     if not procesos.es_windows():
         os.execv(sys.executable, [sys.executable, str(CARPETA / "servidor.py")])
         return
-    subprocess.Popen(
-        [sys.executable, str(CARPETA / "servidor.py")],
-        cwd=str(CARPETA), env={**os.environ, "PARLEY_REINICIO": "1"}, stdin=subprocess.DEVNULL,
-        **procesos.kwargs_subproceso(extra_flags=procesos.DETACHED_PROCESS),
-    )
+    # Sin consola (DETACHED_PROCESS) un stdout/stderr heredado puede ser inválido: se redirigen al
+    # mismo servidor.log que usa el arranque normal, o a DEVNULL si no se puede abrir.
+    try:
+        ESTADO.mkdir(parents=True, exist_ok=True)
+        salida = open(ESTADO / "servidor.log", "ab")
+    except OSError:
+        salida = subprocess.DEVNULL
+    try:
+        subprocess.Popen(
+            [sys.executable, str(CARPETA / "servidor.py")],
+            cwd=str(CARPETA), env={**os.environ, "PARLEY_REINICIO": "1"}, stdin=subprocess.DEVNULL,
+            stdout=salida, stderr=subprocess.STDOUT if salida is not subprocess.DEVNULL else subprocess.DEVNULL,
+            **procesos.kwargs_subproceso(extra_flags=procesos.DETACHED_PROCESS),
+        )
+    finally:
+        if salida is not subprocess.DEVNULL:
+            salida.close()
     os._exit(0)
 
 
@@ -3379,6 +3391,7 @@ if __name__ == "__main__":
         if procesos.es_windows():
             # Si lo relanzó el actualizador, el pid cambió: que `parley detener` encuentre el vigente.
             try:
+                ESTADO.mkdir(parents=True, exist_ok=True)
                 (ESTADO / "servidor.pid").write_text(f"{os.getpid()}\n", encoding="utf-8")
             except OSError:
                 pass

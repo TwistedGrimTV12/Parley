@@ -42,6 +42,9 @@ jobs:
       - name: Ejecutar pruebas de Python en Windows
         run: python -m unittest discover -s tests -v
 
+      - name: Probar el relevo real del servidor tras actualizar
+        run: python -m unittest discover -s tests -p "test_relevo_windows.py" -v
+
   empaquetado-windows:
     name: Construir y verificar instalador .exe
     needs: pruebas-windows

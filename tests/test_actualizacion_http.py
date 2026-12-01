@@ -29,7 +29,12 @@ class ActualizacionHTTP(Base):
 
 class ReinicioServidor(unittest.TestCase):
     def test_windows_relanza_hijo_y_sale_sin_execv(self):
-        with mock.patch.object(servidor, 'parar_todas_las_ias'), \
+        import tempfile, pathlib
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        estado_tmp = pathlib.Path(tmp.name) / 'estado'
+        with mock.patch.object(servidor, 'ESTADO', estado_tmp), \
+             mock.patch.object(servidor, 'parar_todas_las_ias'), \
              mock.patch.object(servidor.procesos, 'es_windows', return_value=True), \
              mock.patch.object(servidor.os, 'execv') as execv, \
              mock.patch.object(servidor.os, '_exit') as salir, \
@@ -38,6 +43,9 @@ class ReinicioServidor(unittest.TestCase):
         execv.assert_not_called()
         popen.assert_called_once()
         self.assertEqual(popen.call_args.kwargs['env']['PARLEY_REINICIO'], '1')
+        self.assertEqual(popen.call_args.kwargs['stderr'], servidor.subprocess.STDOUT)
+        self.assertNotEqual(popen.call_args.kwargs['stdout'], servidor.subprocess.DEVNULL)
+        self.assertTrue((estado_tmp / 'servidor.log').exists())
         salir.assert_called_once_with(0)
 
     def test_posix_usa_execv(self):
@@ -59,3 +67,17 @@ class ReinicioServidor(unittest.TestCase):
         with mock.patch.object(servidor, 'ThreadingHTTPServer', side_effect=OSError('ocupado')):
             with self.assertRaises(OSError):
                 servidor.abrir_servidor_http(0.0)
+
+    def test_windows_sin_log_cae_a_devnull(self):
+        import tempfile, pathlib
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        with mock.patch.object(servidor, 'ESTADO', pathlib.Path(tmp.name) / 'estado'), \
+             mock.patch.object(servidor, 'parar_todas_las_ias'), \
+             mock.patch.object(servidor.procesos, 'es_windows', return_value=True), \
+             mock.patch('builtins.open', side_effect=OSError('sin permiso')), \
+             mock.patch.object(servidor.os, '_exit'), \
+             mock.patch.object(servidor.subprocess, 'Popen') as popen:
+            servidor.reiniciar_servidor()
+        self.assertEqual(popen.call_args.kwargs['stdout'], servidor.subprocess.DEVNULL)
+        self.assertEqual(popen.call_args.kwargs['stderr'], servidor.subprocess.DEVNULL)
