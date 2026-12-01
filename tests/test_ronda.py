@@ -29,6 +29,14 @@ class Rondas(Base):
             self.assertEqual(self.pedir("POST", "/ronda", {"ias": ias, "conv": conv}, h)[0], 400)
         self.assertEqual(self.pedir("POST", "/ronda", {"ias": ["claude"]}, h)[0], 400)
 
+    def test_rechaza_ias_repetidas_sin_iniciar_ronda(self):
+        h = self.propias()
+        conv = self.nueva(h, "hola")
+        datos = {"ias": ["claude", "gemini", "claude"], "conv": conv}
+        estado, cuerpo, _ = self.pedir("POST", "/ronda", datos, h)
+        self.assertEqual(estado, 400, cuerpo)
+        self.assertIsNone(servidor.ronda_de(conv))
+
     def test_ronda_completa_en_orden_y_guarda_todo(self):
         h = self.propias()
         conv = self.nueva(h, "hola")
