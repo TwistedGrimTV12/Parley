@@ -938,7 +938,7 @@ class AislamientoMcpGeminiReal(unittest.TestCase):
                 'sin_permisos': False, 'windows_permitir_shell': True,
             }),
         )
-        with tempfile.TemporaryDirectory(prefix='parley-agy-settings-') as td:
+        with tempfile.TemporaryDirectory(prefix='parley-agy-settings-', ignore_cleanup_errors=True) as td:
             raiz = Path(td)
             ws = raiz / 'ws'
             ws.mkdir()
