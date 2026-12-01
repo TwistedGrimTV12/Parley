@@ -48,6 +48,17 @@
     "(vía OmniRoute · solo texto)": "(via OmniRoute · text only)",
     "Solo texto: opina y razona, pero no lee ni edita archivos. Tu conversación viaja a OpenRouter a través de OmniRoute; evítalo con código privado.":
       "Text only: gives opinions and reasons, but does not read or edit files. Your conversation goes to OpenRouter through OmniRoute; avoid it with private code.",
+    "Privacidad": "Privacy",
+    "OpenRouter free y Gemini AI Studio envían el texto de la conversación (sin adjuntos) a un proveedor externo a través de OmniRoute. Se ocultan patrones conocidos de claves, pero no todo lo sensible. El permiso dura esta sesión: al reiniciar Parley se vuelve a desactivar.":
+      "OpenRouter free and Gemini AI Studio send the conversation text (without attachments) to an external provider through OmniRoute. Known key patterns are hidden, but not everything sensitive. The permission lasts for this session: restarting Parley turns it off again.",
+    "Permitir enviar conversaciones a proveedores externos": "Allow sending conversations to external providers",
+    "OpenRouter free y Gemini AI Studio son proveedores externos: el texto de esta conversación (sin adjuntos) se enviará a OpenRouter o a Google a través de OmniRoute.":
+      "OpenRouter free and Gemini AI Studio are external providers: the text of this conversation (without attachments) will be sent to OpenRouter or Google through OmniRoute.",
+    "Se ocultan patrones conocidos de claves y contraseñas, pero no todo lo sensible. No lo uses con código privado ni con datos confidenciales.":
+      "Known key and password patterns are hidden, but not everything sensitive. Do not use it with private code or confidential data.",
+    "¿Aceptas enviar la conversación a proveedores externos?": "Do you accept sending the conversation to external providers?",
+    "🔒 No se envió nada: no aceptaste enviar la conversación a un proveedor externo (OpenRouter free / Gemini AI Studio).":
+      "🔒 Nothing was sent: you did not accept sending the conversation to an external provider (OpenRouter free / Gemini AI Studio).",
     "OmniRoute no responde en": "OmniRoute is not responding at",
     ". Arranca OmniRoute para usar OpenRouter free en el chat.": ". Start OmniRoute to use OpenRouter free in the chat.",
     "1. Razonamiento": "1. Reasoning",

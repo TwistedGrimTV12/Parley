@@ -354,6 +354,7 @@ class TestDocumentosIntegracionServidor(Base):
             (servidor.TRABAJO / "aparecido.txt").write_text("no deberia contarse\n", encoding="utf-8")
             return "respuesta solo texto", None, "modelo-free"
 
+        servidor.guardar_config({"consentimiento_terceros": True})   # M-2: sin consentimiento respondería 428
         with mock.patch.object(servidor, "responder_deepseek", side_effect=falso_ds):
             st, cuerpo, _ = self.responder(h, conv, "deepseek")
         self.assertEqual(st, 200)

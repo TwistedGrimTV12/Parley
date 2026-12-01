@@ -1684,6 +1684,7 @@ footer textarea:focus { outline: none; }
 }
 
 .aj-permisos,
+.aj-privacidad,
 .aj-recursos,
 .aj-apariencia {
   padding: 13px 15px;
@@ -1698,6 +1699,7 @@ footer textarea:focus { outline: none; }
   gap: 4px 16px;
 }
 .aj-permisos h3,
+.aj-privacidad h3,
 .aj-recursos h3,
 .aj-apariencia h3 {
   grid-column: 1 / -1;
@@ -1709,6 +1711,7 @@ footer textarea:focus { outline: none; }
 .aj-permisos .aj-ayuda { grid-column: 1 / -1; margin: 0; }
 .aj-permisos .aj-aviso { grid-column: 1 / -1; margin: 4px 0 0; }
 .aj-apariencia .aj-ayuda,
+.aj-privacidad .aj-ayuda,
 .aj-recursos .aj-ayuda { margin: 0 0 10px; }
 .aj-recursos #recursos-detalle { margin: 10px 0 0; }
 .aj-asistente-fila { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--borde-suave); }

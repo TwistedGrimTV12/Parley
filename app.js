@@ -593,7 +593,7 @@ async function post(ruta, datos = {}) {
   let r = await pedir();
   if (r.status === 403 && await renovarClave()) r = await pedir();
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(d.error || `El servidor respondió ${r.status}`), { status: r.status });
+  if (!r.ok) throw Object.assign(new Error(d.error || `El servidor respondió ${r.status}`), { status: r.status, codigo: d.codigo });
   return d;
 }
 
@@ -751,7 +751,7 @@ async function reintentarUltimo(div, ia) {
   bloquear(true);
   try {
     try {
-      await post("/ronda", { ias: [ia], conv: convId, reintentar: true });
+      if (!await postRondaConConsentimiento({ ias: [ia], conv: convId, reintentar: true })) return;
     } catch (e) {
       burbuja("Sistema", "⚠️ " + (e.status === 409
         ? "Ya hay una ronda en marcha en esta conversación. Espera a que termine o pulsa ⏹ Parar."
@@ -996,6 +996,35 @@ async function leerRonda(convId, desde = 0, ias = []) {
   }
 }
 
+// Aviso previo a enviar la conversación a OpenRouter/Google (M-2). Pasa por i18n para el modo inglés.
+const TEXTO_CONSENTIMIENTO = () => {
+  const tr = window.t || (x => x);
+  return [
+    tr("OpenRouter free y Gemini AI Studio son proveedores externos: el texto de esta conversación (sin adjuntos) se enviará a OpenRouter o a Google a través de OmniRoute."),
+    tr("Se ocultan patrones conocidos de claves y contraseñas, pero no todo lo sensible. No lo uses con código privado ni con datos confidenciales."),
+    tr("¿Aceptas enviar la conversación a proveedores externos?"),
+  ].join("\n\n");
+};
+
+// POST /ronda con el manejo del 428 (M-2): pide permiso, lo concede en la sesión y reintenta UNA sola vez.
+// Devuelve true si la ronda se creó, false si el usuario no aceptó (ya se avisó); cualquier otro error se propaga.
+async function postRondaConConsentimiento(cuerpo) {
+  try {
+    await post("/ronda", cuerpo);
+    return true;
+  } catch (e) {
+    if (e.status !== 428 || e.codigo !== "consentimiento_terceros") throw e;
+  }
+  if (!confirm(TEXTO_CONSENTIMIENTO())) {
+    burbuja("Sistema", (window.t || (x => x))("🔒 No se envió nada: no aceptaste enviar la conversación a un proveedor externo (OpenRouter free / Gemini AI Studio)."));
+    return false;
+  }
+  await post("/config", { consentimiento_terceros: true });
+  guardado.consentimiento = true;
+  await post("/ronda", cuerpo);
+  return true;
+}
+
 // Lanza una ronda en el servidor y sigue sus eventos en vivo.
 async function turnos(lista, modo = $("modo").value) {
   if (!CONV) {
@@ -1003,7 +1032,7 @@ async function turnos(lista, modo = $("modo").value) {
     return;
   }
   try {
-    await post("/ronda", { ias: lista, conv: CONV, modo });
+    if (!await postRondaConConsentimiento({ ias: lista, conv: CONV, modo })) return;
   } catch (e) {
     if (e.status === 409) {
       burbuja("Sistema", "⚠️ Ya hay una ronda en marcha en esta conversación. Espera a que termine o pulsa ⏹ Parar.");
@@ -1132,6 +1161,21 @@ function quienes() {
 
 function ajustarAltura() { texto.style.height = "auto"; texto.style.height = Math.min(texto.scrollHeight, 220) + "px"; }
 
+// Respuesta a «¿Quieres que X siga…?», que llega cuando una IA agota sus continuaciones automáticas.
+// «Parar aquí» guarda tu respuesta sin abrir otra ronda (no gasta tokens). «Sí, continuar» u otra respuesta
+// retoma SOLO con la IA que se cortó y con su rol; si era la ejecutora, el resto del equipo vuelve a revisar.
+const esPreguntaDeLimite = e => e._qs.length === 1 && !!e.closest(".msg")?.dataset.ia
+  && /^¿Quieres que .+ siga desde donde se quedó\?$/.test(e._qs[0].texto);
+function rondaTrasLimite(encs) {
+  if (!encs.length || !encs.every(esPreguntaDeLimite)) return null;   // null: ronda normal con el equipo elegido
+  const siguen = encs.filter(e => e._resp[0] !== "Parar aquí").map(e => e.closest(".msg"));
+  const ias = [...new Set(siguen.map(m => m.dataset.ia))].filter(ia => iasActivas().includes(ia));
+  if (ias.length !== 1) return { ias, modo: "libre" };
+  const rol = siguen[0].querySelector(".avatar")?.dataset.rol || "";
+  if (rol === "ejecutor") return { ias: [ias[0], ...quienes().filter(x => x !== ias[0])], modo: "revisar" };
+  return { ias, modo: ["revisor", "consejero", "sintesis"].includes(rol) ? "consejo" : "libre" };
+}
+
 let subidasEnCurso = 0;   // subidas aún en vuelo: «Enviar» espera a que terminen
 async function enviar(soloGuardadas = false) {   // soloGuardadas: salen solo las respuestas a encuestas, sin tocar lo que escribes
   soloGuardadas = soloGuardadas === true;          // (el botón le pasa el evento)
@@ -1147,13 +1191,15 @@ async function enviar(soloGuardadas = false) {   // soloGuardadas: salen solo la
   if (!soloGuardadas) { pendientes = []; $("previas").innerHTML = ""; texto.value = ""; guardarBorrador(); ajustarAltura(); cerrarPaleta(); }
   bloquear(true);
   const salientes = guardadas().map(x => [x, x._guardada]);   // actualizarEncuestas() las suelta al cerrarse: se restauran si el envío falla
+  const tras = propio || adj.length ? null : rondaTrasLimite(salientes.map(([x]) => x));
   const nodo = burbuja("Tú", msg, { imagenes, archivos });
   actualizarEncuestas();
   let guardado = false;
   try {
     fijarConv((await post("/mensaje", { texto: msg, imagenes, archivos, conv: CONV })).conv);
     guardado = true;
-    await turnos(quienes());
+    if (!tras) await turnos(quienes());
+    else if (tras.ias.length) await turnos(tras.ias, tras.modo);
   } catch (e) {
     if (e.status === 404) fijarConv(null);   // se borró desde otra ventana: el próximo mensaje empieza una nueva
     if (!guardado) {   // no llegó al servidor: devolver lo escrito y los adjuntos para no perderlos
@@ -1670,6 +1716,7 @@ function abrirAjustes(ia) {   // `ia`: si viene de un botón de modelo, resalta 
     CASILLAS.forEach(id => { if ($(id)) $(id).checked = !!PERMISOS_GUARDADOS[id]; });
     pintarAvisosPermisos();
   }
+  $("consentimiento_terceros").checked = !!guardado.consentimiento;
   panel.hidden = false;
   actualizarInertDialogos();
   pintarModelos(); pintarRecursos(); cargarModelos(true); refrescarEstado();
@@ -1713,7 +1760,7 @@ const DESC_ES = {
   haiku: "El más rápido, para respuestas cortas",
 };
 let LISTA = { claude: [], gemini: [], codex: [], deepseek: [], aistudio: [] };               // lo que manda /modelos
-let guardado = { claude: "", esfuerzo: "", gemini: "", codex: "", codex_esfuerzo: "", deepseek: "", deepseek_esfuerzo: "", aistudio: "", aistudio_esfuerzo: "", recursos: "normal" };  // lo que hay en config.json
+let guardado = { claude: "", esfuerzo: "", gemini: "", codex: "", codex_esfuerzo: "", deepseek: "", deepseek_esfuerzo: "", aistudio: "", aistudio_esfuerzo: "", recursos: "normal", consentimiento: false };  // lo que hay en config.json
 let servidorNuevo = true;   // false si servidor.py es la versión vieja (no conoce el esfuerzo)
 let elegido = { ...guardado };                                    // lo marcado en el panel (aún sin guardar)
 
@@ -1953,6 +2000,7 @@ function aplicarGuardado(c, delServidor = true) {
     deepseek: c.deepseek_modelo || "", deepseek_esfuerzo: c.deepseek_esfuerzo || "",
     recursos: c.recursos || "normal",
     aistudio: c.aistudio_modelo || "", aistudio_esfuerzo: c.aistudio_esfuerzo || "",
+    consentimiento: c.consentimiento_terceros === true,
   };
   document.dispatchEvent(new CustomEvent("parley:config", { detail: c }));   // lo escuchan skills-fijas.js y apariencia.js
   $("mr-claude").textContent = resumen("claude", guardado);
@@ -1972,6 +2020,7 @@ $("guardar-ajustes").onclick = async () => {
       codex_modelo: e.codex, codex_esfuerzo: e.codex_esfuerzo,
       deepseek_modelo: e.deepseek, deepseek_esfuerzo: e.deepseek_esfuerzo, recursos: elegido.recursos,
       aistudio_modelo: e.aistudio, aistudio_esfuerzo: e.aistudio_esfuerzo,
+      consentimiento_terceros: $("consentimiento_terceros").checked,
       ...Object.fromEntries(CASILLAS.map(id => [id, $(id).checked])),
     });
   } catch (err) {
@@ -1998,6 +2047,7 @@ function cargarModelos(refrescar = false) {
       deepseek_modelo: guardado.deepseek, deepseek_esfuerzo: guardado.deepseek_esfuerzo,
       recursos: guardado.recursos,
       aistudio_modelo: guardado.aistudio, aistudio_esfuerzo: guardado.aistudio_esfuerzo,
+      consentimiento_terceros: guardado.consentimiento,
     }, false);
     if (!panel.hidden) pintarModelos();
   }).catch(() => {}).finally(() => { cargandoModelos = false; $("aj-cargando").hidden = true; });

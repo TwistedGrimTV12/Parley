@@ -89,6 +89,7 @@ class BaseDeepSeek(Base):
         servidor.ARCHIVO_CLAVE_DEEPSEEK.write_text(CLAVE_FALSA + "\n")
         servidor.ARCHIVO_CLAVE_DEEPSEEK.chmod(0o600)
         servidor._estado_omniroute = (0.0, False)
+        servidor.guardar_config({"consentimiento_terceros": True})   # M-2: estas pruebas parten con el consentimiento dado
         servidor.USO["deepseek"].update(tokens=0, turnos=0, coste=0.0)
 
     def eventos(self, respuesta):

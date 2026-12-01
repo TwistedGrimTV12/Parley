@@ -13,6 +13,7 @@ Uso:
 """
 import argparse
 import json
+import os
 import re
 import sys
 from datetime import datetime
@@ -27,6 +28,27 @@ RE_RUIDO = re.compile(r"^\s*<(local-command|command-name|command-message|system-
                       r"user-prompt-submit-hook|bash-input|bash-stdout|bash-stderr)", re.I)
 MARCA = "importada_de"
 RESUMEN = "This session is being continued from a previous conversation"
+
+
+def _escribir_privado(ruta, texto):
+    """Escribe en <ruta>.tmp con 0600 (POSIX) y lo renombra sobre ruta."""
+    tmp = ruta.with_suffix(".tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        if os.name != "nt":
+            os.fchmod(f.fileno(), 0o600)   # el .tmp pudo existir antes con otro modo
+        f.write(texto)
+    tmp.replace(ruta)
+
+
+def _carpeta_privada(carpeta):
+    """Crea la carpeta con 0700 en POSIX."""
+    carpeta.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if os.name != "nt":
+        try:
+            os.chmod(carpeta, 0o700)
+        except OSError:
+            pass
 
 
 def texto_de(contenido):
@@ -126,12 +148,10 @@ def main():
             id_ = str(int(id_) + 1)
         print(f"{'[simulado] ' if a.simular else ''}{archivo.stem[:8]}  {len(mensajes):4d} mensajes  {titulo_de(mensajes)}")
         if not a.simular:
-            DESTINO.mkdir(parents=True, exist_ok=True)
+            _carpeta_privada(DESTINO)
             datos = {"id": id_, "titulo": titulo_de(mensajes), "creada": ini, "actualizada": fin,
                      "mensajes": mensajes, MARCA: archivo.stem}
-            tmp = DESTINO / f"{id_}.tmp"
-            tmp.write_text(json.dumps(datos, ensure_ascii=False), encoding="utf-8")
-            tmp.replace(DESTINO / f"{id_}.json")
+            _escribir_privado(DESTINO / f"{id_}.json", json.dumps(datos, ensure_ascii=False))
         nuevas += 1
     print(f"\nImportadas: {nuevas} · ya estaban: {saltadas} · sin conversación útil: {vacias}")
 

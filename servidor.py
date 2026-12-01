@@ -54,6 +54,7 @@ TRABAJO = Path(os.environ.get("CHAT_IAS_TRABAJO") or Path.home() / "proyectos" /
 ADJUNTOS = TRABAJO / "adjuntos"                            # dentro de la carpeta de trabajo: las IAs pueden abrirlos
 ARCHIVO_CONFIG = CARPETA / "config.json"
 TIEMPO_MAXIMO = 600          # segundos que esperamos a cada IA
+MAX_CONTINUACIONES_TIEMPO = 3  # continuaciones automáticas tras agotar el tiempo; luego pregunta al usuario
 # Caracteres de historial que se envían en cada turno (más = más tokens). agy recibe todo el prompt como
 # un solo argumento y Linux no acepta argumentos de más de 128 KiB: 15 000 caracteres quedan muy por debajo.
 MAX_HISTORIAL = 15000
@@ -95,6 +96,51 @@ def _escribir_privado(ruta, texto, exclusivo=False):
         f.write(texto)
         f.flush()
         os.fsync(f.fileno())
+
+
+def _escribir_privado_atomico(destino, texto):
+    """Escribe en <destino>.tmp con 0600 y lo renombra sobre destino (nunca queda un archivo abierto a otros)."""
+    tmp = destino.with_suffix(".tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        if os.name != "nt":
+            os.fchmod(f.fileno(), 0o600)   # el .tmp pudo existir antes con otro modo
+        f.write(texto)
+    tmp.replace(destino)
+
+
+def _carpeta_privada(carpeta):
+    """Crea la carpeta (si falta) con 0700 en POSIX."""
+    carpeta.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if os.name != "nt":
+        try:
+            os.chmod(carpeta, 0o700)
+        except OSError:
+            pass
+
+
+def endurecer_permisos_existentes():
+    """Al arrancar: config.json, uso.json y los archivos de conversaciones/ y adjuntos/ a 0600, y esas
+    carpetas a 0700, si ya existían más abiertos. Sin efecto en Windows. Un fallo se registra y se sigue."""
+    if os.name == "nt":
+        return
+    def ajustar(ruta, modo):
+        try:
+            if ruta.exists() and not ruta.is_symlink():
+                os.chmod(ruta, modo)
+        except OSError as e:
+            print(f"Aviso: no pude ajustar permisos de {ruta}: {e}", file=sys.stderr)
+    for archivo in (ARCHIVO_CONFIG, ARCHIVO_USO, ESTADO / "servidor.log", ESTADO / "servidor.pid"):
+        ajustar(archivo, 0o600)
+    for carpeta in (carpeta_conversaciones(), ADJUNTOS):
+        ajustar(carpeta, 0o700)
+        try:
+            hijos = [h for h in carpeta.iterdir() if h.is_file() and not h.is_symlink()] if carpeta.is_dir() else []
+        except OSError as e:
+            print(f"Aviso: no pude listar {carpeta}: {e}", file=sys.stderr)
+            hijos = []
+        for h in hijos:
+            ajustar(h, 0o600)
 
 
 def leer_secreto_acceso(estado=None):
@@ -186,6 +232,7 @@ CONFIG_INICIAL = {
     "recursos": recursos.PERFIL_DEFECTO,   # ligero / normal / sin_limites: cuánto se cuida la RAM y la CPU (ver recursos.py)
     "skills_fijas": [],          # nombres de skills activas en todos los mensajes (global, no por conversación)
     "idioma_ias": "",            # "" = responden en el idioma en que les escribes; "en" = piden responder en inglés
+    "consentimiento_terceros": False,   # True = aceptas enviar el texto de la conversación a proveedores externos (OpenRouter/Google vía OmniRoute). Permiso POR SESIÓN: no se guarda en config.json (ver CLAVES_PERMISOS)
 }
 MAX_SKILLS_FIJAS = 8             # más haría el prompt largo y las skills se pisarían entre sí
 IDIOMAS_IAS = ("", "en")
@@ -195,7 +242,7 @@ IDIOMAS_IAS = ("", "en")
 # no aísla procesos que ya tengan acceso amplio al programa o a la API local.
 CLAVES_PERMISOS = frozenset(("claude_puede_editar", "gemini_puede_editar",
                             "codex_puede_editar", "acceso_pc", "sin_permisos",
-                            "windows_permitir_shell"))
+                            "windows_permitir_shell", "consentimiento_terceros"))
 PERMISOS_SESION = {k: CONFIG_INICIAL[k] for k in CLAVES_PERMISOS}
 
 # Uso acumulado + límites que informa Claude Code (no existen para agy ni codex). Se guarda en uso.json para
@@ -237,9 +284,7 @@ def cargar_uso():
 def guardar_uso():
     """Escribe uso.json (con candado_uso tomado). Un fallo de disco no debe romper el chat."""
     try:
-        tmp = ARCHIVO_USO.with_suffix(".tmp")
-        tmp.write_text(json.dumps(USO, indent=2), encoding="utf-8")
-        tmp.replace(ARCHIVO_USO)
+        _escribir_privado_atomico(ARCHIVO_USO, json.dumps(USO, indent=2))
     except OSError:
         pass
 
@@ -422,7 +467,7 @@ def guardar(conv, tocar=True):
         return
     try:
         destino = carpeta_conversaciones()
-        destino.mkdir(parents=True, exist_ok=True)
+        _carpeta_privada(destino)
         actualizada = time.time()
         if not tocar:
             antes = leer_conversacion(conv["id"]) or {}
@@ -430,9 +475,7 @@ def guardar(conv, tocar=True):
         datos = {"id": conv["id"], "titulo": conv.get("titulo_fijo") or titulo_de(conv["mensajes"]),
                  "creada": conv["creada"], "actualizada": actualizada, "mensajes": conv["mensajes"],
                  **{k: conv[k] for k in EXTRA if conv.get(k)}}
-        tmp = destino / f"{conv['id']}.tmp"
-        tmp.write_text(json.dumps(datos, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(destino / f"{conv['id']}.json")
+        _escribir_privado_atomico(destino / f"{conv['id']}.json", json.dumps(datos, ensure_ascii=False))
     except OSError:
         pass
 
@@ -617,6 +660,39 @@ ESFUERZOS_AISTUDIO = ("", "none", "minimal", "low")
 RE_MODELO = re.compile(r"^(?:[\w.:/\[\]][\w.\-:/\[\]]{0,99})?$")
 
 
+# Filtro de secretos: lo que se manda a proveedores externos (solo texto) pasa por aquí.
+# Cubre formatos de clave conocidos; no es una garantía de que no se cuele nada.
+SECRETO_OCULTO = "[SECRETO OCULTADO]"
+RE_SECRETOS = (
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S),   # claves privadas (multilínea)
+    re.compile(r"\bsk-[A-Za-z0-9_-]{20,}"),                 # OpenAI, Anthropic (sk-ant-), OpenRouter (sk-or-v1-)
+    re.compile(r"\bAIza[0-9A-Za-z_-]{35}"),                 # Google
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36}"),             # tokens de GitHub
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{22,}"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}"),                      # AWS
+    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}"),          # Slack
+    re.compile(r"(?i:\bBearer)[ \t]+[A-Za-z0-9._~+/=-]{20,}"),     # cabeceras Authorization (sin cruzar líneas)
+)
+
+
+def redactar_secretos(texto, extra=()):
+    """Sustituye por [SECRETO OCULTADO] los patrones de claves y tokens conocidos y, además, los valores
+    exactos de `extra` (secretos sin prefijo reconocible); se ignoran los vacíos y los de menos de 8 caracteres."""
+    for valor in extra:
+        if valor and len(valor) >= 8:
+            texto = texto.replace(valor, SECRETO_OCULTO)
+    for patron in RE_SECRETOS:
+        texto = patron.sub(SECRETO_OCULTO, texto)
+    return texto
+
+
+class PermisoRetirado(Exception):
+    """El usuario retiró el consentimiento mientras se preparaba el envío a un proveedor externo."""
+
+
+MENSAJE_PERMISO_RETIRADO = "Permiso retirado: no se envió la conversación a un proveedor externo."
+
+
 def validar_config(nueva):
     """Devuelve un texto con el problema, o None si todo está bien."""
     if not isinstance(nueva, dict):
@@ -666,10 +742,8 @@ def guardar_config(nueva):
         for clave in CONFIG_INICIAL:
             if clave in nueva:
                 config[clave] = nueva[clave]
-        tmp = ARCHIVO_CONFIG.with_suffix(".tmp")
         persistente = {k: v for k, v in config.items() if k not in CLAVES_PERMISOS}
-        tmp.write_text(json.dumps(persistente, indent=2, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(ARCHIVO_CONFIG)
+        _escribir_privado_atomico(ARCHIVO_CONFIG, json.dumps(persistente, indent=2, ensure_ascii=False))
         PERMISOS_SESION = {k: config[k] for k in CLAVES_PERMISOS}
     return config
 
@@ -780,7 +854,53 @@ def texto_de_rol(rol, otros, solo_texto=False):
     return ""
 
 
-def armar_prompt(quien, config, mensajes, proyecto=None, rol=None, equipo=None):
+def agentes_claude_instalados():
+    """Nombres (en minúsculas) de los subagentes de usuario de Claude Code que existen en ~/.claude/agents/."""
+    try:
+        return {p.stem.lower() for p in (HOME / ".claude" / "agents").glob("*.md")}
+    except OSError:
+        return set()
+
+
+def pauta_subagentes_claude(quien, config, rol=None):
+    """Pauta para que Claude delegue en sus subagentes de Claude Code.
+    Los de lectura (`Explore`, `security-reviewer`, `investigator`) se ofrecen en cualquier ronda; los que escriben
+    (`implementer`, `tester`) solo si Claude puede editar en esta ronda. Claude Code ya los carga solo
+    (--setting-sources user): aquí solo se le dice cuándo usarlos. Solo se nombran los que existen en esta máquina."""
+    if quien != "Claude":
+        return ""
+    instalados = agentes_claude_instalados()
+    puede_editar = rol not in ROLES_SOLO_LECTURA and bool(config.get("sin_permisos") or config.get("claude_puede_editar"))
+    lineas = []
+    if "explore" in instalados:
+        lineas.append("- `Explore` (Haiku, solo lectura): para buscar y leer muchos archivos y que te devuelva solo las "
+                      "conclusiones, sin llenar tu contexto.")
+    if "investigator" in instalados:
+        lineas.append("- `investigator` (Sonnet, solo lectura): para buscar la causa de un error o de un comportamiento "
+                      "raro sin arreglarlo, antes de proponer un arreglo.")
+    if "security-reviewer" in instalados:
+        lineas.append("- `security-reviewer` (Sonnet, solo lectura): para revisar riesgos de seguridad de un cambio o de "
+                      "un módulo antes de darlo por bueno; marca lo confirmado y lo que solo es posible.")
+    if "implementer" in instalados and puede_editar:
+        lineas.append("- `implementer` (Sonnet): para escribir código cuando el plan ya esté decidido por ti; dale "
+                      "instrucciones concretas (qué archivos y qué cambio).")
+    if "tester" in instalados and puede_editar:
+        lineas.append("- `tester` (Sonnet): para escribir pruebas de lo que acabas de cambiar o de un módulo; si puede "
+                      "ejecutarlas, reporta el resultado real, y si no puede, lo dirá.")
+    if not lineas:
+        return ""
+    regla = ("Regla: si para responder tendrías que leer más de 5 archivos o recorrer una carpeta entera, lánzalo con "
+             "`Explore` en lugar de leerlos tú; lo que cabe en uno o dos archivos hazlo tú. "
+             if "explore" in instalados else
+             "Regla: lo que cabe en uno o dos archivos hazlo tú; delega solo el trabajo grande o especializado. ")
+    return ("Subagentes de Claude Code que puedes lanzar con la herramienta `Agent` (en algunas versiones se llama `Task`) "
+            "indicando su nombre en subagent_type:\n" + "\n".join(lineas) + "\n" + regla +
+            "Lánzalos de uno en uno. "
+            "Sigues siendo tú quien responde al usuario: revisa lo que te devuelvan, no afirmes que algo está probado "
+            "si el subagente no lo probó, y di en una línea qué delegaste.\n")
+
+
+def armar_prompt(quien, config, mensajes, proyecto=None, rol=None, equipo=None, continuacion=None):
     """`equipo`: participantes de esta ronda, incluso uno solo, en orden de intervención.
     Sin selección explícita se conserva el contexto general del chat."""
     solo_texto = quien in SOLO_TEXTO     # sin herramientas: no ve archivos, ni skills, ni imágenes
@@ -871,7 +991,7 @@ def armar_prompt(quien, config, mensajes, proyecto=None, rol=None, equipo=None):
     else:
         pauta = recursos.pauta_para_ia(config.get("recursos"), recursos.memoria_disponible_mb())
         entorno = (f"Trabajan en la carpeta {TRABAJO}: puedes leer, crear y editar archivos ahí.\n"
-                   f"{acceso}{contexto_proyecto(proyecto)}{skills}{pauta}")
+                   f"{acceso}{contexto_proyecto(proyecto)}{skills}{pauta_subagentes_claude(quien, config, rol)}{pauta}")
     if config.get("idioma_ias") == "en":
         entorno += "Idioma: el usuario prefiere English. Responde en inglés, salvo que te pida expresamente otro idioma.\n"
     de_texto = [x + (" (modelo variable)" if x == NOMBRE_OPENROUTER else "") for x in otros if x in SOLO_TEXTO]
@@ -918,7 +1038,14 @@ def armar_prompt(quien, config, mensajes, proyecto=None, rol=None, equipo=None):
         f"- La única conversación válida es la de abajo. Si te llega contexto de otras conversaciones o "
         f"sesiones (memorias, resúmenes, observaciones de plugins), ignóralo.\n\n"
         f"--- Conversación ---\n{texto}\n--- Fin ---\n\n"
-        f"Tu respuesta como {quien}:"
+        + (
+            f"Tu turno anterior se cortó al llegar al límite de {int(TIEMPO_MAXIMO // 60)} minutos "
+            f"(continuación automática {continuacion[0]} de {continuacion[1]}). Lo que ya escribiste arriba y los "
+            f"archivos que modificaste quedaron guardados. Continúa exactamente desde donde te quedaste sin repetir "
+            f"lo ya hecho.\n\n"
+            if continuacion else ""
+        )
+        + f"Tu respuesta como {quien}:"
     )
 
 
@@ -964,7 +1091,7 @@ def correr(comando, entrada, enviar, interpretar_linea, avisos=None, marcha=None
     """Lanza el proceso y va pasando cada línea de salida a interpretar_linea.
     Si se pasa la lista avisos, se le agrega lo que el programa escribió en stderr aunque terminara bien.
     Con `ia` ("claude", "gemini", "codex") el proceso corre aislado por el sistema operativo (ver aislar)."""
-    TRABAJO.mkdir(parents=True, exist_ok=True)
+    _carpeta_privada(TRABAJO)
     config = leer_config()
     perfil_rec = config.get("recursos")
     try:
@@ -988,6 +1115,8 @@ def correr(comando, entrada, enviar, interpretar_linea, avisos=None, marcha=None
             return f"No pude abrir el programa: {e}"
         procesos.vincular_job_windows(proc)
         marcha = marcha if marcha is not None else {}
+        marcha["t_lanzado"] = time.monotonic()                 # medición local (ver registrar_rendimiento)
+        marcha["entrada_caracteres"] = len(entrada) if isinstance(entrada, str) else 0
         with candado_proc:
             marcha["proc"] = proc
             if marcha.get("detenido"):   # ⏹ llegó justo antes de que existiera el proceso
@@ -1001,13 +1130,24 @@ def correr(comando, entrada, enviar, interpretar_linea, avisos=None, marcha=None
             if entrada is not None:
                 proc.stdin.write(entrada)
                 proc.stdin.close()
+            marcha["procesado_s"] = 0.0
+            marcha["lineas_salida"] = 0
             for linea in proc.stdout:
-                interpretar_linea(linea)
+                t_linea = time.monotonic()
+                if "t_primera_linea" not in marcha:
+                    marcha["t_primera_linea"] = t_linea
+                try:
+                    interpretar_linea(linea)
+                finally:
+                    # Tiempo transcurrido del callback, incluido el envío; no mide CPU.
+                    marcha["procesado_s"] += time.monotonic() - t_linea
+                    marcha["lineas_salida"] += 1
             proc.wait()
         except BrokenPipeError:   # se paró antes de leer todo el prompt
             proc.wait()
         finally:
             vigilante.cancel()
+            marcha["codigo_salida"] = proc.returncode
             procesos._cerrar_job_windows(proc)
             for tubo in (proc.stdin, proc.stdout):   # el servidor vive horas: no dejar descriptores abiertos
                 if tubo:
@@ -1025,6 +1165,50 @@ def correr(comando, entrada, enviar, interpretar_linea, avisos=None, marcha=None
             detalle = errores.read().strip()[-600:]
             return detalle or f"terminó con código {proc.returncode} (¿se pasó del tiempo límite?)"
     return None
+
+
+RENDIMIENTO_MAX_BYTES = 1_000_000
+candado_rendimiento = threading.Lock()
+
+
+def registrar_rendimiento(registro):
+    """Añade una línea JSON a <estado>/rendimiento.jsonl con los tiempos de un intento (sin texto del chat ni
+    del prompt: solo números y un código de error corto). Es local, no hace llamadas y nunca rompe un turno.
+    Al pasar de 1 MB se conserva solo el archivo anterior (rendimiento.1.jsonl)."""
+    try:
+        ruta = ESTADO / "rendimiento.jsonl"
+        with candado_rendimiento:
+            ESTADO.mkdir(parents=True, exist_ok=True)
+            if ruta.exists() and ruta.stat().st_size > RENDIMIENTO_MAX_BYTES:
+                os.replace(ruta, ESTADO / "rendimiento.1.jsonl")
+            nuevo = not ruta.exists()
+            with open(ruta, "a", encoding="utf-8") as f:
+                f.write(json.dumps(registro, ensure_ascii=False, separators=(",", ":")) + "\n")
+            if nuevo and os.name != "nt":
+                os.chmod(ruta, 0o600)
+    except (OSError, TypeError, ValueError):
+        pass
+
+
+def categoria_error(error):
+    """Categoría cerrada (nunca texto libre) para el registro de rendimiento."""
+    if not error:
+        return None
+    e = str(error).lower()
+    for cat, claves in (("permiso_denegado", ("headless mode cannot prompt", "auto-denied")),
+                        ("autenticacion", ("401", "unauthorized", "unauthenticated", "authentication", "autentic", "credencial")),
+                        ("limite_peticiones", ("429", "rate limit")),
+                        ("cuota", ("quota", "cuota")),
+                        ("timeout", ("timeout", "tiempo", "timed out")),
+                        ("no_arranca", ("no pude abrir",)),
+                        ("sin_respuesta", ("sin escribir respuesta", "no output produced"))):
+        if any(c in e for c in claves):
+            return cat
+    return "otro"
+
+
+def _delta(a, b):
+    return round(b - a, 2) if a is not None and b is not None else None
 
 
 CLAUDE_HERRAMIENTAS_SOLO_LECTURA = ("Edit", "Write", "NotebookEdit", "Bash", "PowerShell")
@@ -1174,7 +1358,7 @@ def ajustes_gemini(config, *, solo_lectura=False):
     return json.dumps(ajustes, separators=(",", ":"))
 
 
-def responder_claude(config, enviar, mensajes, marcha=None, proyecto=None, rol=None, equipo=None):
+def responder_claude(config, enviar, mensajes, marcha=None, proyecto=None, rol=None, equipo=None, continuacion=None):
     comando = [CLAUDE, "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
     if config.get("claude_modelo"):
         comando += ["--model", config["claude_modelo"]]
@@ -1266,14 +1450,14 @@ def responder_claude(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
             if ev.get("is_error"):
                 estado["error"] = ev.get("result") or "error desconocido"
 
-    error = correr(comando, armar_prompt("Claude", config, mensajes, proyecto, rol, equipo), enviar, interpretar, marcha=marcha,
+    error = correr(comando, armar_prompt("Claude", config, mensajes, proyecto, rol, equipo, continuacion), enviar, interpretar, marcha=marcha,
                    ia="claude", solo_lectura=solo_lectura)
     if not estado["texto"] and estado["final"]:
         agregar(estado["final"])
     return estado["texto"].strip(), error or estado.get("error"), estado.get("modelo_real")
 
 
-def responder_gemini(config, enviar, mensajes, marcha=None, proyecto=None, rol=None, equipo=None):
+def responder_gemini(config, enviar, mensajes, marcha=None, proyecto=None, rol=None, equipo=None, continuacion=None):
     comando = [AGY]
     if config.get("gemini_modelo"):
         comando += ["--model", config["gemini_modelo"]]
@@ -1299,7 +1483,7 @@ def responder_gemini(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
     # stream-json en entrada y salida: el prompt entra por stdin (evita el límite de 32 KB en Windows)
     # y el texto llega en vivo junto con cada herramienta.
     comando += ["--input-format", "stream-json", "--output-format", "stream-json"]
-    entrada_ndjson = procesos.preparar_stdin_agy(armar_prompt("Gemini", config, mensajes, proyecto, rol, equipo))
+    entrada_ndjson = procesos.preparar_stdin_agy(armar_prompt("Gemini", config, mensajes, proyecto, rol, equipo, continuacion))
     estado = {"texto": "", "linea": "", "a_medias": False, "tras_herramienta": False,
               "final": None, "error": None, "pasos": set()}
     MARCA = "🧩 Skill:"
@@ -1378,7 +1562,7 @@ def responder_gemini(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
     return estado["texto"].strip(), error, None
 
 
-def responder_codex(config, enviar, mensajes, marcha=None, proyecto=None, rol=None, equipo=None):
+def responder_codex(config, enviar, mensajes, marcha=None, proyecto=None, rol=None, equipo=None, continuacion=None):
     """Codex CLI (`codex exec --json`): trabaja en TRABAJO con sandbox según permisos y rol."""
     # M-5: --ignore-user-config ignora ~/.codex/config.toml (MCPs, approval_policy, sandbox_mode y proyectos
     # trusted que cargarían .codex/config.toml del repo) conservando auth.json; --ignore-rules ignora .rules;
@@ -1467,7 +1651,7 @@ def responder_codex(config, enviar, mensajes, marcha=None, proyecto=None, rol=No
             estado["error"] = str(ev["message"])
 
     avisos = []
-    error_proc = correr(comando, armar_prompt("Codex", config, mensajes, proyecto, rol, equipo),
+    error_proc = correr(comando, armar_prompt("Codex", config, mensajes, proyecto, rol, equipo, continuacion),
                         enviar, interpretar, avisos, marcha=marcha, ia="codex", solo_lectura=solo_lectura)
     if estado["razon"] and marcha is not None:
         marcha["razonamiento"] = "\n\n".join(estado["razon"])
@@ -1573,17 +1757,17 @@ def aistudio_conectado(ttl=30.0):
     return conectado
 
 
-def responder_deepseek(config, enviar, mensajes, marcha=None, proyecto=None, rol=None, equipo=None):
+def responder_deepseek(config, enviar, mensajes, marcha=None, proyecto=None, rol=None, equipo=None, continuacion=None):
     """OpenRouter free (slot «deepseek») vía OmniRoute."""
-    return responder_omniroute("deepseek", config, enviar, mensajes, marcha, proyecto, rol, equipo)
+    return responder_omniroute("deepseek", config, enviar, mensajes, marcha, proyecto, rol, equipo, continuacion)
 
 
-def responder_aistudio(config, enviar, mensajes, marcha=None, proyecto=None, rol=None, equipo=None):
+def responder_aistudio(config, enviar, mensajes, marcha=None, proyecto=None, rol=None, equipo=None, continuacion=None):
     """Gemini AI Studio (proveedor «gemini» de OmniRoute)."""
-    return responder_omniroute("aistudio", config, enviar, mensajes, marcha, proyecto, rol, equipo)
+    return responder_omniroute("aistudio", config, enviar, mensajes, marcha, proyecto, rol, equipo, continuacion)
 
 
-def responder_omniroute(ia, config, enviar, mensajes, marcha=None, proyecto=None, rol=None, equipo=None):
+def responder_omniroute(ia, config, enviar, mensajes, marcha=None, proyecto=None, rol=None, equipo=None, continuacion=None):
     """Un colega de solo texto por OmniRoute (API compatible con OpenAI, streaming): no se le dan herramientas.
     El razonamiento, si llega, va aparte (evento «razonamiento»), se guarda en el mensaje y NO se pasa a las otras IAs."""
     marcha = marcha if marcha is not None else {}
@@ -1604,7 +1788,21 @@ def responder_omniroute(ia, config, enviar, mensajes, marcha=None, proyecto=None
             cuerpo["thinking"] = {"type": "enabled"}
             cuerpo["reasoning_effort"] = esfuerzo
     cuerpo["model"] = modelo
-    cuerpo["messages"] = [{"role": "user", "content": armar_prompt(nombre, config, mensajes, proyecto, rol, equipo)}]
+    def consentido():     # se relee del estado actual: el usuario pudo retirar el permiso tras leer `config`
+        return leer_config().get("consentimiento_terceros") is True
+
+    if not consentido():
+        marcha["razonamiento"] = ""
+        return "", MENSAJE_PERMISO_RETIRADO, None
+    # secreto del enlace, token de la pestaña (X-Chat-Token), cookie de sesión y clave de OmniRoute:
+    # pueden aparecer en un curl copiado de DevTools y no llevan prefijo reconocible
+    secretos = tuple(s for s in (SECRETO_ACCESO, CLAVE, cookie_de_sesion()[1], clave) if s and len(s) >= 8)
+    with candado:
+        # se oculta ANTES de recortar el historial: un corte no debe partir una clave y dejarla a medias
+        ocultos = [{**m, "texto": redactar_secretos(m["texto"], secretos)} for m in mensajes]
+    prompt = armar_prompt(nombre, config, ocultos, proyecto, rol, equipo, continuacion)
+    cuerpo["messages"] = [{"role": "user", "content": redactar_secretos(prompt, secretos)}]
+    datos = json.dumps(cuerpo)
     url = urlsplit(DEEPSEEK_URL)
     Conexion = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
     conn = Conexion(url.hostname, url.port, timeout=SIN_DATOS_DEEPSEEK)
@@ -1629,15 +1827,20 @@ def responder_omniroute(ia, config, enviar, mensajes, marcha=None, proyecto=None
                 except OSError:
                     pass
 
+    def cortar_por_tiempo():
+        marcha["tiempo_agotado"] = True
+        cortar()
     with candado_proc:
         marcha["cortar"] = cortar
-    vigilante = threading.Timer(TIEMPO_MAXIMO, cortar)
+    vigilante = threading.Timer(TIEMPO_MAXIMO, cortar_por_tiempo)
     vigilante.start()
     try:
         cabeceras = {"Content-Type": "application/json", "Accept": "text/event-stream"}
         if clave:
             cabeceras["Authorization"] = f"Bearer {clave}"
-        conn.request("POST", url.path.rstrip("/") + "/chat/completions", json.dumps(cuerpo), cabeceras)
+        if not consentido():       # última comprobación, inmediatamente antes de enviar
+            raise PermisoRetirado()
+        conn.request("POST", url.path.rstrip("/") + "/chat/completions", datos, cabeceras)
         sock_activo[0] = getattr(conn, "sock", None)
         resp = conn.getresponse()
         sock_activo[0] = getattr(getattr(getattr(resp, "fp", None), "raw", None), "_sock", None) or sock_activo[0]
@@ -1673,6 +1876,8 @@ def responder_omniroute(ia, config, enviar, mensajes, marcha=None, proyecto=None
                 if isinstance(uso, dict):
                     enviar({"t": "uso", "ia": ia, "uso": sumar_uso(
                         ia, uso.get("total_tokens") or 0, coste_deepseek(modelo, uso) if ia == "deepseek" else 0.0)})
+    except PermisoRetirado:
+        error = MENSAJE_PERMISO_RETIRADO
     except socket.timeout:
         error = f"{nombre} dejó de enviar datos y se dio por colgada la respuesta. Reintenta."
     except ConnectionRefusedError:
@@ -1792,14 +1997,21 @@ def imagenes_de(texto):
         try:
             if not imagen_permitida(origen):
                 continue
-            ADJUNTOS.mkdir(parents=True, exist_ok=True)
+            _carpeta_privada(ADJUNTOS)
             nombre = re.sub(r"[^\w.\-]", "_", origen.name)
             destino = ADJUNTOS / nombre
             if destino.resolve() != origen.resolve():
                 if destino.exists() or destino.is_symlink():   # mismo nombre, otra imagen: no pisar la de un mensaje antiguo
                     nombre = f"{int(time.time() * 1000)}_{nombre}"
                     destino = ADJUNTOS / nombre
-                shutil.copyfile(origen, destino)
+                with open(origen, "rb") as fin:
+                    fd = os.open(str(destino), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    try:
+                        with os.fdopen(fd, "wb") as fout:
+                            shutil.copyfileobj(fin, fout)
+                    except OSError:
+                        destino.unlink(missing_ok=True)   # solo la copia a medias que creamos aquí
+                        raise
         except OSError:
             continue
         if nombre not in nombres:
@@ -1860,7 +2072,7 @@ def cuotas_claude():
 def cuotas_gemini():
     if not AGY:
         return {"ok": False, "error": "agy (Antigravity) no está instalado."}
-    TRABAJO.mkdir(parents=True, exist_ok=True)
+    _carpeta_privada(TRABAJO)
     try:
         cmd = procesos.resolver_comando_seguro([AGY, "-p", "/quota", "--mode", "plan", "--settings", GEMINI_AJUSTES_M5])
         cmd = aislamiento.envolver_comando(
@@ -1952,7 +2164,7 @@ RESPALDO_CLAUDE = [{"id": a, "nombre": a.capitalize(), "desc": "alias"} for a in
 def _pedir_modelos_claude():
     """Pregunta a Claude Code qué modelos tiene tu cuenta, con el mismo 'initialize' que usa el Agent SDK.
     No gasta tokens: no se envía ningún mensaje al modelo."""
-    TRABAJO.mkdir(parents=True, exist_ok=True)
+    _carpeta_privada(TRABAJO)
     try:
         cmd = procesos.resolver_comando_seguro([
             CLAUDE, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
@@ -2005,7 +2217,7 @@ def _pedir_modelos_claude():
 
 def _pedir_modelos_gemini():
     """Modelos que ofrece `agy models` en este momento."""
-    TRABAJO.mkdir(parents=True, exist_ok=True)
+    _carpeta_privada(TRABAJO)
     try:
         cmd = procesos.resolver_comando_seguro([AGY, "models"])
         cmd = aislamiento.envolver_comando(
@@ -2101,17 +2313,24 @@ def es_transitorio(error):
     return bool(error) and bool(TRANSITORIO.search(error))
 
 
-def correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None):
+def correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, continuacion=None):
     """Hace hablar a una IA en la conversación y guarda su mensaje. `enviar(evento)` recibe los eventos en vivo
-    (inicio, texto, chip, fin…). Devuelve {"texto", "detenido", "error"}. Una IA a la vez por conversación."""
+    (inicio, texto, chip, fin…). Devuelve {"texto", "detenido", "error", "documentos", "tiempo_agotado"}. Una IA a la vez por conversación."""
     quien = NOMBRES_IA.get(ia, "Gemini")
     id_ = conv["id"]
     chips = []
     contenido = [False]     # ¿la IA ya emitió texto, razonamiento o herramientas en este intento?
 
+    id_turno = secrets.token_hex(4)     # solo local: une los intentos de un mismo turno
+    id_conv = hashlib.sha256(str(id_).encode()).hexdigest()[:8]   # no es el id real de la conversación
+    marcas = {}             # momentos (monotonic) del intento actual: primer evento y primer texto
+
     def enviar_y_anotar(evento):
         if evento.get("t") in ("texto", "razonamiento", "chip"):
             contenido[0] = True
+            marcas.setdefault("primer_evento", time.monotonic())
+            if evento.get("t") == "texto":
+                marcas.setdefault("primer_texto", time.monotonic())
         if evento.get("t") == "chip":
             chips.append({"tipo": evento["tipo"], "v": evento["v"]})
         salida(evento)
@@ -2161,9 +2380,12 @@ def correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None):
                            NOMBRE_AISTUDIO: responder_aistudio}.get(quien, responder_gemini)
                 for intento in range(len(ESPERAS_REINTENTO) + 1):
                     contenido[0] = False
+                    marcas.clear()
                     extra_rol = {"rol": rol} if rol else {}     # solo se pasa con modo: así las IAs de siempre no cambian
                     if equipo:
                         extra_rol["equipo"] = equipo
+                    if continuacion:
+                        extra_rol["continuacion"] = continuacion
                     # Solo claude/agy se ponen en fila: OpenRouter free es una petición HTTP ligera.
                     # La plaza se pide en cada intento (no se retiene mientras se espera el reintento).
                     llegada = time.monotonic()
@@ -2180,7 +2402,35 @@ def correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None):
                         if not plaza:           # ⏹ mientras esperaba: no se lanza nada
                             texto, error, real = "", None, None
                             break
-                        texto, error, real = funcion(config, enviar, conv["mensajes"], marcha, conv.get("proyecto"), **extra_rol)
+                        for k in ("t_primera_linea", "t_lanzado", "codigo_salida", "entrada_caracteres", "tiempo_agotado",
+                                  "procesado_s", "lineas_salida"):
+                            marcha.pop(k, None)     # un reintento no hereda las marcas del anterior
+                        t_plaza = time.monotonic()
+                        texto = error = real = None
+                        try:
+                            texto, error, real = funcion(config, enviar, conv["mensajes"], marcha, conv.get("proyecto"), **extra_rol)
+                        except Exception as exc:
+                            error = exc     # se registra solo la categoría, nunca el mensaje
+                            raise           # conservar la excepción original del proveedor
+                        finally:    # también si el proveedor lanza una excepción: queda el intento registrado
+                            registrar_rendimiento({
+                                "fecha": time.strftime("%Y-%m-%dT%H:%M:%S"), "turno": id_turno, "conv": id_conv,
+                                "ia": ia, "intento": intento + 1,
+                                "cola_s": round(t_plaza - llegada, 2),
+                                "lanzado_a_primera_linea_s": _delta(marcha.get("t_lanzado"), marcha.get("t_primera_linea")),
+                                "hasta_lanzar_s": _delta(t_plaza, marcha.get("t_lanzado")),
+                                "hasta_primer_evento_s": _delta(t_plaza, marcas.get("primer_evento")),
+                                "hasta_primer_texto_s": _delta(t_plaza, marcas.get("primer_texto")),
+                                "total_s": round(time.monotonic() - t_plaza, 2),
+                                "entrada_caracteres": marcha.get("entrada_caracteres"),
+                                "procesado_s": (round(marcha["procesado_s"], 3)
+                                                if "procesado_s" in marcha else None),
+                                "lineas_salida": marcha.get("lineas_salida"),
+                                "codigo_salida": marcha.get("codigo_salida"),
+                                "tiempo_agotado": bool(marcha.get("tiempo_agotado")),
+                                "detenido": bool(marcha.get("detenido")),
+                                "error": categoria_error(error),
+                                "continuacion": continuacion[0] if continuacion else 0})
                     if (not error or texto or contenido[0] or marcha["detenido"] or not es_transitorio(error)
                             or intento >= len(ESPERAS_REINTENTO)):
                         break
@@ -2200,10 +2450,19 @@ def correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None):
         except Exception:      # un fallo al detectar archivos nunca debe perder la respuesta de la IA
             docs = []
         detenido = marcha["detenido"]
+        tiempo_agotado = bool(marcha.get("tiempo_agotado") and not detenido)
         if detenido:
             texto, error = (texto + "\n\n" if texto else "") + "⏹ *Detenido por el usuario.*", None
-        if marcha.get("tiempo_agotado") and not detenido:
-            texto = (texto + "\n\n" if texto else "") + aviso_tiempo_agotado(quien)
+        if tiempo_agotado:
+            max_cont = max(0, int(continuacion[1] if continuacion else MAX_CONTINUACIONES_TIEMPO))
+            if max_cont > 0:
+                num_cont = continuacion[0] if continuacion else 0
+                aviso = (aviso_continuacion_automatica(quien, num_cont + 1, max_cont)
+                         if num_cont < max_cont
+                         else aviso_limite_continuaciones(quien, max_cont))
+            else:
+                aviso = aviso_tiempo_agotado(quien)
+            texto = (texto + "\n\n" if texto else "") + aviso
             error = None        # ya explicado: no mostrar además el «interrupted» crudo del programa
         if error and not texto:
             texto = f"⚠️ {quien} devolvió un error:\n{error}"
@@ -2232,13 +2491,27 @@ def correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None):
             "error": bool(error and texto.startswith("⚠️")), "detenido": detenido, "conv": id_,
             "documentos": docs,
             "segundos": segundos, "tiempos": tiempos})
-    return {"texto": texto, "detenido": detenido, "error": bool(error), "documentos": len(docs)}
+    return {"texto": texto, "detenido": detenido, "error": bool(error), "documentos": len(docs),
+            "tiempo_agotado": tiempo_agotado}
 
 
 def aviso_tiempo_agotado(quien):
     return (f"⏱️ {quien} llegó al límite de {int(TIEMPO_MAXIMO // 60)} minutos y se cortó su turno. "
             f"Lo que hizo en archivos queda guardado, pero la tarea era demasiado grande para un turno: "
             f"pídele un paso más pequeño (por ejemplo, una sola parte) o que continúe desde donde quedó.")
+
+
+def aviso_continuacion_automatica(quien, siguiente, maximo=MAX_CONTINUACIONES_TIEMPO):
+    return (f"⏱️ {quien} llegó al límite de {int(TIEMPO_MAXIMO // 60)} minutos. "
+            f"Continúa automáticamente ({siguiente}/{maximo})…")
+
+
+def aviso_limite_continuaciones(quien, maximo=MAX_CONTINUACIONES_TIEMPO):
+    return (f"⏱️ {quien} llegó al límite de {int(TIEMPO_MAXIMO // 60)} minutos tras {maximo} continuaciones "
+            f"automáticas y se detuvo para evitar gasto excesivo de tokens. Lo que hizo en archivos queda guardado.\n\n"
+            f"❓ ¿Quieres que {quien} siga desde donde se quedó?\n"
+            f"🔘 Sí, continuar — retomar la tarea (hasta {maximo} continuaciones más)\n"
+            f"🔘 Parar aquí — dejarlo en este punto y revisar lo hecho")
 
 
 def tiempos_de(conv):
@@ -2312,17 +2585,49 @@ def ejecutar_ronda(ronda, conv):
             if rol == "revisor" and ronda.modo == "revisar" and not hubo_cambios:
                 ronda.emitir({"t": "omitido", "ia": ia, "motivo": motivo_omision})
                 continue
-            ronda.emitir({"t": "turno", "ia": ia, "n": n, "de": len(ronda.ias), "rol": rol or ""})
-            r = correr_turno(conv, ia, ronda.emitir, al_guardar=ronda.turno_guardado, rol=rol,
-                             equipo=ronda.equipo)
-            if rol == "ejecutor":
-                hubo_cambios = bool(r["documentos"]) or "```" in r["texto"]
-                motivo_omision = "El ejecutor falló." if (not hubo_cambios and r["error"]) else "No hubo cambios que revisar."
-            if r["detenido"] or ronda.parar:
-                motivo = "parada"
+            max_cont = max(0, int(MAX_CONTINUACIONES_TIEMPO))
+            continuacion = 0
+            detener_ronda = False
+            while True:
+                if ronda.parar:
+                    motivo = "parada"
+                    detener_ronda = True
+                    break
+                with ronda.cond:
+                    ronda.desde_turno = len(ronda.eventos)
+                ev_turno = {"t": "turno", "ia": ia, "n": n, "de": len(ronda.ias), "rol": rol or ""}
+                if continuacion:
+                    ev_turno["continuacion"] = continuacion
+                    ev_turno["max_continuaciones"] = max_cont
+                ronda.emitir(ev_turno)
+                extra_cont = {"continuacion": (continuacion, max_cont)} if continuacion else {}
+                r = correr_turno(conv, ia, ronda.emitir, al_guardar=ronda.turno_guardado, rol=rol,
+                                 equipo=ronda.equipo, **extra_cont)
+                if rol == "ejecutor":
+                    hubo_cambios = hubo_cambios or bool(r["documentos"]) or "```" in r["texto"]
+                    motivo_omision = "El ejecutor falló." if (not hubo_cambios and r["error"]) else "No hubo cambios que revisar."
+                if r["detenido"] or ronda.parar:
+                    motivo = "parada"
+                    detener_ronda = True
+                    break
+                if r["texto"].strip().startswith("❓"):
+                    motivo = "pregunta"
+                    detener_ronda = True
+                    break
+                if r.get("tiempo_agotado") and max_cont > 0:
+                    if continuacion < max_cont:
+                        with candado:
+                            existe = conv["id"] in conversaciones
+                        if not existe:
+                            detener_ronda = True
+                            break
+                        continuacion += 1
+                        continue
+                    motivo = "pregunta"
+                    detener_ronda = True
+                    break
                 break
-            if r["texto"].strip().startswith("❓"):
-                motivo = "pregunta"
+            if detener_ronda:
                 break
     except Exception as e:   # no dejar la ronda colgada ni la ventana esperando
         ronda.emitir({"t": "error", "v": f"La ronda falló: {e}"})
@@ -2341,9 +2646,17 @@ def ronda_de(id_):
 
 
 class ErrorPeticion(Exception):
-    def __init__(self, codigo, mensaje):
+    def __init__(self, codigo, mensaje, tipo=None):
         super().__init__(mensaje)
         self.codigo = codigo
+        self.tipo = tipo      # opcional: identificador estable para que la página decida qué hacer (campo «codigo» del JSON)
+
+
+def exigir_consentimiento_terceros(ias):
+    """428 si alguna IA envía la conversación a un proveedor externo y el usuario no lo ha aceptado."""
+    if any(i in IAS_SOLO_TEXTO for i in ias) and leer_config().get("consentimiento_terceros") is not True:
+        raise ErrorPeticion(428, "Antes de usar OpenRouter free o Gemini AI Studio tienes que aceptar que el texto "
+                                 "de la conversación se envíe a un proveedor externo.", tipo="consentimiento_terceros")
 
 
 # Cabeceras de seguridad para todo lo que sirve el chat.
@@ -2377,8 +2690,8 @@ class Manejador(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(cuerpo)
 
-    def _error(self, codigo, mensaje):
-        self._json({"error": mensaje}, codigo)
+    def _error(self, codigo, mensaje, tipo=None):
+        self._json({"error": mensaje, **({"codigo": tipo} if tipo else {})}, codigo)
 
     def _archivo(self, ruta, cuerpo=None):
         if cuerpo is None:
@@ -2476,7 +2789,7 @@ class Manejador(BaseHTTPRequestHandler):
         try:
             self._get()
         except ErrorPeticion as e:
-            self._error(e.codigo, str(e))
+            self._error(e.codigo, str(e), e.tipo)
 
     def _get(self):
         if not self._host_valido():
@@ -2698,7 +3011,7 @@ class Manejador(BaseHTTPRequestHandler):
             else:
                 self._post(ruta, self._leer())
         except ErrorPeticion as e:
-            self._error(e.codigo, str(e))
+            self._error(e.codigo, str(e), e.tipo)
 
     def _subir(self):
         """Adjunto de cualquier tipo: el cuerpo es el archivo tal cual (sin base64) y el nombre va en
@@ -2713,11 +3026,11 @@ class Manejador(BaseHTTPRequestHandler):
             self.close_connection = True     # no leemos el cuerpo: cerramos al terminar
             raise ErrorPeticion(413, f"El archivo pesa más de {MAX_ADJUNTO // 1024 // 1024} MB.")
         original = Path(parse_qs(urlsplit(self.path).query).get("nombre", ["archivo"])[0])
-        ADJUNTOS.mkdir(parents=True, exist_ok=True)
+        _carpeta_privada(ADJUNTOS)
         tmp = ADJUNTOS / f".subiendo-{secrets.token_hex(8)}"
         try:
             cabeza, recibidos = b"", 0
-            with open(tmp, "wb") as f:
+            with os.fdopen(os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600), "wb") as f:
                 while recibidos < largo:
                     trozo = self.rfile.read(min(1 << 20, largo - recibidos))
                     if not trozo:
@@ -2891,6 +3204,7 @@ class Manejador(BaseHTTPRequestHandler):
         ia = datos.get("ia")
         if ia not in IAS_VALIDAS:
             raise ErrorPeticion(400, "La IA no es válida.")
+        exigir_consentimiento_terceros([ia])
         modo = datos.get("modo") or "libre"
         if modo not in MODOS:
             raise ErrorPeticion(400, "El modo no es válido.")
@@ -2933,6 +3247,8 @@ class Manejador(BaseHTTPRequestHandler):
         ias = datos.get("ias")
         if not isinstance(ias, list) or not ias or len(ias) > 6 or not all(i in IAS_VALIDAS for i in ias):
             raise ErrorPeticion(400, "«ias» tiene que ser una lista de claude, gemini, codex, deepseek o aistudio.")
+        if len(set(ias)) != len(ias):
+            raise ErrorPeticion(400, "Cada IA puede aparecer una sola vez en «ias».")
         reintentar = bool(datos.get("reintentar"))
         if reintentar:      # ↻: repite el turno fallido de una IA, sustituyendo su mensaje de error
             with candado:
@@ -2952,6 +3268,7 @@ class Manejador(BaseHTTPRequestHandler):
         elif modo == "revisar" and ias[0] in IAS_SOLO_TEXTO:
             raise ErrorPeticion(400, "Para ejecutar y revisar, elige primero Claude, Gemini o Codex; "
                                     "OpenRouter free y AI Studio no pueden ejecutar cambios.")
+        exigir_consentimiento_terceros(ias)   # tras los errores de petición (400), antes de crear la ronda
         ronda = Ronda(conv["id"], ias, modo)
         if reintentar:
             ronda.roles = [rol_original]  # no recalcular sobre una selección de una sola IA
@@ -3022,7 +3339,8 @@ if __name__ == "__main__":
                 _flujo.reconfigure(encoding="utf-8", errors="replace")
             except Exception:
                 pass
-    TRABAJO.mkdir(parents=True, exist_ok=True)
+    _carpeta_privada(TRABAJO)
+    endurecer_permisos_existentes()
     try:
         servidor = ThreadingHTTPServer(("127.0.0.1", PUERTO), Manejador)
     except OSError as e:

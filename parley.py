@@ -302,7 +302,7 @@ def iniciar() -> int:
     url = f"http://127.0.0.1:{puerto}/"
     estado = _carpeta_estado()
     _asegurar_carpeta_privada(estado)
-    _carpeta_trabajo().mkdir(parents=True, exist_ok=True)
+    _asegurar_carpeta_privada(_carpeta_trabajo())
     pidf = estado / "servidor.pid"
     logf = estado / "servidor.log"
     _secreto_acceso(estado)      # lo crea si falta; el servidor lo lee de acceso.key
@@ -324,6 +324,11 @@ def iniciar() -> int:
     kw = procesos.kwargs_subproceso(extra_flags=extra_flags)
     if not procesos.es_windows() and not logf.exists():
         _escribir_privado(logf, "")
+    if not procesos.es_windows():
+        try:
+            os.chmod(logf, 0o600)
+        except OSError:
+            pass
 
     with open(logf, "a", encoding="utf-8", errors="replace") as log_handle:
         try:

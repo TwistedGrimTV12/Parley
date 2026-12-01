@@ -90,6 +90,8 @@ iniciar() {
   fi
   cd "$RAIZ" || return 1
   # setsid: grupo de procesos propio, para poder apagar luego el servidor y las IAs que haya lanzado.
+  # log y pid privados (0600) sin cambiar el umask del servidor ni de las IAs que lance
+  (umask 077; : >>"$LOG"; : >"$PIDF") && chmod 600 "$LOG" "$PIDF"
   setsid python3 "$RAIZ/servidor.py" >>"$LOG" 2>&1 </dev/null &
   echo $! >"$PIDF"
   i=0
