@@ -91,7 +91,7 @@
       }
 
       <div class="inst-hero-acciones">
-        @if (datos()?.todo_esencial_ok) {
+        @if (datos()?.listo_para_chatear) {
           <button type="button" class="btn-primario" (click)="irAlChat(false)">
             {{ t.botones.irAlChat }}
           </button>
@@ -108,7 +108,7 @@
             {{ t.botones.entrarIgual }}
           </button>
         }
-        @if (datos()?.todo_esencial_ok) {
+        @if (datos()?.listo_para_chatear) {
           <button
             type="button"
             class="btn-secundario"
@@ -190,11 +190,18 @@
         </div>
       </section>
 
-      <section class="inst-bloque">
-        <div class="inst-bloque-cab">
-          <h3>{{ t.secciones.entorno }}</h3>
-          <p>{{ t.secciones.entornoSub }}</p>
-        </div>
+      <details class="inst-bloque inst-entorno-plegable" [open]="!entornoTodoOk()">
+        <summary class="inst-entorno-summary">
+          <div class="inst-bloque-cab">
+            <h3>{{ entornoTodoOk() ? t.secciones.entornoOkResumen : t.secciones.entorno }}</h3>
+            @if (!entornoTodoOk()) {
+              <p>{{ t.secciones.entornoSub }}</p>
+            }
+          </div>
+          @if (entornoTodoOk()) {
+            <span class="badge" data-estado="ok">{{ t.estados.ok }}</span>
+          }
+        </summary>
 
         <div class="inst-grid inst-grid-entorno">
           @for (item of entorno(); track item.id) {
@@ -248,7 +255,7 @@
             </article>
           }
         </div>
-      </section>
+      </details>
     }
   </main>
 </div>

@@ -125,7 +125,7 @@ describe('InstaladorComponent', () => {
   });
 
   it('expande guía con comando copiable y refresca al pulsar Volver a comprobar', async () => {
-    let llamadas = 0;
+    const llamadas: boolean[] = [];
     await TestBed.configureTestingModule({
       imports: [InstaladorComponent],
       providers: [
@@ -133,8 +133,8 @@ describe('InstaladorComponent', () => {
           provide: DiagnosticoService,
           useValue: {
             obtener: async (refrescar: boolean) => {
-              llamadas += 1;
-              return refrescar ? RESPUESTA_LISTA : RESPUESTA_PENDIENTE;
+              llamadas.push(refrescar);
+              return llamadas.length === 1 ? RESPUESTA_PENDIENTE : RESPUESTA_LISTA;
             },
           },
         },
@@ -149,14 +149,44 @@ describe('InstaladorComponent', () => {
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('h2')?.textContent).toContain('Ya puedes chatear');
     expect(el.textContent).toContain('claude auth login');
+    expect(el.querySelector('.btn-primario')?.textContent).toContain('Ir al chat');
 
-    const btn = el.querySelector('.btn-primario') as HTMLButtonElement;
-    expect(btn.textContent).toContain('Volver a comprobar');
-    btn.click();
+    const btn = Array.from(el.querySelectorAll('.inst-hero-acciones button')).find((b) =>
+      b.textContent?.includes('Volver a comprobar'),
+    ) as HTMLButtonElement | undefined;
+    expect(btn).toBeTruthy();
+    btn!.click();
     await fixture.whenStable();
     fixture.detectChanges();
 
-    expect(llamadas).toBe(2);
+    expect(llamadas).toEqual([true, true]);
     expect(el.querySelector('h2')?.textContent).toContain('Todo está listo para empezar');
+  });
+
+  it('muestra Volver a comprobar como acción principal cuando no hay ninguna IA lista', async () => {
+    const sinIAs: DiagnosticoRespuesta = {
+      ...RESPUESTA_PENDIENTE,
+      todo_esencial_ok: false,
+      listo_para_chatear: false,
+    };
+    await TestBed.configureTestingModule({
+      imports: [InstaladorComponent],
+      providers: [
+        {
+          provide: DiagnosticoService,
+          useValue: { obtener: async () => sinIAs },
+        },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(InstaladorComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('h2')?.textContent).toContain('Conecta al menos una IA para empezar');
+    expect(el.querySelector('.btn-primario')?.textContent).toContain('Volver a comprobar');
+    expect(el.querySelector('.inst-hero-acciones')?.textContent).toContain('Entrar al chat de todas formas');
   });
 });

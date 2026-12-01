@@ -281,6 +281,12 @@ def _carpetas_usuario(home: Path, win: bool, env: dict[str, str]) -> list[Path]:
     appdata = env.get("APPDATA")
     if appdata:
         carpetas.append(Path(appdata) / "npm")
+    pf = env.get("ProgramFiles")
+    if pf:
+        carpetas.extend([
+            Path(pf) / "nodejs",
+            Path(pf) / "Git" / "cmd",
+        ])
     return carpetas
 
 
@@ -384,3 +390,71 @@ def resolver_comando_seguro(
 def preparar_stdin_agy(prompt: str) -> str:
     """Empaqueta el prompt en NDJSON para `agy --input-format stream-json --output-format stream-json`."""
     return json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
+
+
+_RE_ENV_WIN = re.compile(r"%([^%]+)%")
+
+
+def _expandir_vars_windows(texto: str, env: dict[str, str] | None = None) -> str:
+    fuente = env if env is not None else os.environ
+    mapa = {k.lower(): v for k, v in fuente.items()}
+    expandido = _RE_ENV_WIN.sub(lambda m: mapa.get(m.group(1).lower(), m.group(0)), texto)
+    return os.path.expandvars(expandido) if sys.platform == "win32" else expandido
+
+
+def _combinar_paths_windows(
+    partes: list[str],
+    actual: str = "",
+    env: dict[str, str] | None = None,
+) -> str:
+    """Une entradas de PATH de Windows expandiendo %VAR% y deduplicando sin distinguir mayúsculas."""
+    vistos: set[str] = set()
+    salida: list[str] = []
+    for bloque in [*partes, actual]:
+        if not bloque:
+            continue
+        expandido = _expandir_vars_windows(bloque, env=env)
+        for trozo in expandido.split(";"):
+            limpio = trozo.strip().strip('"').strip()
+            if not limpio:
+                continue
+            clave = limpio.lower()
+            if clave not in vistos:
+                vistos.add(clave)
+                salida.append(limpio)
+    return ";".join(salida)
+
+
+def refrescar_path_windows(
+    env: dict[str, str] | None = None,
+    *,
+    _leer_registro=None,
+) -> str:
+    """Refresca PATH leyendo HKLM y HKCU del Registro de Windows sin reiniciar el servidor."""
+    objetivo = env if env is not None else os.environ
+    if _leer_registro is None:
+        if sys.platform != "win32":
+            return objetivo.get("PATH", "")
+        import winreg
+
+        valores: list[str] = []
+        claves = (
+            (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+            (winreg.HKEY_CURRENT_USER, r"Environment"),
+        )
+        for raiz, subclave in claves:
+            try:
+                with winreg.OpenKey(raiz, subclave) as k:
+                    val, _ = winreg.QueryValueEx(k, "Path")
+                    if isinstance(val, str) and val:
+                        valores.append(val)
+            except OSError:
+                continue
+    else:
+        valores = [v for v in _leer_registro() if isinstance(v, str) and v]
+
+    actual = objetivo.get("PATH", "")
+    nuevo = _combinar_paths_windows(valores, actual, env=objetivo)
+    if nuevo:
+        objetivo["PATH"] = nuevo
+    return nuevo

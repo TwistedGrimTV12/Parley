@@ -41,13 +41,18 @@ export class InstaladorComponent implements OnInit {
     return lista.filter((c) => !IDS_IAS.has(c.id));
   });
 
+  readonly entornoTodoOk = computed(() => {
+    const lista = this.entorno();
+    return lista.length > 0 && lista.every((c) => c.estado === 'ok');
+  });
+
   readonly pendientes = computed(() => {
     const r = this.datos()?.resumen;
     return r ? r.aviso + r.error : 0;
   });
 
   ngOnInit(): void {
-    void this.cargar(false);
+    void this.cargar(true);
   }
 
   async cargar(refrescar: boolean): Promise<void> {

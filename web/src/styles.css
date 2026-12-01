@@ -507,6 +507,39 @@ a:hover {
   left: -9999px;
 }
 
+.inst-entorno-plegable {
+  background: var(--superficie);
+  border: 1px solid var(--borde);
+  border-radius: var(--radio-md);
+  padding: 12px 16px;
+}
+
+.inst-entorno-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.inst-entorno-summary::-webkit-details-marker {
+  display: none;
+}
+
+.inst-entorno-summary h3::before {
+  content: '▸ ';
+  color: var(--suave);
+}
+
+.inst-entorno-plegable[open] > .inst-entorno-summary h3::before {
+  content: '▾ ';
+}
+
+.inst-entorno-plegable[open] > .inst-entorno-summary {
+  margin-bottom: 12px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .btn-primario,
   .btn-secundario {

@@ -339,6 +339,7 @@ function burbuja(autor, contenido = "", { modelo = "", chips = [], imagenes = []
   (archivos || []).forEach(n => im.append(enlaceArchivo(n)));
   const ponerDocumentos = lista => window.ponerDocumentosEn(docs, lista);
   ponerDocumentos(documentos);
+  $("bienvenida-chat")?.remove();
   chat.append(div); actualizarReintentos(); bajar(true);
   return {
     div, chips: ch, modelo: m, poner, ponerImagenes, ponerDocumentos, ponerDuracion, volcar,
@@ -504,6 +505,7 @@ const sinContestar = () => encuestas().filter(x => !x._cerrada && !x._guardada);
 async function responderPaso(e, valor) {
   if (e._cerrada || e._guardada) return;
   if (subidasEnCurso) { mostrarToast("⏳ Espera a que termine de subirse el archivo y vuelve a enviar.", "aviso"); return; }
+  if (!iasActivas().length) { mostrarToast("Conecta al menos una IA desde el asistente para poder enviar mensajes.", "aviso"); return; }
   e._resp[e._paso] = valor;
   if (e._paso < e._qs.length - 1) { e._paso++; return pintarPaso(e); }
   const qs = e._qs;
@@ -1052,7 +1054,8 @@ async function parar() {
   if (!$("enviar").disabled) $("parar").hidden = true;   // venía de una respuesta de antes de recargar
 }
 
-let codexActivo = false, deepseekActivo = false, aistudioActivo = false, quienTocado = false;
+let claudeActivo = true, geminiActivo = true, codexActivo = false, deepseekActivo = false, aistudioActivo = false, quienTocado = false;
+let rondaEnCurso = false;
 $("quien").addEventListener("change", () => { quienTocado = true; });
 try { const m = localStorage.getItem("modo"); if (m && [...$("modo").options].some(o => o.value === m)) $("modo").value = m; } catch {}
 $("modo").addEventListener("change", () => { try { localStorage.setItem("modo", $("modo").value); } catch {} });
@@ -1098,32 +1101,65 @@ function pintarBotonesExtras() {
     if (sp) sp.textContent = cfg.activo ? cfg.textoActivo() : cfg.textoInactivo;
   }
 }
-function aplicarEstadoIAs(codex, ds, as) {
+function aplicarEstadoIAs(codex, ds, as, claude = true, gemini = true) {
+  claudeActivo = !!claude;
+  geminiActivo = !!gemini;
   codexActivo = !!codex;
   deepseekActivo = !!ds;
   aistudioActivo = !!as;
   const sub = $("subtitulo");
   if (sub) {
-    const nombres = ["Tú", "Claude", "Gemini", ...(codexActivo ? ["Codex"] : []), ...(deepseekActivo ? ["OpenRouter free"] : []), ...(aistudioActivo ? ["Gemini AI Studio"] : [])];
-    sub.textContent = nombres.join(" + ");
+    const nombres = [
+      "Tú",
+      ...(claudeActivo ? ["Claude"] : []),
+      ...(geminiActivo ? ["Gemini"] : []),
+      ...(codexActivo ? ["Codex"] : []),
+      ...(deepseekActivo ? ["OpenRouter free"] : []),
+      ...(aistudioActivo ? ["Gemini AI Studio"] : []),
+    ];
+    sub.textContent = nombres.length === 1 ? "Tú · Sin IAs conectadas" : nombres.join(" + ");
   }
   const q = $("quien");
   const opTodos = q.querySelector('option[value="todos"]');
+  const opAmbos = q.querySelector('option[value="ambos"]');
+  const opClaude = q.querySelector('option[value="claude"]');
+  const opGemini = q.querySelector('option[value="gemini"]');
   const opCodex = q.querySelector('option[value="codex"]');
   const opDs = q.querySelector('option[value="deepseek"]');
   const opAs = q.querySelector('option[value="aistudio"]');
+  const activas = iasActivas();
   const extras = (codexActivo ? 1 : 0) + (deepseekActivo ? 1 : 0) + (aistudioActivo ? 1 : 0);
-  opTodos.hidden = extras === 0; opTodos.disabled = extras === 0;
-  opTodos.textContent = extras === 3 ? "Responden los cinco" : extras === 2 ? "Responden los cuatro" : "Responden los tres";
+  opTodos.hidden = activas.length < 3; opTodos.disabled = activas.length < 3;
+  opTodos.textContent = activas.length === 5 ? "Responden los cinco" : activas.length === 4 ? "Responden los cuatro" : "Responden los tres";
+  if (opClaude) { opClaude.hidden = !claudeActivo; opClaude.disabled = !claudeActivo; }
+  if (opGemini) { opGemini.hidden = !geminiActivo; opGemini.disabled = !geminiActivo; }
+  if (opAmbos) {
+    opAmbos.hidden = !(claudeActivo && geminiActivo);
+    opAmbos.disabled = !(claudeActivo && geminiActivo);
+    opAmbos.textContent = extras > 0 ? "Claude y Gemini" : "Responden los dos";
+  }
   if (opCodex) { opCodex.hidden = !codexActivo; opCodex.disabled = !codexActivo; }
   opDs.hidden = !deepseekActivo; opDs.disabled = !deepseekActivo;
   if (opAs) { opAs.hidden = !aistudioActivo; opAs.disabled = !aistudioActivo; }
-  q.querySelector('option[value="ambos"]').textContent = extras > 0 ? "Claude y Gemini" : "Responden los dos";
-  if (extras > 0 && !quienTocado && q.value === "ambos") q.value = "todos";
-  if ((extras === 0 && q.value === "todos") || (!codexActivo && q.value === "codex") || (!deepseekActivo && q.value === "deepseek") || (!aistudioActivo && q.value === "aistudio")) {
-    q.value = "ambos";
+  if (claudeActivo && geminiActivo && extras > 0 && !quienTocado && q.value === "ambos") q.value = "todos";
+  const opActual = [...q.options].find(o => o.value === q.value);
+  if (!opActual || opActual.hidden || opActual.disabled) {
+    if (claudeActivo && geminiActivo) q.value = "ambos";
+    else if (activas.length === 1) q.value = activas[0];
+    else if (activas.length >= 3) q.value = "todos";
+    else if (activas.length === 2) q.value = "seleccion";
+    else q.value = "";
   }
   document.dispatchEvent(new Event("parley:quien"));   // quien-chips.js vuelve a dibujar los botones
+  for (const [ia, activo, msg] of [
+    ["claude", claudeActivo, "Claude Code no encontrado en el equipo · instálalo desde el asistente"],
+    ["gemini", geminiActivo, "Antigravity (Gemini) no encontrado en el equipo · instálalo desde el asistente"],
+  ]) {
+    const mr = document.querySelector(`.modelo-rapido[data-ia="${ia}"]`);
+    if (!mr) continue;
+    mr.classList.toggle("inactivo", !activo);
+    mr.title = activo ? (ia === "claude" ? "Cambiar el modelo de Claude" : "Cambiar el modelo de Gemini") : msg;
+  }
   pintarBotonesExtras();
   const avisoCodex = $("codex-sin-bin");
   if (avisoCodex) avisoCodex.hidden = codexActivo;
@@ -1137,26 +1173,137 @@ function aplicarEstadoIAs(codex, ds, as) {
       : 'OmniRoute no responde en <code>http://127.0.0.1:20128</code>. Arranca OmniRoute para usar Gemini AI Studio.';
   }
   actualizarVisibilidadUsosExtras();
+  actualizarEstadoSinIAs();
+  pintarBienvenidaChat();
 }
 
 // ---------- acciones ----------
 const botones = ["enviar", "debatir", "reiniciar", "adjuntar", "historial-btn"].map($);
+function actualizarEstadoSinIAs() {
+  const sinIAs = iasActivas().length === 0;
+  if (!rondaEnCurso) {
+    $("enviar").disabled = sinIAs;
+    $("debatir").disabled = sinIAs;
+    $("adjuntar").disabled = sinIAs;
+    texto.disabled = sinIAs;
+    texto.placeholder = sinIAs
+      ? "Conecta al menos una IA en el asistente para empezar a chatear…"
+      : "Escribe tu mensaje…  (/ skills · Enter envía · Shift+Enter nueva línea)";
+  }
+}
+const PROMPTS_BIENVENIDA = [
+  {
+    titulo: "Comparar opciones",
+    texto: "Ayúdenme a decidir: quiero organizar un viaje de 4 días con presupuesto ajustado. Denme pros, contras y un plan concreto.",
+  },
+  {
+    titulo: "Plan paso a paso",
+    texto: "Necesito un plan paso a paso para lanzar un proyecto personal este mes. Una IA propone el plan y la otra señala riesgos o mejoras.",
+  },
+  {
+    titulo: "Mejorar un texto",
+    texto: "Quiero mejorar un correo importante para un cliente. Les voy a pegar mi borrador y quiero dos propuestas claras.",
+  },
+];
+function pintarBienvenidaChat() {
+  if (CONV || chat.querySelector(".msg")) {
+    $("bienvenida-chat")?.remove();
+    return;
+  }
+  $("bienvenida-chat")?.remove();
+  const sec = document.createElement("section");
+  sec.id = "bienvenida-chat";
+  sec.className = "bienvenida-chat";
+  sec.setAttribute("aria-label", "Bienvenida");
+  const sinIAs = iasActivas().length === 0;
+  const h2 = document.createElement("h2");
+  const sub = document.createElement("p");
+  sub.className = "bienv-sub";
+  sec.append(h2, sub);
+  if (sinIAs) {
+    h2.textContent = "Bienvenido a Parley";
+    sub.textContent = "Parley junta tus IAs (Claude, Gemini, ChatGPT/Codex) en un mismo chat para que opinen, revisen y trabajen juntas.";
+    const demo = document.createElement("div");
+    demo.className = "bienv-demo";
+    const etq = document.createElement("div");
+    etq.className = "bienv-demo-etq";
+    etq.textContent = "Ejemplo de cómo trabajan juntas";
+    demo.append(etq);
+    for (const [quien, clase, msg] of [
+      ["Tú", "tu", "¿Lanzarías mi tienda en Shopify o en WooCommerce?"],
+      ["Claude", "claude", "Shopify te ahorra mantenimiento si quieres vender esta semana; WooCommerce te da más control si ya usas WordPress."],
+      ["Gemini", "gemini", "Coincido con Claude, y añado algo clave: si pasas de 100 pedidos al mes, compara las comisiones por venta antes de elegir."],
+    ]) {
+      const item = document.createElement("div");
+      item.className = `bienv-demo-msg ${clase}`;
+      const autor = document.createElement("strong");
+      autor.textContent = quien;
+      const cuerpo = document.createElement("span");
+      cuerpo.textContent = msg;
+      item.append(autor, cuerpo);
+      demo.append(item);
+    }
+    const cta = document.createElement("a");
+    cta.className = "bienv-cta";
+    cta.href = "/app/";
+    cta.textContent = "Conectar mi primera IA →";
+    sec.append(demo, cta);
+  } else {
+    h2.textContent = "¿En qué trabajamos hoy?";
+    sub.textContent = "Activa abajo las IAs que quieres en esta ronda, elige cómo colaboran (Libre, Ejecutar y revisar, o Consejo) y escribe tu mensaje.";
+    const lista = document.createElement("div");
+    lista.className = "bienv-prompts";
+    for (const p of PROMPTS_BIENVENIDA) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "bienv-prompt";
+      const t = document.createElement("strong");
+      t.textContent = p.titulo;
+      const d = document.createElement("span");
+      d.textContent = p.texto;
+      btn.append(t, d);
+      btn.onclick = () => {
+        texto.value = p.texto;
+        ajustarAltura();
+        guardarBorrador();
+        texto.focus();
+      };
+      lista.append(btn);
+    }
+    sec.append(lista);
+  }
+  chat.append(sec);
+}
 function bloquear(si, reenviar = true) {
+  rondaEnCurso = !!si;
   botones.forEach(b => b.disabled = si); $("parar").hidden = !si; $("enviar").hidden = si; actualizarReintentos(); pintarGuardadas();
+  if (!si) actualizarEstadoSinIAs();
   // terminó la ronda: salen las respuestas guardadas (salvo si el envío acaba de fallar: no reintentar en bucle)
   if (!si && reenviar) setTimeout(() => intentarEnviarGuardadas(), 0);
 }
 function iasActivas() {
-  return ["claude", "gemini", ...(codexActivo ? ["codex"] : []), ...(deepseekActivo ? ["deepseek"] : []), ...(aistudioActivo ? ["aistudio"] : [])];
+  return [
+    ...(claudeActivo ? ["claude"] : []),
+    ...(geminiActivo ? ["gemini"] : []),
+    ...(codexActivo ? ["codex"] : []),
+    ...(deepseekActivo ? ["deepseek"] : []),
+    ...(aistudioActivo ? ["aistudio"] : []),
+  ];
 }
 function quienes() {
+  const activas = iasActivas();
+  if (!activas.length) return [];
   const v = $("quien").value;
   if (v === "seleccion") {   // combinación elegida con los botones (quien-chips.js), en orden de turno
-    const e = (window.parleyEquipo?.() || []).filter(x => iasActivas().includes(x));
-    if (e.length) return e;
-    return ["claude", "gemini"];
+    const e = (window.parleyEquipo?.() || []).filter(x => activas.includes(x));
+    return e.length ? e : activas.slice();
   }
-  return v === "todos" ? iasActivas() : v === "ambos" ? ["claude", "gemini"] : [v];
+  if (v === "todos") return activas;
+  if (v === "ambos") {
+    const par = ["claude", "gemini"].filter(x => activas.includes(x));
+    return par.length ? par : activas.slice();
+  }
+  return activas.includes(v) ? [v] : activas.slice(0, 1);
 }
 
 function ajustarAltura() { texto.style.height = "auto"; texto.style.height = Math.min(texto.scrollHeight, 220) + "px"; }
@@ -1180,6 +1327,7 @@ let subidasEnCurso = 0;   // subidas aún en vuelo: «Enviar» espera a que term
 async function enviar(soloGuardadas = false) {   // soloGuardadas: salen solo las respuestas a encuestas, sin tocar lo que escribes
   soloGuardadas = soloGuardadas === true;          // (el botón le pasa el evento)
   if (subidasEnCurso) { mostrarToast("⏳ Espera a que termine de subirse el archivo y vuelve a enviar.", "aviso"); return; }
+  if (!iasActivas().length) { mostrarToast("Conecta al menos una IA desde el asistente para poder enviar mensajes.", "aviso"); return; }
   const propio = soloGuardadas ? "" : texto.value.trim();
   const msg = [...guardadas().map(x => x._guardada), propio].filter(Boolean).join("\n\n");
   const adj = soloGuardadas ? [] : pendientes;
@@ -1477,7 +1625,7 @@ $("debatir").onclick = async () => {
 };
 // Nueva conversación: solo en esta ventana. La anterior queda guardada (🕘 Historial) y se crea la nueva
 // con el primer mensaje. Las otras ventanas siguen con la suya.
-$("reiniciar").onclick = () => { if (rondaCtrl) rondaCtrl.abort(); fijarConv(null); window.cerrarPanelDocumentos?.(); chat.innerHTML = ""; pintarGuardadas(); reiniciarTiempos(); texto.focus(); };
+$("reiniciar").onclick = () => { if (rondaCtrl) rondaCtrl.abort(); fijarConv(null); window.cerrarPanelDocumentos?.(); chat.innerHTML = ""; pintarGuardadas(); reiniciarTiempos(); pintarBienvenidaChat(); texto.focus(); };
 
 // ---------- historial de conversaciones (/resume) ----------
 const panelHist = $("panel-historial");
@@ -1596,7 +1744,7 @@ function pintarHistorial() {
 let focoAntesDialogo = null;
 function actualizarInertDialogos() {
   const modalAbierto = !panelHist.hidden || !panel.hidden;
-  [document.querySelector("header"), chat, $("barra-ronda"), document.querySelector("footer"), $("panel-doc"), $("cuotas")]
+  [document.querySelector("header"), $("banner-actualizacion"), chat, $("barra-ronda"), document.querySelector("footer"), $("panel-doc"), $("cuotas")]
     .forEach(el => { if (el) el.inert = modalAbierto; });
 }
 function devolverFocoDialogo(forzarTexto = false) {
@@ -1655,7 +1803,7 @@ async function borrarConversacion(c) {
   if (!confirm(`¿Borrar «${c.titulo}»? No se puede deshacer.`)) return;
   try {
     await post("/borrar-conversacion", { id: c.id });
-    if (c.id === CONV) { fijarConv(null); chat.innerHTML = ""; reiniciarTiempos(); }
+    if (c.id === CONV) { fijarConv(null); chat.innerHTML = ""; reiniciarTiempos(); pintarBienvenidaChat(); }
     CONVERSACIONES = CONVERSACIONES.filter(x => x.id !== c.id); pintarHistorial();
   } catch (e) { alert("No se pudo borrar: " + e.message); }
 }
@@ -1719,7 +1867,7 @@ function abrirAjustes(ia) {   // `ia`: si viene de un botón de modelo, resalta 
   $("consentimiento_terceros").checked = !!guardado.consentimiento;
   panel.hidden = false;
   actualizarInertDialogos();
-  pintarModelos(); pintarRecursos(); cargarModelos(true); refrescarEstado();
+  pintarModelos(); pintarRecursos(); cargarModelos(true); refrescarEstado(); pintarActualizacion();
   $("cerrar-ajustes").focus();
   if (typeof ia === "string") resaltarIA(ia);
 }
@@ -2135,7 +2283,7 @@ function pintarEstado(d) {
       ? "Falta la API key de Google AI Studio en OmniRoute"
       : "OmniRoute no responde en http://127.0.0.1:20128";
   $("estado").innerHTML = `Claude ${ok(d.claude)} · Gemini ${ok(d.gemini)} · Codex <span title="${codexTip}">${ok(d.codex)}</span> · OpenRouter free <span title="${dsTip}">${ok(d.deepseek)}</span> · AI Studio <span title="${asTip}">${ok(d.aistudio)}</span> · ${SKILLS.length} skills`;
-  aplicarEstadoIAs(d.codex, d.deepseek, d.aistudio);
+  aplicarEstadoIAs(d.codex, d.deepseek, d.aistudio, d.claude, d.gemini);
   AISLAMIENTO = d.aislamiento || null;
   CAPACIDADES = d.capacidades || null;
   if (d.config && !PERMISOS_GUARDADOS) {
@@ -2299,14 +2447,15 @@ fetch("/skills", { headers: CLAVE }).then(r => r.json()).then(d => { SKILLS = d.
       omitirInstalador = sessionStorage.getItem("parley_omitir_instalador") === "1";
     } catch {}
     if (!omitirInstalador) {
-      if (!d.claude || !d.gemini) {
+      // Solo mandamos al asistente si no hay NINGUNA IA instalada (quien tiene una sola puede chatear).
+      if (!d.claude && !d.gemini && !d.codex) {
         location.replace("/app/");
         return;
       }
       fetch("/diagnostico", { headers: CLAVE })
         .then(r => r.ok ? r.json() : null)
         .then(diag => {
-          if (diag && diag.todo_esencial_ok === false) location.replace("/app/");
+          if (diag && diag.listo_para_chatear === false) location.replace("/app/");
         })
         .catch(() => {});
     }
@@ -2318,10 +2467,12 @@ fetch("/skills", { headers: CLAVE }).then(r => r.json()).then(d => { SKILLS = d.
     // Ventana nueva: chat vacío. Recarga: vuelve la conversación que tenía esta ventana.
     let guardada = null;
     try { guardada = sessionStorage.getItem("conv"); } catch {}
-    if (guardada) abrirConversacion(guardada).catch(() => fijarConv(null));
+    if (guardada) abrirConversacion(guardada).catch(() => { fijarConv(null); pintarBienvenidaChat(); });
+    else pintarBienvenidaChat();
     try { const b = sessionStorage.getItem("borrador"); if (b && !texto.value) { texto.value = b; ajustarAltura(); } } catch {}
     texto.focus();
     refrescarBarrasReales();
+    comprobarActualizacion({ manual: false });
   });
 
 
@@ -2393,3 +2544,284 @@ document.addEventListener("keydown", e => {
 }, true);
 
 setInterval(refrescarBarrasReales, 5 * 60 * 1000);
+
+// ---- actualizaciones: aviso discreto al abrir (máx. 1 vez/día) + insignia + panel en Ajustes ----
+const ACT_CACHE_KEY = "parley_actualizacion_cache";
+const ACT_OCULTO_KEY = "parley_actualizacion_banner_oculto";
+const ACT_INTERVALO_MS = 24 * 60 * 60 * 1000;
+const ACT_ESPERA_REINICIO_MS = 1000;
+const ACT_POLL_SALUD_MS = 500;
+const ACT_TIMEOUT_REINICIO_MS = 30000;
+
+const trAct = (es, vars) => (window.t ? window.t(es, vars)
+  : (vars ? es.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m)) : es));
+
+let estadoAct = null;
+let comprobandoAct = false;
+let actualizandoAct = false;
+let reinicioAgotado = false;
+let errorAct = "";
+let mensajeProgresoAct = "";
+
+function leerCacheAct() {
+  try {
+    const raw = localStorage.getItem(ACT_CACHE_KEY);
+    if (!raw) return null;
+    const cache = JSON.parse(raw);
+    if (cache && typeof cache.ts === "number" && cache.datos && typeof cache.datos === "object") {
+      return cache;
+    }
+  } catch {}
+  return null;
+}
+function guardarCacheAct(datos) {
+  try { localStorage.setItem(ACT_CACHE_KEY, JSON.stringify({ ts: Date.now(), datos })); } catch {}
+}
+function versionOcultaBanner() {
+  try { return localStorage.getItem(ACT_OCULTO_KEY) || ""; } catch { return ""; }
+}
+function ocultarBannerVersion(version) {
+  try { localStorage.setItem(ACT_OCULTO_KEY, String(version || "")); } catch {}
+}
+function limpiarBannerOculto() {
+  try { localStorage.removeItem(ACT_OCULTO_KEY); } catch {}
+}
+
+async function pedirActualizacion() {
+  const pedir = () => fetch("/actualizacion", { headers: CLAVE });
+  let r = await pedir();
+  if (r.status === 403 && await renovarClave()) r = await pedir();
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || `El servidor respondió ${r.status}`);
+  return d;
+}
+
+function pintarActualizacion() {
+  const hayNueva = Boolean(estadoAct && estadoAct.hay_nueva && estadoAct.ultima);
+  const actual = (estadoAct && estadoAct.actual && estadoAct.actual !== "desconocida") ? estadoAct.actual : "";
+  const ultima = (estadoAct && estadoAct.ultima) || "";
+  const notas = (estadoAct && typeof estadoAct.notas === "string") ? estadoAct.notas.trim() : "";
+
+  const insignia = $("ajustes-insignia");
+  if (insignia) insignia.hidden = !hayNueva;
+  const ajustesBtn = $("ajustes");
+  if (ajustesBtn) {
+    const etq = hayNueva
+      ? trAct("Ajustes — Parley {ultima} disponible", { ultima })
+      : trAct("Ajustes");
+    ajustesBtn.title = etq;
+    ajustesBtn.setAttribute("aria-label", etq);
+  }
+
+  const banner = $("banner-actualizacion");
+  if (banner) {
+    const mostrarBanner = (hayNueva && versionOcultaBanner() !== ultima) || actualizandoAct || reinicioAgotado;
+    banner.hidden = !mostrarBanner;
+
+    const tituloEl = $("act-banner-titulo");
+    if (tituloEl) {
+      tituloEl.textContent = ultima
+        ? trAct("Parley {ultima} disponible", { ultima })
+        : trAct("Actualización de Parley");
+    }
+
+    const estadoEl = $("act-banner-estado");
+    if (estadoEl) {
+      estadoEl.textContent = mensajeProgresoAct
+        ? mensajeProgresoAct
+        : (actual ? trAct("(tienes {actual})", { actual }) : "");
+    }
+
+    const notasEl = $("act-banner-notas");
+    const notasBtn = $("act-banner-notas-btn");
+    if (notasEl && notasBtn) {
+      const hayNotas = Boolean(hayNueva && notas && !actualizandoAct && !reinicioAgotado);
+      notasBtn.hidden = !hayNotas;
+      notasEl.textContent = hayNotas ? notas : "";
+      if (!hayNotas) notasEl.hidden = true;
+      const abiertas = hayNotas && !notasEl.hidden;
+      notasBtn.setAttribute("aria-expanded", String(abiertas));
+      notasBtn.textContent = trAct(abiertas ? "Ocultar novedades" : "Ver novedades");
+    }
+
+    const actBtn = $("act-banner-actualizar");
+    if (actBtn) {
+      actBtn.hidden = reinicioAgotado || !hayNueva;
+      actBtn.disabled = actualizandoAct;
+    }
+
+    const recBtn = $("act-banner-recargar");
+    if (recBtn) recBtn.hidden = !reinicioAgotado;
+
+    const cerrarBtn = $("act-banner-cerrar");
+    if (cerrarBtn) cerrarBtn.disabled = actualizandoAct;
+
+    const errBanner = $("act-banner-error");
+    if (errBanner) {
+      errBanner.hidden = !errorAct;
+      errBanner.textContent = errorAct || "";
+    }
+  }
+
+  const ajEstado = $("act-ajustes-estado");
+  if (ajEstado) {
+    if (mensajeProgresoAct) {
+      ajEstado.textContent = mensajeProgresoAct;
+    } else if (comprobandoAct) {
+      ajEstado.textContent = trAct("Comprobando actualizaciones…");
+    } else if (hayNueva) {
+      ajEstado.textContent = actual
+        ? trAct("Parley {ultima} disponible (tienes {actual}).", { ultima, actual })
+        : trAct("Parley {ultima} disponible.", { ultima });
+    } else if (actual && !errorAct) {
+      ajEstado.textContent = trAct("Tienes la última versión (Parley {actual}).", { actual });
+    } else {
+      ajEstado.textContent = trAct("Comprueba si hay una versión nueva de Parley.");
+    }
+  }
+
+  const ajNotas = $("act-ajustes-notas");
+  if (ajNotas) {
+    const verNotasAj = Boolean(hayNueva && notas);
+    ajNotas.hidden = !verNotasAj;
+    ajNotas.textContent = verNotasAj ? notas : "";
+  }
+
+  const ajErr = $("act-ajustes-error");
+  if (ajErr) {
+    ajErr.hidden = !errorAct;
+    ajErr.textContent = errorAct || "";
+  }
+
+  const buscarBtn = $("act-buscar");
+  if (buscarBtn) buscarBtn.disabled = comprobandoAct || actualizandoAct || reinicioAgotado;
+
+  const ajActBtn = $("act-ajustes-actualizar");
+  if (ajActBtn) {
+    ajActBtn.hidden = !hayNueva || reinicioAgotado;
+    ajActBtn.disabled = actualizandoAct || comprobandoAct;
+  }
+
+  const ajRecBtn = $("act-ajustes-recargar");
+  if (ajRecBtn) ajRecBtn.hidden = !reinicioAgotado;
+}
+
+async function comprobarActualizacion({ manual = false } = {}) {
+  if (actualizandoAct || comprobandoAct) return;
+  if (!manual) {
+    const cache = leerCacheAct();
+    if (cache && (Date.now() - cache.ts) < ACT_INTERVALO_MS) {
+      estadoAct = cache.datos;
+      errorAct = "";
+      pintarActualizacion();
+      return;
+    }
+  }
+  comprobandoAct = true;
+  if (manual) {
+    errorAct = "";
+    pintarActualizacion();
+  }
+  try {
+    const d = await pedirActualizacion();
+    if (d.error) {
+      const actual = (d.actual && d.actual !== "desconocida") ? d.actual : "";
+      if (actual && !estadoAct) {
+        estadoAct = { actual, ultima: "", hay_nueva: false, notas: "" };
+      }
+      if (manual) {
+        errorAct = actual
+          ? trAct("Parley {actual} · No se pudo comprobar: {motivo}", { actual, motivo: d.error })
+          : trAct("No se pudo comprobar: {motivo}", { motivo: d.error });
+      }
+    } else {
+      const datos = {
+        actual: d.actual || "",
+        ultima: d.ultima || "",
+        hay_nueva: Boolean(d.hay_nueva),
+        notas: String(d.notas || ""),
+      };
+      estadoAct = datos;
+      errorAct = "";
+      guardarCacheAct(datos);
+      if (!datos.hay_nueva) limpiarBannerOculto();
+    }
+  } catch (e) {
+    if (manual) {
+      errorAct = trAct("No se pudo comprobar: {motivo}", { motivo: e?.message || "sin conexión" });
+    }
+  } finally {
+    comprobandoAct = false;
+    pintarActualizacion();
+  }
+}
+
+async function esperarReinicioYRecargar() {
+  await new Promise(resolve => setTimeout(resolve, ACT_ESPERA_REINICIO_MS));
+  const inicio = Date.now();
+  while (Date.now() - inicio < ACT_TIMEOUT_REINICIO_MS) {
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const tId = ctrl ? setTimeout(() => ctrl.abort(), 2000) : null;
+    try {
+      const r = await fetch("/salud", { cache: "no-store", signal: ctrl ? ctrl.signal : undefined });
+      if (r.ok) {
+        const d = await r.json().catch(() => null);
+        if (d && d.ok === true) {
+          if (tId) clearTimeout(tId);
+          location.reload();
+          return;
+        }
+      }
+    } catch {
+      // El servidor sigue reiniciándose: reintentar tras una pausa.
+    } finally {
+      if (tId) clearTimeout(tId);
+    }
+    await new Promise(resolve => setTimeout(resolve, ACT_POLL_SALUD_MS));
+  }
+  actualizandoAct = false;
+  reinicioAgotado = true;
+  mensajeProgresoAct = trAct("El reinicio está tardando más de lo normal. Recarga la página o vuelve a abrir Parley.");
+  pintarActualizacion();
+}
+
+async function aplicarActualizacion() {
+  if (actualizandoAct) return;
+  actualizandoAct = true;
+  reinicioAgotado = false;
+  errorAct = "";
+  mensajeProgresoAct = trAct("Descargando y verificando actualización…");
+  pintarActualizacion();
+  try {
+    const res = await post("/actualizar", {});
+    const nuevaVer = res.version || (estadoAct && estadoAct.ultima) || "";
+    estadoAct = { actual: nuevaVer, ultima: nuevaVer, hay_nueva: false, notas: "" };
+    guardarCacheAct(estadoAct);
+    limpiarBannerOculto();
+    mensajeProgresoAct = trAct("Actualizado a Parley {version}. Reiniciando el servidor…", { version: nuevaVer });
+    pintarActualizacion();
+    await esperarReinicioYRecargar();
+  } catch (e) {
+    actualizandoAct = false;
+    mensajeProgresoAct = "";
+    errorAct = trAct("No se pudo actualizar: {motivo}", { motivo: e?.message || "error desconocido" });
+    pintarActualizacion();
+    mostrarToast(errorAct, "error", 7000);
+  }
+}
+
+$("act-banner-notas-btn")?.addEventListener("click", () => {
+  const notasEl = $("act-banner-notas");
+  if (!notasEl) return;
+  notasEl.hidden = !notasEl.hidden;
+  pintarActualizacion();
+});
+$("act-banner-cerrar")?.addEventListener("click", () => {
+  if (estadoAct && estadoAct.ultima) ocultarBannerVersion(estadoAct.ultima);
+  pintarActualizacion();
+});
+$("act-banner-actualizar")?.addEventListener("click", () => { aplicarActualizacion(); });
+$("act-ajustes-actualizar")?.addEventListener("click", () => { aplicarActualizacion(); });
+$("act-buscar")?.addEventListener("click", () => { comprobarActualizacion({ manual: true }); });
+$("act-banner-recargar")?.addEventListener("click", () => { location.reload(); });
+$("act-ajustes-recargar")?.addEventListener("click", () => { location.reload(); });

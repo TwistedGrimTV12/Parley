@@ -66,11 +66,11 @@ CLAVE = secrets.token_urlsafe(32)
 # Secreto de acceso a la página. Vive en <estado>/acceso.key (0600, carpeta 0700): el servidor lo lee de
 # ahí al arrancar (y al reiniciarse tras una actualización), así que ya no viaja por el entorno ni por
 # la línea de comandos. El navegador no lleva el secreto en la URL: el lanzador crea un enlace de un solo
-# uso (<estado>/enlace-<nonce>, caduca en 30 s) y el servidor lo cambia por una cookie derivada del
+# uso (<estado>/enlace-<nonce>, caduca en 120 s) y el servidor lo cambia por una cookie derivada del
 # secreto. No protege de un proceso del mismo usuario fuera del sandbox que lea acceso.key (ver
 # docs/AUDITORIA-SEGURIDAD-2026-11.md, M-1 y A-2).
-NONCE_VIDA = 30            # segundos que vale un enlace de un solo uso
-NONCE_BARRIDO = 120        # los enlace-* más viejos que esto se borran siempre
+NONCE_VIDA = 120           # segundos que vale un enlace de un solo uso
+NONCE_BARRIDO = 300        # los enlace-* más viejos que esto se borran siempre
 RE_NONCE = re.compile(r"[A-Za-z0-9_-]{16,64}")
 
 
@@ -584,9 +584,46 @@ def cortar_al_salir(*_):
 
 
 def reiniciar_servidor():
-    """Tras actualizar: para a las IAs y vuelve a ejecutar este mismo programa (mismo pid, mismo puerto)."""
+    """Tras actualizar: para a las IAs y vuelve a ejecutar este mismo programa en el mismo puerto.
+
+    En Linux/macOS execv conserva el pid. En Windows execv crearía un hijo con otro pid mientras el
+    proceso viejo aún tiene el puerto: aquí se lanza el relevo (que espera a que el puerto quede libre
+    y reescribe servidor.pid) y este proceso sale, liberando el socket.
+    """
     parar_todas_las_ias()
-    os.execv(sys.executable, [sys.executable, str(CARPETA / "servidor.py")])
+    if not procesos.es_windows():
+        os.execv(sys.executable, [sys.executable, str(CARPETA / "servidor.py")])
+        return
+    # Sin consola (DETACHED_PROCESS) un stdout/stderr heredado puede ser inválido: se redirigen al
+    # mismo servidor.log que usa el arranque normal, o a DEVNULL si no se puede abrir.
+    try:
+        ESTADO.mkdir(parents=True, exist_ok=True)
+        salida = open(ESTADO / "servidor.log", "ab")
+    except OSError:
+        salida = subprocess.DEVNULL
+    try:
+        subprocess.Popen(
+            [sys.executable, str(CARPETA / "servidor.py")],
+            cwd=str(CARPETA), env={**os.environ, "PARLEY_REINICIO": "1"}, stdin=subprocess.DEVNULL,
+            stdout=salida, stderr=subprocess.STDOUT if salida is not subprocess.DEVNULL else subprocess.DEVNULL,
+            **procesos.kwargs_subproceso(extra_flags=procesos.DETACHED_PROCESS),
+        )
+    finally:
+        if salida is not subprocess.DEVNULL:
+            salida.close()
+    os._exit(0)
+
+
+def abrir_servidor_http(reintentos_s=0.0):
+    """Abre el socket. Tras un reinicio en Windows el puerto tarda un instante en liberarse: se reintenta."""
+    limite = time.monotonic() + reintentos_s
+    while True:
+        try:
+            return ThreadingHTTPServer(("127.0.0.1", PUERTO), Manejador)
+        except OSError:
+            if time.monotonic() >= limite:
+                raise
+            time.sleep(0.2)
 
 
 def leer_conversacion(id_):
@@ -637,6 +674,7 @@ CODEX = buscar("codex")
 
 def refrescar_binarios():
     global CLAUDE, AGY, CODEX
+    procesos.refrescar_path_windows()
     CLAUDE = buscar("claude")
     AGY = buscar("agy")
     CODEX = buscar("codex")
@@ -2745,7 +2783,10 @@ class Manejador(BaseHTTPRequestHandler):
     def _canjear_secreto(self, ruta, consulta):
         """Cambia el secreto del enlace por la cookie y redirige a la misma página sin él."""
         if not canjear_enlace_unico(consulta["t"][-1]):
-            return self._error(403, "Enlace no válido o caducado. Abre Parley desde su icono o con el lanzador.")
+            return self._error(
+                403,
+                "Enlace no válido o caducado. Cierra esta pestaña y vuelve a abrir Parley desde su icono en Inicio o con el lanzador.",
+            )
         resto = [(k, v) for k, vs in consulta.items() if k != "t" for v in vs]
         # Solo rutas del propio servidor: sin «//» (redirección a otro sitio), sin «\\» ni caracteres de
         # control (inyección de cabeceras). Si algo no cuadra, se vuelve al inicio.
@@ -3346,7 +3387,14 @@ if __name__ == "__main__":
     _carpeta_privada(TRABAJO)
     endurecer_permisos_existentes()
     try:
-        servidor = ThreadingHTTPServer(("127.0.0.1", PUERTO), Manejador)
+        servidor = abrir_servidor_http(15.0 if os.environ.pop("PARLEY_REINICIO", "") == "1" else 0.0)
+        if procesos.es_windows():
+            # Si lo relanzó el actualizador, el pid cambió: que `parley detener` encuentre el vigente.
+            try:
+                ESTADO.mkdir(parents=True, exist_ok=True)
+                (ESTADO / "servidor.pid").write_text(f"{os.getpid()}\n", encoding="utf-8")
+            except OSError:
+                pass
     except OSError as e:
         raise SystemExit(f"No pude abrir el puerto {PUERTO}: {e}. ¿Ya hay otro chat abierto?")
     print("Parley", flush=True)

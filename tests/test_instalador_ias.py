@@ -263,6 +263,48 @@ class TestInstaladorIAs(unittest.TestCase):
         self.assertEqual(por_id["omniroute"]["estado"], "ok")
         self.assertEqual(por_id["menu"]["estado"], "aviso")
 
+    def test_guias_windows_powershell_requisitos_y_refresco_path(self):
+        with mock.patch.object(instalador_ias, "_es_windows", return_value=True), \
+             mock.patch.object(instalador_ias, "buscar_binario", return_value=None):
+            res = instalador_ias.diagnosticar(
+                refrescar=True,
+                claude_bin="",
+                agy_bin="",
+                codex_bin="",
+                trabajo=self.trabajo,
+                home=self.home,
+                omniroute_url="http://127.0.0.1:1/v1",
+                raiz=RAIZ,
+            )
+        por_id = {c["id"]: c for c in res["comprobaciones"]}
+        pasos_claude = por_id["claude"]["pasos_guia"]
+        self.assertIn("PowerShell", pasos_claude[0]["titulo"])
+        self.assertTrue(any("Git.Git" in p["comando"] for p in pasos_claude))
+
+        pasos_codex = por_id["codex"]["pasos_guia"]
+        self.assertIn("PowerShell", pasos_codex[0]["titulo"])
+        self.assertTrue(any("OpenJS.NodeJS.LTS" in p["comando"] for p in pasos_codex))
+
+        pasos_gemini = por_id["gemini"]["pasos_guia"]
+        self.assertIn("PowerShell", pasos_gemini[0]["titulo"])
+        self.assertTrue(
+            any("irm https://antigravity.google/cli/install.ps1 | iex" in p["comando"] for p in pasos_gemini)
+        )
+        self.assertNotIn("agy --version", json.dumps(pasos_gemini))
+
+        with mock.patch.object(instalador_ias.procesos, "refrescar_path_windows") as ref_path:
+            instalador_ias.diagnosticar(
+                refrescar=True,
+                claude_bin=self.claude_ok,
+                agy_bin=self.agy_ok,
+                codex_bin=self.codex_ok,
+                trabajo=self.trabajo,
+                home=self.home,
+                omniroute_url="http://127.0.0.1:1/v1",
+                raiz=RAIZ,
+            )
+            ref_path.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

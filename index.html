@@ -46,12 +46,30 @@
     </button>
     <button id="ajustes" type="button" title="Ajustes" aria-label="Ajustes">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <i id="ajustes-insignia" class="ajustes-insignia" hidden aria-hidden="true"></i>
     </button>
   </div>
 </header>
 <div class="cuotas" id="cuotas" role="dialog" aria-label="Límites de uso" hidden>
   <div class="cuotas-cab"><b>Límites de uso</b><span class="cuotas-act" id="cuotas-act"></span><button type="button" id="cuotas-refrescar" title="Actualizar" aria-label="Actualizar">↻</button></div>
   <div class="cuotas-cuerpo" id="cuotas-cuerpo"></div>
+</div>
+<div id="banner-actualizacion" class="banner-act" role="region" aria-label="Actualización disponible" hidden>
+  <div class="banner-act-fila">
+    <span class="banner-act-punto" aria-hidden="true"></span>
+    <div class="banner-act-texto">
+      <strong id="act-banner-titulo"></strong>
+      <span id="act-banner-estado" class="banner-act-estado" aria-live="polite"></span>
+    </div>
+    <div class="banner-act-acciones">
+      <button id="act-banner-notas-btn" class="banner-act-sec" type="button" aria-expanded="false" aria-controls="act-banner-notas" hidden>Ver novedades</button>
+      <button id="act-banner-actualizar" class="banner-act-pri" type="button">Actualizar ahora</button>
+      <button id="act-banner-recargar" class="banner-act-pri" type="button" hidden>Recargar página</button>
+      <button id="act-banner-cerrar" class="banner-act-cerrar" type="button" title="Ocultar aviso (seguirá en Ajustes)" aria-label="Ocultar aviso">✕</button>
+    </div>
+  </div>
+  <p id="act-banner-error" class="banner-act-error" role="alert" hidden></p>
+  <div id="act-banner-notas" class="banner-act-notas" hidden></div>
 </div>
 
 
@@ -202,6 +220,18 @@
       <input id="skills-fijas-nueva" class="aj-otro" list="skills-fijas-opciones" autocomplete="off" aria-label="Añadir skill fija" placeholder="Añadir skill… (escribe para buscar)">
       <datalist id="skills-fijas-opciones"></datalist>
       <p class="aj-aviso" id="skills-fijas-error" hidden></p>
+    </section>
+
+    <section class="aj-actualizacion">
+      <h3>Actualizaciones</h3>
+      <p class="aj-ayuda" id="act-ajustes-estado" aria-live="polite">Comprueba si hay una versión nueva de Parley.</p>
+      <div id="act-ajustes-notas" class="aj-act-notas" hidden></div>
+      <p class="aj-act-error" id="act-ajustes-error" role="alert" hidden></p>
+      <div class="aj-act-acciones">
+        <button id="act-buscar" class="aj-act-sec" type="button">Buscar actualizaciones</button>
+        <button id="act-ajustes-actualizar" class="aj-act-pri" type="button" hidden>Actualizar ahora</button>
+        <button id="act-ajustes-recargar" class="aj-act-pri" type="button" hidden>Recargar página</button>
+      </div>
     </section>
   </div>
 

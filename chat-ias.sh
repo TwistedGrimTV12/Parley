@@ -61,17 +61,17 @@ secreto() {
   fi
 }
 
-# Enlace de un solo uso: archivo privado con su caducidad (30 s). El servidor lo canjea por la cookie y
+# Enlace de un solo uso: archivo privado con su caducidad (120 s). El servidor lo canjea por la cookie y
 # lo borra; el secreto persistente (acceso.key) no va ni a la URL ni a la línea de comandos.
 enlace_unico() {
   NONCE=$(python3 -c "import secrets; print(secrets.token_urlsafe(24))") || return 1
-  (umask 077; set -C; python3 -c "import time; print(int(time.time()) + 30)" >"$ESTADO/enlace-$NONCE") || return 1
+  (umask 077; set -C; python3 -c "import time; print(int(time.time()) + 120)" >"$ESTADO/enlace-$NONCE") || return 1
 }
 
 abrir() {
   n=$(navegador)
   enlace_unico || { avisar "No pude crear el enlace de acceso en $ESTADO."; return 1; }
-  if [ -z "$n" ]; then avisar "Abre $URL?t=$NONCE en tu navegador (vale una vez y caduca en 30 s)."; return; fi
+  if [ -z "$n" ]; then avisar "Abre $URL?t=$NONCE en tu navegador (vale una vez y caduca en 120 s)."; return; fi
   # Brave y Chromium lo abren como app: ventana propia, sin pestañas ni barra de direcciones.
   case $(basename "$n") in
     brave* | chromium* | google-chrome* | vivaldi* | microsoft-edge*) setsid "$n" "--app=$URL?t=$NONCE" >/dev/null 2>&1 </dev/null & ;;
