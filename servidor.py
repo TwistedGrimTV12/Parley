@@ -66,11 +66,11 @@ CLAVE = secrets.token_urlsafe(32)
 # Secreto de acceso a la página. Vive en <estado>/acceso.key (0600, carpeta 0700): el servidor lo lee de
 # ahí al arrancar (y al reiniciarse tras una actualización), así que ya no viaja por el entorno ni por
 # la línea de comandos. El navegador no lleva el secreto en la URL: el lanzador crea un enlace de un solo
-# uso (<estado>/enlace-<nonce>, caduca en 30 s) y el servidor lo cambia por una cookie derivada del
+# uso (<estado>/enlace-<nonce>, caduca en 120 s) y el servidor lo cambia por una cookie derivada del
 # secreto. No protege de un proceso del mismo usuario fuera del sandbox que lea acceso.key (ver
 # docs/AUDITORIA-SEGURIDAD-2026-11.md, M-1 y A-2).
-NONCE_VIDA = 30            # segundos que vale un enlace de un solo uso
-NONCE_BARRIDO = 120        # los enlace-* más viejos que esto se borran siempre
+NONCE_VIDA = 120           # segundos que vale un enlace de un solo uso
+NONCE_BARRIDO = 300        # los enlace-* más viejos que esto se borran siempre
 RE_NONCE = re.compile(r"[A-Za-z0-9_-]{16,64}")
 
 
@@ -637,6 +637,7 @@ CODEX = buscar("codex")
 
 def refrescar_binarios():
     global CLAUDE, AGY, CODEX
+    procesos.refrescar_path_windows()
     CLAUDE = buscar("claude")
     AGY = buscar("agy")
     CODEX = buscar("codex")
@@ -2745,7 +2746,10 @@ class Manejador(BaseHTTPRequestHandler):
     def _canjear_secreto(self, ruta, consulta):
         """Cambia el secreto del enlace por la cookie y redirige a la misma página sin él."""
         if not canjear_enlace_unico(consulta["t"][-1]):
-            return self._error(403, "Enlace no válido o caducado. Abre Parley desde su icono o con el lanzador.")
+            return self._error(
+                403,
+                "Enlace no válido o caducado. Cierra esta pestaña y vuelve a abrir Parley desde su icono en Inicio o con el lanzador.",
+            )
         resto = [(k, v) for k, vs in consulta.items() if k != "t" for v in vs]
         # Solo rutas del propio servidor: sin «//» (redirección a otro sitio), sin «\\» ni caracteres de
         # control (inyección de cabeceras). Si algo no cuadra, se vuelve al inicio.

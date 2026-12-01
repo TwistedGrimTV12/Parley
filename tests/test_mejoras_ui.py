@@ -200,5 +200,24 @@ class DiccionarioIngles(unittest.TestCase):
                 self.assertIn(texto, self.EN)
 
 
+class PrimerUsoYBienvenidaUI(unittest.TestCase):
+    def test_app_js_incluye_bienvenida_y_bloqueo_sin_ias(self):
+        app_js = (RAIZ / "app.js").read_text(encoding="utf-8")
+        for marcador in ("bienvenida-chat", "PROMPTS_BIENVENIDA", "actualizarEstadoSinIAs", "listo_para_chatear"):
+            with self.subTest(marcador=marcador):
+                self.assertIn(marcador, app_js)
+
+    def test_instalador_angular_usa_listo_para_chatear(self):
+        tpl = (RAIZ / "web" / "src" / "app" / "instalador" / "instalador.component.html").read_text(encoding="utf-8")
+        self.assertIn("listo_para_chatear", tpl)
+
+    @unittest.skipUnless(shutil.which("node"), "node no está instalado")
+    def test_sintaxis_js_valida(self):
+        for nombre in ("app.js", "quien-chips.js"):
+            with self.subTest(nombre=nombre):
+                r = subprocess.run(["node", "--check", str(RAIZ / nombre)], capture_output=True, text=True, timeout=15)
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

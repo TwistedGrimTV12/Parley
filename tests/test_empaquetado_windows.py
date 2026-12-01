@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import json
 import re
+import struct
 import unittest
 from pathlib import Path
 
@@ -147,6 +148,24 @@ class TestEmpaquetadoWindows(unittest.TestCase):
         self.assertIn("/VERYSILENT", yml)
         self.assertIn("unins000.exe", yml)
         self.assertIn("Parley-Setup-*.exe", yml)
+
+    def test_favicon_ico_hibrido_valido_y_sincronizado(self) -> None:
+        pub = (RAIZ / "web" / "public" / "favicon.ico").read_bytes()
+        dist = (RAIZ / "web" / "dist" / "favicon.ico").read_bytes()
+        self.assertEqual(pub, dist)
+        self.assertLess(len(dist), 65536)
+        r, tipo, cantidad = struct.unpack_from("<HHH", dist, 0)
+        self.assertEqual((r, tipo), (0, 1))
+        self.assertGreaterEqual(cantidad, 5)
+        tamanos = set()
+        for i in range(cantidad):
+            w, h, _cc, _res, _pl, _bpp, sz, off = struct.unpack_from("<BBBBHHII", dist, 6 + i * 16)
+            tam = w or 256
+            self.assertEqual(tam, h or 256)
+            self.assertLessEqual(off + sz, len(dist))
+            tamanos.add(tam)
+        self.assertIn(16, tamanos)
+        self.assertIn(256, tamanos)
 
 
 if __name__ == "__main__":

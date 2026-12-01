@@ -495,5 +495,75 @@ class TestLanzadorMultiplataforma(unittest.TestCase):
         self.assertIn("Python 3", r.stdout)
 
 
+class TestPrimerUsoWindowsHelpers(unittest.TestCase):
+    def test_refrescar_path_windows_une_y_expande_sin_duplicados(self):
+        import procesos
+
+        env = {
+            "PATH": r"C:\Windows\System32;C:\Tools",
+            "LOCALAPPDATA": r"C:\Users\Ana\AppData\Local",
+            "USERPROFILE": r"C:\Users\Ana",
+        }
+        nuevo = procesos.refrescar_path_windows(
+            env=env,
+            _leer_registro=lambda: [
+                r"C:\Program Files\nodejs;C:\windows\system32",
+                r"%LOCALAPPDATA%\Programs\claude;%USERPROFILE%\.local\bin",
+            ],
+        )
+        self.assertEqual(
+            nuevo,
+            r"C:\Program Files\nodejs;C:\windows\system32;"
+            r"C:\Users\Ana\AppData\Local\Programs\claude;C:\Users\Ana\.local\bin;C:\Tools",
+        )
+        self.assertEqual(env["PATH"], nuevo)
+
+    @unittest.skipIf(sys.platform == "win32", "prueba comportamiento no-op fuera de Windows")
+    def test_refrescar_path_windows_noop_en_linux(self):
+        import procesos
+
+        env = {"PATH": "/usr/bin:/bin"}
+        self.assertEqual(procesos.refrescar_path_windows(env=env), "/usr/bin:/bin")
+
+    def test_avisar_windows_solo_muestra_messagebox_sin_consola(self):
+        import parley
+
+        with mock.patch.object(parley.procesos, "es_windows", return_value=True):
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("CHAT_IAS_SIN_AVISOS", None)
+                with mock.patch.object(parley, "_sin_consola_windows", return_value=True), \
+                     mock.patch.object(parley, "_mostrar_aviso_windows") as mb:
+                    parley._avisar("Fallo de arranque", error=True)
+                    mb.assert_called_once_with("Fallo de arranque", error=True)
+
+                with mock.patch.object(parley, "_sin_consola_windows", return_value=False), \
+                     mock.patch.object(parley, "_mostrar_aviso_windows") as mb:
+                    parley._avisar("Solo consola", error=True)
+                    mb.assert_not_called()
+
+            with mock.patch.dict(os.environ, {"CHAT_IAS_SIN_AVISOS": "1"}):
+                with mock.patch.object(parley, "_sin_consola_windows", return_value=True), \
+                     mock.patch.object(parley, "_mostrar_aviso_windows") as mb:
+                    parley._avisar("Silenciado", error=True)
+                    mb.assert_not_called()
+
+    def test_enlace_caduca_a_120s_y_servidor_es_coherente(self):
+        import parley
+        import servidor
+
+        self.assertEqual(parley.ENLACE_VIDA, 120)
+        self.assertEqual(servidor.NONCE_VIDA, 120)
+        self.assertGreater(servidor.NONCE_BARRIDO, servidor.NONCE_VIDA)
+        with tempfile.TemporaryDirectory(prefix="parley-enlace-") as tmp:
+            estado = Path(tmp)
+            antes = int(time.time())
+            url = parley._enlace("http://127.0.0.1:8765/", estado)
+            despues = int(time.time())
+            nonce = url.split("?t=", 1)[1]
+            caduca = int((estado / f"enlace-{nonce}").read_text(encoding="utf-8").strip())
+            self.assertGreaterEqual(caduca, antes + 120)
+            self.assertLessEqual(caduca, despues + 120)
+
+
 if __name__ == "__main__":
     unittest.main()

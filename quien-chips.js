@@ -47,6 +47,7 @@
   }
   // El valor más sencillo que describe a `lista`: así el resto de la app (y las pruebas) siguen viendo «todos», «ambos»…
   function valorDe(lista, disp) {
+    if (!lista.length) return "";
     if (lista.length === 1) return lista[0];
     if (mismo(lista, ["claude", "gemini"])) return "ambos";
     if (disp.length > 2 && mismo(lista, disp)) return "todos";
@@ -62,6 +63,10 @@
   // Pone `equipo` al día con el <select> y con lo que hay disponible. Devuelve true si cambió el valor del select.
   function sincronizar() {
     const disp = disponibles();
+    if (!disp.length) {
+      equipo = [];
+      return false;
+    }
     let lista;
     if (!tocado && guardado().some(v => disp.includes(v))) {
       lista = guardado().filter(v => disp.includes(v));            // lo de la última vez, sin las IAs que ya no están
@@ -70,8 +75,7 @@
     } else {
       lista = desdeValor(sel.value, disp).filter(v => disp.includes(v));
     }
-    if (!lista.length) lista = ["claude", "gemini"].filter(x => disp.includes(x));
-    if (!lista.length) lista = disp.slice(0, 1);
+    if (!lista.length) lista = (disp.includes("claude") && disp.includes("gemini")) ? ["claude", "gemini"] : disp.slice();
     equipo = lista;
     const nuevo = valorDe(equipo, disp);
     if (sel.value !== nuevo) { sel.value = nuevo; return true; }
@@ -92,6 +96,7 @@
   }
   function resumen() {
     const modo = document.getElementById("modo")?.value || "libre";
+    if (!equipo.length) return "No hay ninguna IA conectada todavía.";
     if (equipo.length === 1) return `Responde solo ${ETIQUETA[equipo[0]]}.`;
     if (modo === "libre") return "Trabajan juntas: " + equipo.map(v => ETIQUETA[v]).join(" + ") + ".";
     return rolesDe(equipo, modo).map((r, i) => `${ETIQUETA[equipo[i]]} ${r}`).join(" · ") + ".";

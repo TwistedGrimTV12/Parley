@@ -116,12 +116,20 @@ def _diagnosticar_python() -> dict:
     }
 
 
+def _paso_powershell() -> dict:
+    return {
+        "titulo": "Abre una ventana de PowerShell",
+        "descripcion": "Pulsa la tecla Windows, escribe «PowerShell» y pulsa Enter. Se abre una ventana azul o negra: ahí se pegan los comandos de abajo (clic derecho = pegar).",
+        "comando": "",
+    }
+
+
 def _diagnosticar_claude(claude_bin: str | None) -> dict:
     win = _es_windows()
     guia_instalar = (
         {
             "titulo": "Instala Claude Code en Windows",
-            "descripcion": "Usa el instalador oficial de Anthropic vía winget (binario nativo, sin administrador).",
+            "descripcion": "Usa el instalador oficial de Anthropic vía winget (binario nativo, sin administrador). Al terminar, cierra y vuelve a abrir PowerShell y pulsa «Volver a comprobar».",
             "comando": "winget install --id Anthropic.ClaudeCode -e",
         }
         if win
@@ -137,6 +145,15 @@ def _diagnosticar_claude(claude_bin: str | None) -> dict:
         "comando": "claude auth login",
     }
     if not claude_bin:
+        pasos = [guia_instalar, guia_login]
+        if win:
+            guia_git = {
+                "titulo": "Instala Git for Windows (requisito de Claude Code)",
+                "descripcion": "Claude Code necesita Git Bash en Windows. Al terminar, cierra y vuelve a abrir PowerShell antes del siguiente paso.",
+                "comando": "winget install --id Git.Git -e",
+            }
+            falta_git = not buscar_binario("git")
+            pasos = [_paso_powershell()] + ([guia_git] if falta_git else []) + [guia_instalar, guia_login]
         return {
             "id": "claude",
             "titulo": "Claude Code",
@@ -152,7 +169,7 @@ def _diagnosticar_claude(claude_bin: str | None) -> dict:
                 if win
                 else "Falta el ejecutable `claude` en el PATH o en ~/.local/bin."
             ),
-            "pasos_guia": [guia_instalar, guia_login],
+            "pasos_guia": pasos,
         }
 
     rc_ver, out_ver, _ = _ejecutar([claude_bin, "--version"], timeout=5.0)
@@ -224,13 +241,13 @@ def _tiene_credencial_agy(home: Path) -> bool:
 def _diagnosticar_gemini(agy_bin: str | None, home: Path) -> dict:
     win = _es_windows()
     guia_instalar = {
-        "titulo": "Instala Antigravity CLI (agy)",
+        "titulo": "Descarga e instala Antigravity (agy)",
         "descripcion": (
-            "Descarga el instalador oficial de Antigravity para Windows y comprueba que `agy.exe` esté en tu PATH."
+            "Descarga el instalador oficial de Antigravity para Windows desde su web oficial e instálalo. Al terminar, cierra y vuelve a abrir PowerShell y pulsa «Volver a comprobar»."
             if win
-            else "Instala la CLI oficial de Antigravity en ~/.local/bin o asegúrate de tener `agy` en tu PATH."
+            else "Instala la CLI oficial de Antigravity desde su web oficial en ~/.local/bin o en tu PATH y pulsa «Volver a comprobar»."
         ),
-        "comando": "agy --version",
+        "comando": "",
     }
     guia_login = {
         "titulo": "Inicia sesión en Antigravity",
@@ -238,6 +255,7 @@ def _diagnosticar_gemini(agy_bin: str | None, home: Path) -> dict:
         "comando": "agy",
     }
     if not agy_bin:
+        pasos = ([_paso_powershell()] if win else []) + [guia_instalar, guia_login]
         return {
             "id": "gemini",
             "titulo": "Gemini (Antigravity)",
@@ -253,7 +271,7 @@ def _diagnosticar_gemini(agy_bin: str | None, home: Path) -> dict:
                 if win
                 else "Falta el ejecutable `agy` en el PATH o en ~/.local/bin."
             ),
-            "pasos_guia": [guia_instalar, guia_login],
+            "pasos_guia": pasos,
         }
 
     rc_ver, out_ver, _ = _ejecutar([agy_bin, "--version"], timeout=5.0)
@@ -324,7 +342,11 @@ def _diagnosticar_codex(codex_bin: str | None) -> dict:
     win = _es_windows()
     guia_instalar = {
         "titulo": "Instala Codex CLI (opcional)",
-        "descripcion": "Solo hace falta si quieres sumar Codex (OpenAI) como participante con herramientas.",
+        "descripcion": (
+            "Instala Codex CLI con npm. Al terminar, cierra y vuelve a abrir PowerShell y pulsa «Volver a comprobar»."
+            if win
+            else "Solo hace falta si quieres sumar Codex (OpenAI) como participante con herramientas."
+        ),
         "comando": "npm install -g @openai/codex" if win else "npm install -g @openai/codex --prefix ~/.local",
     }
     guia_login = {
@@ -333,6 +355,15 @@ def _diagnosticar_codex(codex_bin: str | None) -> dict:
         "comando": "codex login",
     }
     if not codex_bin:
+        pasos = [guia_instalar, guia_login]
+        if win:
+            guia_node = {
+                "titulo": "Instala Node.js (necesario para Codex)",
+                "descripcion": "Codex usa npm (incluido con Node.js). Al terminar, cierra y vuelve a abrir PowerShell antes de pegar el siguiente comando.",
+                "comando": "winget install --id OpenJS.NodeJS.LTS -e",
+            }
+            falta_npm = not buscar_binario("npm")
+            pasos = [_paso_powershell()] + ([guia_node] if falta_npm else []) + [guia_instalar, guia_login]
         return {
             "id": "codex",
             "titulo": "Codex (OpenAI)",
@@ -344,7 +375,7 @@ def _diagnosticar_codex(codex_bin: str | None) -> dict:
             "autenticado": False,
             "resumen": "No instalado (opcional)",
             "detalle": "Es opcional: Parley funciona con Claude y Gemini aunque Codex no esté instalado. Si lo instalas, puede leer y editar en la carpeta de trabajo.",
-            "pasos_guia": [guia_instalar, guia_login],
+            "pasos_guia": pasos,
         }
 
     rc_ver, out_ver, _ = _ejecutar([codex_bin, "--version"], timeout=5.0)
@@ -654,6 +685,8 @@ def diagnosticar(
     home_p = home or Path.home()
     raiz_p = raiz or Path(__file__).resolve().parent
     trabajo_p = trabajo or Path(os.environ.get("CHAT_IAS_TRABAJO") or home_p / "proyectos" / "chat-ias-trabajo")
+    if refrescar:
+        procesos.refrescar_path_windows()
     claude_p = claude_bin if claude_bin is not None else buscar_binario("claude", home=home_p)
     agy_p = agy_bin if agy_bin is not None else buscar_binario("agy", home=home_p)
     codex_p = codex_bin if codex_bin is not None else buscar_binario("codex", home=home_p)

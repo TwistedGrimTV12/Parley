@@ -57,6 +57,8 @@ NAVEGADORES_WINDOWS_RUTAS = (
     Path("Mozilla Firefox/firefox.exe"),
 )
 
+ENLACE_VIDA = 120
+
 
 def _puerto() -> int:
     try:
@@ -103,25 +105,54 @@ def _escribir_privado(ruta: Path, texto: str) -> None:
         f.write(texto)
 
 
-def _avisar(mensaje: str) -> None:
+def _sin_consola_windows() -> bool:
+    if not procesos.es_windows():
+        return False
+    if sys.stdout is None or Path(sys.executable).stem.lower() == "pythonw":
+        return True
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            return ctypes.windll.kernel32.GetConsoleWindow() == 0
+        except Exception:
+            return False
+    return False
+
+
+def _mostrar_aviso_windows(mensaje: str, *, error: bool = False) -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(0, mensaje, "Parley", 0x10 if error else 0x40)
+    except Exception:
+        pass
+
+
+def _avisar(mensaje: str, *, error: bool = False) -> None:
     print(mensaje)
     if os.environ.get("CHAT_IAS_SIN_AVISOS"):
         return
-    if not procesos.es_windows():
-        notify = shutil.which("notify-send")
-        if notify:
-            xdg_data = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-            icono = Path(xdg_data) / "icons" / "hicolor" / "scalable" / "apps" / "chat-ias.svg"
-            try:
-                subprocess.run(
-                    [notify, "-a", "Parley", "-i", str(icono), "Parley", mensaje],
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=3,
-                )
-            except Exception:
-                pass
+    if procesos.es_windows():
+        if _sin_consola_windows():
+            _mostrar_aviso_windows(mensaje, error=error)
+        return
+    notify = shutil.which("notify-send")
+    if notify:
+        xdg_data = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+        icono = Path(xdg_data) / "icons" / "hicolor" / "scalable" / "apps" / "chat-ias.svg"
+        try:
+            subprocess.run(
+                [notify, "-a", "Parley", "-i", str(icono), "Parley", mensaje],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=3,
+            )
+        except Exception:
+            pass
 
 
 def _leer_pid(pidf: Path) -> int | None:
@@ -198,12 +229,12 @@ def _secreto_acceso(estado: Path) -> str:
 
 def _enlace(url: str, estado: Path) -> str:
     """Enlace de un solo uso: el secreto persistente no sale de acceso.key (ni va a la URL ni a argv).
-    El servidor lo canjea por la cookie y borra el archivo; si nadie lo usa caduca a los 30 s."""
+    El servidor lo canjea por la cookie y borra el archivo; si nadie lo usa caduca a los 120 s."""
     nonce = secrets.token_urlsafe(24)
     archivo = estado / f"enlace-{nonce}"
     fd = os.open(str(archivo), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(f"{int(time.time()) + 30}\n")
+        f.write(f"{int(time.time()) + ENLACE_VIDA}\n")
         f.flush()
         os.fsync(f.fileno())
     return f"{url}?t={nonce}"
@@ -317,7 +348,7 @@ def iniciar() -> int:
         pass
 
     if _puerto_ocupado(puerto):
-        _avisar(f"El puerto {puerto} está ocupado por otro programa. No arranqué Parley.")
+        _avisar(f"El puerto {puerto} está ocupado por otro programa. No arranqué Parley.", error=True)
         return 1
 
     extra_flags = procesos.DETACHED_PROCESS if procesos.es_windows() else 0
@@ -342,7 +373,7 @@ def iniciar() -> int:
                 **kw,
             )
         except OSError as e:
-            _avisar(f"No pude iniciar el servidor: {e}")
+            _avisar(f"No pude iniciar el servidor: {e}", error=True)
             return 1
 
     _escribir_privado(pidf, f"{proc.pid}\n")
@@ -357,7 +388,7 @@ def iniciar() -> int:
         time.sleep(0.1)
 
     if not arrancado:
-        _avisar(f"Parley no arrancó. Detalles en {logf}")
+        _avisar(f"Parley no arrancó. Detalles en {logf}", error=True)
         try:
             pidf.unlink(missing_ok=True)
         except OSError:
