@@ -2887,7 +2887,7 @@ class Manejador(BaseHTTPRequestHandler):
             try:
                 self._json(actualizador.comprobar())
             except actualizador.ErrorActualizacion as e:
-                self._json({"actual": actualizador.version_actual(), "hay_nueva": False, "error": str(e)})
+                self._json({"actual": getattr(e, "actual", "desconocida"), "hay_nueva": False, "error": str(e)})
         elif ruta == "/cuotas":
             self._json(todas_las_cuotas(forzar="refrescar=1" in self.path))
         elif ruta == "/documento":
