@@ -21,7 +21,7 @@ from pathlib import Path
 import licencia
 
 # Ancla de confianza incorporada al cliente; nunca se recibe de la red.
-REPO = "TwistedGrimTV12/Parley"
+REPO = "TwistedGrimTV12/Parley-releases"
 # Introducir las claves PÚBLICAS generadas offline antes de distribuir.
 # Una sola clave: la versión puente sustituye la anterior por la nueva.
 CLAVES_RELEASE_HEX = ("083c9a21f2fbf676962bbbcee1a4f59a9268d6ffb76563b3d350d91016967233",)

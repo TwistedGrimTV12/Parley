@@ -272,7 +272,7 @@ class Firmas(Aplicar):
             {"name": nombre + ".sig", "browser_download_url": "https://github.com/paquete.zip.sig"}]}
         def pedir(url, limite=None, aceptar="*/*"):
             if url.endswith("/latest"):
-                self.assertEqual(url, "https://api.github.com/repos/TwistedGrimTV12/Parley/releases/latest")
+                self.assertEqual(url, "https://api.github.com/repos/TwistedGrimTV12/Parley-releases/releases/latest")
                 return json.dumps(release).encode()
             return firma if url.endswith(".sig") else paquete
         with mock.patch.object(a, "_pedir", side_effect=pedir):
