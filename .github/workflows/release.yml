@@ -93,6 +93,17 @@ jobs:
           mkdir -p "$staging"
           git archive --format=tar HEAD | tar -x -C "$staging"
           rm -rf "$staging/.github" "$staging/.git" "$staging/.gitignore"
+          # Material interno y fuentes de desarrollo: no se publican en Parley-releases
+          rm -rf "$staging/tests" "$staging/e2e" "$staging/tools" "$staging/empaquetado" \
+                 "$staging/docs/seguridad" "$staging/docs/superpowers" "$staging/docs/adr"
+          find "$staging/web" -mindepth 1 -maxdepth 1 ! -name dist -exec rm -rf {} +
+          rm -f  "$staging/docs/PRODUCTO-VENTA-Y-MEJORAS.md" \
+                 "$staging/docs/AUDITORIA-SEGURIDAD-2026-11.md" \
+                 "$staging/docs/REVISION-ORQUESTADOR.md" \
+                 "$staging/docs/HANDOFF-EQUIPO-SUBAGENTES-2026-11-29.md" \
+                 "$staging/AGENTS.md" "$staging/CONTEXTO.md" "$staging/PRODUCT.md" \
+                 "$staging/DESIGN.md" "$staging/ROADMAP.md" "$staging/CAMBIOS.md" \
+                 "$staging/.gitleaksignore" "$staging/restaurar.sh"
           (cd "$staging" && zip -r -q "$asset" .)
           (cd "$RUNNER_TEMP" && sha256sum "Parley-${GITHUB_REF_NAME}.zip" > "Parley-${GITHUB_REF_NAME}.zip.sha256")
           python3 - "$asset" <<'PY'
@@ -106,7 +117,7 @@ jobs:
           assert any(n.startswith("web/dist/main-") and n.endswith(".js") for n in names), "Falta el bundle JS de web/dist"
           nm = [n for n in names if n.startswith("web/node_modules/")]
           assert not nm, f"web/node_modules no debe ir en el zip: {nm[:3]}"
-          prohibidos = [n for n in names if n.startswith((".git/", ".github/", "./"))]
+          prohibidos = [n for n in names if n.startswith((".git/", ".github/", "./", "tests/", "e2e/", "tools/", "empaquetado/", "web/src/", "docs/seguridad/", "docs/superpowers/", "docs/adr/")) or n in ("AGENTS.md", "CONTEXTO.md", "PRODUCT.md", "DESIGN.md", "ROADMAP.md", "restaurar.sh")]
           assert not prohibidos, f"Entradas no permitidas en el zip: {prohibidos[:5]}"
           print(f"Zip verificado: {len(names)} archivos.")
           PY
