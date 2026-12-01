@@ -287,6 +287,36 @@ def _soporta_modo_app(ruta_nav: str) -> bool:
     return any(base.startswith(p) for p in NAVEGADORES_APP)
 
 
+TAMANO_VENTANA = "1280,860"
+
+
+def _argumentos_navegador(nav: str, url: str) -> list[str]:
+    """Argumentos para abrir Parley como ventana propia.
+
+    En Windows, con un navegador Chromium, usa un perfil dedicado (así la ventana
+    no se mezcla con tus pestañas ni con el icono del navegador y recuerda su
+    tamaño y posición) y fija un tamaño inicial solo la primera vez.
+    """
+    if not _soporta_modo_app(nav):
+        return [nav, url]
+    args = [nav, f"--app={url}"]
+    if procesos.es_windows():
+        perfil = _carpeta_estado() / "navegador"
+        primera_vez = not (perfil / "Default").exists()
+        try:
+            perfil.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return args
+        args += [
+            f"--user-data-dir={perfil}",
+            "--no-first-run",
+            "--no-default-browser-check",
+        ]
+        if primera_vez:
+            args.append(f"--window-size={TAMANO_VENTANA}")
+    return args
+
+
 def abrir_navegador(url: str) -> None:
     nav = _buscar_navegador()
     if not nav:
@@ -295,7 +325,7 @@ def abrir_navegador(url: str) -> None:
             return
         _avisar(f"Abre {url} en tu navegador.")
         return
-    args = [nav, f"--app={url}"] if _soporta_modo_app(nav) else [nav, url]
+    args = _argumentos_navegador(nav, url)
     kw = procesos.kwargs_subproceso()
     try:
         subprocess.Popen(
