@@ -287,6 +287,9 @@ class TestInstaladorIAs(unittest.TestCase):
 
         pasos_gemini = por_id["gemini"]["pasos_guia"]
         self.assertIn("PowerShell", pasos_gemini[0]["titulo"])
+        self.assertTrue(
+            any("irm https://antigravity.google/cli/install.ps1 | iex" in p["comando"] for p in pasos_gemini)
+        )
         self.assertNotIn("agy --version", json.dumps(pasos_gemini))
 
         with mock.patch.object(instalador_ias.procesos, "refrescar_path_windows") as ref_path:

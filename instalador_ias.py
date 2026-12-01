@@ -240,15 +240,19 @@ def _tiene_credencial_agy(home: Path) -> bool:
 
 def _diagnosticar_gemini(agy_bin: str | None, home: Path) -> dict:
     win = _es_windows()
-    guia_instalar = {
-        "titulo": "Descarga e instala Antigravity (agy)",
-        "descripcion": (
-            "Descarga el instalador oficial de Antigravity para Windows desde su web oficial e instálalo. Al terminar, cierra y vuelve a abrir PowerShell y pulsa «Volver a comprobar»."
-            if win
-            else "Instala la CLI oficial de Antigravity desde su web oficial en ~/.local/bin o en tu PATH y pulsa «Volver a comprobar»."
-        ),
-        "comando": "",
-    }
+    guia_instalar = (
+        {
+            "titulo": "Instala Antigravity (agy) en Windows",
+            "descripcion": "Ejecuta el instalador oficial de Google Antigravity CLI en PowerShell (deja `agy.exe` en `%LOCALAPPDATA%\\agy\\bin`). Al terminar, cierra y vuelve a abrir PowerShell y pulsa «Volver a comprobar».",
+            "comando": "irm https://antigravity.google/cli/install.ps1 | iex",
+        }
+        if win
+        else {
+            "titulo": "Descarga e instala Antigravity (agy)",
+            "descripcion": "Instala la CLI oficial de Antigravity desde su web oficial en ~/.local/bin o en tu PATH y pulsa «Volver a comprobar».",
+            "comando": "",
+        }
+    )
     guia_login = {
         "titulo": "Inicia sesión en Antigravity",
         "descripcion": "Abre `agy` una vez en una terminal para completar el inicio de sesión con tu cuenta de Google.",
