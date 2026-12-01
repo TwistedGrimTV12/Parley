@@ -584,9 +584,34 @@ def cortar_al_salir(*_):
 
 
 def reiniciar_servidor():
-    """Tras actualizar: para a las IAs y vuelve a ejecutar este mismo programa (mismo pid, mismo puerto)."""
+    """Tras actualizar: para a las IAs y vuelve a ejecutar este mismo programa en el mismo puerto.
+
+    En Linux/macOS execv conserva el pid. En Windows execv crearía un hijo con otro pid mientras el
+    proceso viejo aún tiene el puerto: aquí se lanza el relevo (que espera a que el puerto quede libre
+    y reescribe servidor.pid) y este proceso sale, liberando el socket.
+    """
     parar_todas_las_ias()
-    os.execv(sys.executable, [sys.executable, str(CARPETA / "servidor.py")])
+    if not procesos.es_windows():
+        os.execv(sys.executable, [sys.executable, str(CARPETA / "servidor.py")])
+        return
+    subprocess.Popen(
+        [sys.executable, str(CARPETA / "servidor.py")],
+        cwd=str(CARPETA), env={**os.environ, "PARLEY_REINICIO": "1"}, stdin=subprocess.DEVNULL,
+        **procesos.kwargs_subproceso(extra_flags=procesos.DETACHED_PROCESS),
+    )
+    os._exit(0)
+
+
+def abrir_servidor_http(reintentos_s=0.0):
+    """Abre el socket. Tras un reinicio en Windows el puerto tarda un instante en liberarse: se reintenta."""
+    limite = time.monotonic() + reintentos_s
+    while True:
+        try:
+            return ThreadingHTTPServer(("127.0.0.1", PUERTO), Manejador)
+        except OSError:
+            if time.monotonic() >= limite:
+                raise
+            time.sleep(0.2)
 
 
 def leer_conversacion(id_):
@@ -3350,7 +3375,13 @@ if __name__ == "__main__":
     _carpeta_privada(TRABAJO)
     endurecer_permisos_existentes()
     try:
-        servidor = ThreadingHTTPServer(("127.0.0.1", PUERTO), Manejador)
+        servidor = abrir_servidor_http(15.0 if os.environ.pop("PARLEY_REINICIO", "") == "1" else 0.0)
+        if procesos.es_windows():
+            # Si lo relanzó el actualizador, el pid cambió: que `parley detener` encuentre el vigente.
+            try:
+                (ESTADO / "servidor.pid").write_text(f"{os.getpid()}\n", encoding="utf-8")
+            except OSError:
+                pass
     except OSError as e:
         raise SystemExit(f"No pude abrir el puerto {PUERTO}: {e}. ¿Ya hay otro chat abierto?")
     print("Parley", flush=True)

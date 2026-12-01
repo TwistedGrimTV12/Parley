@@ -1,3 +1,4 @@
+import unittest
 import json
 from unittest import mock
 from test_servidor import Base, servidor
@@ -24,3 +25,37 @@ class ActualizacionHTTP(Base):
             self.assertEqual(estado, 200)
             self.assertEqual(json.loads(cuerpo)['actual'], '1.2.3')
             self.assertEqual(leer.call_count, 1)
+
+
+class ReinicioServidor(unittest.TestCase):
+    def test_windows_relanza_hijo_y_sale_sin_execv(self):
+        with mock.patch.object(servidor, 'parar_todas_las_ias'), \
+             mock.patch.object(servidor.procesos, 'es_windows', return_value=True), \
+             mock.patch.object(servidor.os, 'execv') as execv, \
+             mock.patch.object(servidor.os, '_exit') as salir, \
+             mock.patch.object(servidor.subprocess, 'Popen') as popen:
+            servidor.reiniciar_servidor()
+        execv.assert_not_called()
+        popen.assert_called_once()
+        self.assertEqual(popen.call_args.kwargs['env']['PARLEY_REINICIO'], '1')
+        salir.assert_called_once_with(0)
+
+    def test_posix_usa_execv(self):
+        with mock.patch.object(servidor, 'parar_todas_las_ias'), \
+             mock.patch.object(servidor.procesos, 'es_windows', return_value=False), \
+             mock.patch.object(servidor.os, 'execv') as execv, \
+             mock.patch.object(servidor.subprocess, 'Popen') as popen:
+            servidor.reiniciar_servidor()
+        execv.assert_called_once()
+        popen.assert_not_called()
+
+    def test_abrir_reintenta_hasta_liberar_el_puerto(self):
+        intentos = [OSError('ocupado'), OSError('ocupado'), 'ok']
+        with mock.patch.object(servidor, 'ThreadingHTTPServer', side_effect=intentos), \
+             mock.patch.object(servidor.time, 'sleep'):
+            self.assertEqual(servidor.abrir_servidor_http(5.0), 'ok')
+
+    def test_abrir_sin_reintentos_falla_al_instante(self):
+        with mock.patch.object(servidor, 'ThreadingHTTPServer', side_effect=OSError('ocupado')):
+            with self.assertRaises(OSError):
+                servidor.abrir_servidor_http(0.0)

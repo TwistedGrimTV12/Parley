@@ -172,6 +172,32 @@
     "No se pudo guardar: {motivo}": "Could not save: {motivo}",
     "Esa skill no existe.": "That skill does not exist.",
     "Quitar {nombre}": "Remove {nombre}",
+    // --- actualizaciones
+    "Actualización disponible": "Update available",
+    "Ver novedades": "View release notes",
+    "Ocultar novedades": "Hide release notes",
+    "Actualizar ahora": "Update now",
+    "Recargar página": "Reload page",
+    "Ocultar aviso (seguirá en Ajustes)": "Dismiss notice (stays in Settings)",
+    "Ocultar aviso": "Dismiss notice",
+    "Actualizaciones": "Updates",
+    "Comprueba si hay una versión nueva de Parley.": "Check if a new version of Parley is available.",
+    "Buscar actualizaciones": "Check for updates",
+    "Ajustes — Parley {ultima} disponible": "Settings — Parley {ultima} available",
+    "Parley {ultima} disponible": "Parley {ultima} available",
+    "Actualización de Parley": "Parley update",
+    "(tienes {actual})": "(you have {actual})",
+    "Comprobando actualizaciones…": "Checking for updates…",
+    "Parley {ultima} disponible (tienes {actual}).": "Parley {ultima} available (you have {actual}).",
+    "Parley {ultima} disponible.": "Parley {ultima} available.",
+    "Tienes la última versión (Parley {actual}).": "You are on the latest version (Parley {actual}).",
+    "Parley {actual} · No se pudo comprobar: {motivo}": "Parley {actual} · Could not check: {motivo}",
+    "No se pudo comprobar: {motivo}": "Could not check: {motivo}",
+    "Descargando y verificando actualización…": "Downloading and verifying update…",
+    "Actualizado a Parley {version}. Reiniciando el servidor…": "Updated to Parley {version}. Restarting server…",
+    "El reinicio está tardando más de lo normal. Recarga la página o vuelve a abrir Parley.":
+      "Restart is taking longer than expected. Reload the page or reopen Parley.",
+    "No se pudo actualizar: {motivo}": "Could not update: {motivo}",
   };
 
   const norm = s => s.replace(/\s+/g, " ").trim();
