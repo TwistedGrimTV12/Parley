@@ -59,7 +59,7 @@ Estado: **en corrección** tras la auditoría de Gemini (con cambios); no fusion
 
 **Límites conocidos:** cada `*_contexto_*.md` permanece en `TRABAJO/adjuntos/`, visible para el sandbox de las IAs, hasta que se limpie a mano.
 
-### Bloque 6 — Angular con carga diferida (PR por abrir)
+### Bloque 6 — Angular con carga diferida ([PR #20](https://github.com/TwistedGrimTV12/Parley/pull/20), `7e5f04e`)
 Rutas con carga diferida. `web/dist` se regenera una sola vez, aquí.
 
 **Cambiado**
