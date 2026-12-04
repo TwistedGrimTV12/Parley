@@ -107,5 +107,49 @@ class CuotasCodex(unittest.TestCase):
         self.assertFalse(d["ok"])
 
 
+class UsoClaudeSesion(unittest.TestCase):
+    def test_rate_limit_event_guarda_cinco_h_con_uso_sin_romper_siete_d(self):
+        import json
+        import servidor
+
+        eventos = [
+            {
+                "type": "rate_limit_event",
+                "rate_limit_info": {
+                    "rateLimitType": "five_hour",
+                    "utilization": 0.24,
+                    "resetsAt": 1800000000,
+                    "status": "allowed",
+                    "unifiedWindows": {
+                        "five_hour": {"utilization": 0.28, "resetsAt": 1800000100, "status": "allowed"},
+                        "seven_day": {"utilization": 0.61, "resetsAt": 1800500000},
+                    },
+                },
+            }
+        ]
+        prev = {k: dict(v) if isinstance(v, dict) else v for k, v in servidor.USO["claude"].items()}
+
+        def correr_falso(cmd, prompt, enviar, interpretar, **kwargs):
+            for ev in eventos:
+                interpretar(json.dumps(ev))
+            return None
+
+        try:
+            with mock.patch.object(servidor, "guardar_uso"), \
+                 mock.patch.object(servidor, "correr", side_effect=correr_falso):
+                enviados = []
+                servidor.responder_claude({}, enviados.append, [{"autor": "Tú", "texto": "hola"}], {"detenido": False})
+            self.assertEqual(servidor.USO["claude"]["cinco_h"], {
+                "uso": 0.28, "reinicia": 1800000100, "estado": "allowed",
+            })
+            self.assertEqual(servidor.USO["claude"]["siete_d"], {
+                "uso": 0.61, "reinicia": 1800500000,
+            })
+            self.assertTrue(any(e.get("t") == "uso" and e["uso"]["cinco_h"]["uso"] == 0.28 for e in enviados))
+        finally:
+            servidor.USO["claude"].clear()
+            servidor.USO["claude"].update(prev)
+
+
 if __name__ == "__main__":
     unittest.main()

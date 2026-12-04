@@ -24,26 +24,105 @@ const CUOTAS = {
 };
 
 test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
-  test('el encabezado muestra la sesión de 5 h y el panel usa «% usado» para las dos IAs', async ({
+  test('el encabezado muestra la sesión de 5 h y el panel unifica en «% restante» con alternador persistente', async ({
     page,
     servidor,
   }) => {
     await page.route('**/cuotas*', (r) => r.fulfill({ json: CUOTAS }));
     await page.goto(`${servidor.url}/?chat=1`);
 
-    // Claude: 12 % (sesión), no el 64 % semanal. Gemini: 100 − 80 = 20 % usado, no el 70 % semanal.
-    await expect(page.locator('#uso-claude .uso-t')).toHaveText('12 %');
-    await expect(page.locator('#uso-gemini .uso-t')).toHaveText('20 %');
+    // Por defecto: % restante de la sesión actual (5 h).
+    // Claude: 100 - 12 = 88 % restante (no el semanal). Gemini: 80 % restante (no el 30 % semanal).
+    await expect(page.locator('#uso-claude .uso-t')).toHaveText('88 % restante');
+    await expect(page.locator('#uso-gemini .uso-t')).toHaveText('80 % restante');
 
     await page.locator('#usos').click();
     const cuerpo = page.locator('#cuotas-cuerpo');
+    await expect(cuerpo).toContainText('88% restante');
+    await expect(cuerpo).toContainText('36% restante');
+    await expect(cuerpo).toContainText('80% restante');
+    await expect(cuerpo).toContainText('30% restante');
+    await expect(cuerpo.locator('.cuota')).not.toContainText(['usado']);
+
+    // Verificar dimensiones sanas en los botones del selector de modo (sin heredar 28x28 de #cuotas-refrescar).
+    const btnUsado = page.locator('#cuotas-modo button[data-modo-cuotas="usado"]');
+    const box = await btnUsado.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.width).toBeGreaterThan(40);
+    await btnUsado.click();
+
+    await expect(page.locator('#uso-claude .uso-t')).toHaveText('12 % usado');
+    await expect(page.locator('#uso-gemini .uso-t')).toHaveText('20 % usado');
     await expect(cuerpo).toContainText('12% usado');
+    await expect(cuerpo).toContainText('64% usado');
     await expect(cuerpo).toContainText('20% usado');
     await expect(cuerpo).toContainText('70% usado');
-    await expect(cuerpo).not.toContainText('restante');
+
+    // Al recargar recuerda «% usado» y al volver a «% restante» regresa a restante.
+    await page.reload();
+    await expect(page.locator('#uso-claude .uso-t')).toHaveText('12 % usado');
+    await expect(page.locator('#uso-gemini .uso-t')).toHaveText('20 % usado');
+
+    await page.locator('#usos').click();
+    await page.locator('#cuotas-modo button[data-modo-cuotas="restante"]').click();
+    await expect(page.locator('#uso-claude .uso-t')).toHaveText('88 % restante');
+    await expect(page.locator('#uso-gemini .uso-t')).toHaveText('80 % restante');
   });
 
-  test('el panel tiene su propio apartado de Codex con sus límites reales', async ({ page, servidor }) => {
+  test('el encabezado nunca muestra el porcentaje semanal si falta la cuota de sesión actual', async ({
+    page,
+    servidor,
+  }) => {
+    await page.route('**/estado', async (r) => {
+      const resp = await r.fetch();
+      const d = await resp.json();
+      await r.fulfill({
+        json: {
+          ...d,
+          uso: {
+            ...d.uso,
+            claude: {
+              tokens: 5000,
+              turnos: 2,
+              coste: 0.1,
+              cinco_h: null,
+              siete_d: { uso: 0.64, reinicia: Date.now() / 1000 + 86400 },
+            },
+            gemini: { tokens: 0, turnos: 0, tope: 2000000 },
+          },
+        },
+      });
+    });
+    await page.route('**/cuotas*', (r) =>
+      r.fulfill({
+        json: {
+          claude: {
+            ok: true,
+            limites: [{ nombre: 'Semanal · todos los modelos', usado: 64, reinicia: Date.now() / 1000 + 86400 }],
+          },
+          gemini: {
+            ok: true,
+            grupos: [
+              {
+                grupo: 'Gemini Models',
+                limites: [{ nombre: 'Weekly Limit Remaining', restante: 30, reinicia: Date.now() / 1000 + 86400 }],
+              },
+            ],
+          },
+          actualizado: Date.now() / 1000,
+        },
+      }),
+    );
+
+    await page.goto(`${servidor.url}/?chat=1`);
+    await expect(page.locator('#uso-claude .uso-t')).toHaveText('5 k tokens');
+    await expect(page.locator('#uso-claude .uso-t')).not.toContainText('%');
+    await expect(page.locator('#uso-claude .uso-barra')).toBeHidden();
+    await expect(page.locator('#uso-gemini .uso-t')).toHaveText('—');
+    await expect(page.locator('#uso-gemini .uso-barra')).toBeHidden();
+  });
+
+  test('el panel tiene su propio apartado de Codex con sus límites reales en % restante', async ({ page, servidor }) => {
     const conCodex = {
       ...CUOTAS,
       codex: {
@@ -58,13 +137,14 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
     };
     await page.route('**/cuotas*', (r) => r.fulfill({ json: conCodex }));
     await page.goto(`${servidor.url}/?chat=1`);
+    await expect(page.locator('#uso-codex .uso-t')).toHaveText('0 % restante');
     await page.locator('#usos').click();
     const codex = page.locator('#cuotas-cuerpo .cuotas-sec.codex');
     await expect(codex).toContainText('Codex');
     await expect(codex).toContainText('Plus');
     await expect(codex).toContainText('Límite alcanzado');
-    await expect(codex).toContainText('100% usado');
-    await expect(codex).toContainText('16% usado');
+    await expect(codex).toContainText('0% restante');
+    await expect(codex).toContainText('84% restante');
   });
 
   test('con dos encuestas, las respuestas se guardan y salen juntas en un solo mensaje', async ({

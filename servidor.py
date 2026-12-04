@@ -1477,9 +1477,15 @@ def responder_claude(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
             with candado_uso:
                 c = USO["claude"]
                 if info.get("rateLimitType") == "five_hour":
-                    c["cinco_h"] = {"reinicia": info.get("resetsAt"), "estado": info.get("status")}
+                    prev_uso = c["cinco_h"].get("uso") if isinstance(c.get("cinco_h"), dict) else None
+                    uso_5h = info.get("utilization") if info.get("utilization") is not None else prev_uso
+                    c["cinco_h"] = {"uso": uso_5h, "reinicia": info.get("resetsAt"), "estado": info.get("status")}
                 for nombre, v in (info.get("unifiedWindows") or {}).items():
-                    if nombre == "seven_day":
+                    if nombre == "five_hour" and isinstance(v, dict):
+                        prev_uso = c["cinco_h"].get("uso") if isinstance(c.get("cinco_h"), dict) else None
+                        uso_5h = v.get("utilization") if v.get("utilization") is not None else prev_uso
+                        c["cinco_h"] = {"uso": uso_5h, "reinicia": v.get("resetsAt"), "estado": v.get("status")}
+                    elif nombre == "seven_day" and isinstance(v, dict):
                         c["siete_d"] = {"uso": v.get("utilization"), "reinicia": v.get("resetsAt")}
                 guardar_uso()
             enviar({"t": "uso", "ia": "claude", "uso": dict(USO["claude"])})

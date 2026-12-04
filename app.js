@@ -740,8 +740,9 @@ function actualizarReintentos() {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "reintentar";
-  btn.textContent = "↻ Reintentar";
-  btn.title = "Borra este error y vuelve a pedir la respuesta";
+  btn.textContent = "↻ " + (window.t ? window.t("Reintentar (puede consumir cuota)") : "Reintentar (puede consumir cuota)");
+  btn.title = window.t ? window.t("Hace una llamada nueva que puede consumir tokens o cuota. Sustituye este error.")
+    : "Hace una llamada nueva que puede consumir tokens o cuota. Sustituye este error.";
   btn.onclick = () => reintentarUltimo(ultima, ia);
   const cab = ultima.querySelector(".cabecera-msg");
   (cab || ultima).append(btn);
@@ -2206,32 +2207,63 @@ function cargarModelos(refrescar = false) {
 cargarModelos();
 
 // ---- barras de uso (encabezado) ----
-// Claude: % de su límite semanal (lo informa Claude Code). Gemini/agy no informa límites: la barra
-// muestra los tokens de esta sesión frente a un tope orientativo.
-const TOPE_GEMINI = 2000000;
+// El encabezado muestra exclusivamente la SESIÓN actual (ventana de 5 h) con la convención elegida
+// (% restante por defecto, o % usado si el usuario lo cambia). OpenRouter y AI Studio solo muestran tokens.
 const fmtTok = n => n >= 1e6 ? (n / 1e6).toFixed(1) + " M" : n >= 1e3 ? Math.round(n / 1e3) + " k" : String(n);
 function hasta(ts) {
   const m = Math.max(0, Math.round((ts * 1000 - Date.now()) / 60000));
   return m >= 1440 ? Math.round(m / 1440) + " d" : m >= 60 ? Math.floor(m / 60) + " h " + (m % 60) + " min" : m + " min";
 }
-// Cuotas reales (de /cuotas): si existen, mandan sobre la barra aproximada por tokens.
+const CLAVE_MODO_CUOTAS = "parley_modo_cuotas";
+const IAS_TOKENS = new Set(["deepseek", "aistudio"]);
+function leerModoCuotas() {
+  try { return localStorage.getItem(CLAVE_MODO_CUOTAS) === "usado" ? "usado" : "restante"; }
+  catch { return "restante"; }
+}
+let modoCuotas = leerModoCuotas();
+let ULTIMAS_CUOTAS = null;
+const trCuota = (es, vars) => (window.t ? window.t(es, vars) : es);
+function valorCuota(usado, modo = modoCuotas) {
+  const u = Math.max(0, Math.min(100, Number(usado) || 0));
+  const pct = modo === "restante" ? Math.round((100 - u) * 10) / 10 : Math.round(u * 10) / 10;
+  const etiqueta = modo === "restante" ? trCuota("restante") : trCuota("usado");
+  return { pct, pctEntero: Math.round(pct), usado: u, etiqueta };
+}
+function actualizarBotonesModoCuotas() {
+  const caja = $("cuotas-modo");
+  if (!caja) return;
+  caja.querySelectorAll("button[data-modo-cuotas]").forEach(b => {
+    b.setAttribute("aria-pressed", String(b.dataset.modoCuotas === modoCuotas));
+  });
+}
+function fijarModoCuotas(nuevo) {
+  modoCuotas = nuevo === "usado" ? "usado" : "restante";
+  try { localStorage.setItem(CLAVE_MODO_CUOTAS, modoCuotas); } catch {}
+  actualizarBotonesModoCuotas();
+  for (const ia of TODAS_IAS) {
+    if (ULTIMO_USO[ia] || REAL[ia]) pintarUso(ia, ULTIMO_USO[ia] || { tokens: 0, turnos: 0 });
+  }
+  if (ULTIMAS_CUOTAS && !cuotasPanel.hidden) renderizarCuotas(ULTIMAS_CUOTAS);
+}
+
+// Cuotas reales (de /cuotas): solo la sesión actual (ventana de 5 h), nunca el límite semanal.
 const REAL = {}, ULTIMO_USO = {};
-// El encabezado muestra la cuota de la SESIÓN actual (ventana de 5 h), no la más gastada de todas.
-// Si el plan no la informa, cae a la más gastada. Todo se expresa como «% usado».
 const SESION_CLAUDE = "Sesión actual (5 h)", SESION_AGY = "Five Hour Limit Remaining";
-const usadoAgy = restante => Math.round((100 - restante) * 100) / 100;   // Antigravity informa lo que queda: se invierte
+const usadoAgy = restante => Math.round((100 - restante) * 100) / 100;   // Antigravity informa lo que queda; se normaliza internamente a % usado
 function resumenReal(d) {
+  ULTIMAS_CUOTAS = d;
   const c = d.claude, g = d.gemini;
   const cl = c && c.ok ? c.limites : [];
-  REAL.claude = cl.find(l => l.nombre === SESION_CLAUDE) || cl.reduce((m, l) => !m || l.usado > m.usado ? l : m, null);
+  REAL.claude = cl.find(l => l.nombre === SESION_CLAUDE) || null;
   const gl = g && g.ok ? g.grupos.flatMap(x => x.limites.map(l => ({ ...l, grupo: x.grupo, usado: usadoAgy(l.restante) }))) : [];
   const cincoH = gl.filter(l => l.nombre === SESION_AGY);
   const propios = cincoH.filter(l => /gemini/i.test(l.grupo));
-  REAL.gemini = (propios.length ? propios : cincoH).reduce((m, l) => !m || l.usado > m.usado ? l : m, null)
-    || gl.reduce((m, l) => !m || l.usado > m.usado ? l : m, null);
+  REAL.gemini = (propios.length ? propios : cincoH).reduce((m, l) => !m || l.usado > m.usado ? l : m, null) || null;
   const xl = d.codex && d.codex.ok ? d.codex.limites : [];
-  REAL.codex = xl.find(l => l.nombre === SESION_CLAUDE) || xl.reduce((m, l) => !m || l.usado > m.usado ? l : m, null);
-  for (const ia of ["claude", "gemini", "codex"]) if (ULTIMO_USO[ia]) pintarUso(ia, ULTIMO_USO[ia]);
+  REAL.codex = xl.find(l => l.nombre === SESION_CLAUDE) || null;
+  for (const ia of ["claude", "gemini", "codex"]) {
+    if (ULTIMO_USO[ia] || REAL[ia]) pintarUso(ia, ULTIMO_USO[ia] || { tokens: 0, turnos: 0 });
+  }
   // Avisos al acercarse al límite de la sesión (5 h) o pasar del 50 % del semanal (ver avisos-uso.js).
   if (window.AvisosUso) window.AvisosUso.revisar(d, { hasta, toast: mostrarToast, almacen: localStorage, t: window.t,
     notif: { N: window.Notification, oculta: () => document.hidden } });
@@ -2244,35 +2276,55 @@ function pintarUso(ia, u) {
   ULTIMO_USO[ia] = u;
   const caja = $("uso-" + ia);
   if (!caja) return;
-  if ((ia === "codex" || ia === "deepseek" || ia === "aistudio") && u.turnos) { caja.dataset.conUso = "1"; caja.hidden = false; }
-  const barra = caja.querySelector("i"), txt = caja.querySelector(".uso-t");
-  let pct, tip = `${fmtTok(u.tokens)} tokens en ${u.turnos} respuesta(s) (acumulado, se guarda entre reinicios)`;
-  if (ia === "claude" && u.coste) tip += ` · coste ≈ $${u.coste.toFixed(2)}`;
-  if (ia === "deepseek" && u.coste) tip += ` · coste estimado ≈ $${u.coste.toFixed(4)}`;
-  if (ia === "claude" && u.siete_d && u.siete_d.uso != null) {
-    pct = u.siete_d.uso * 100;
-    txt.textContent = Math.round(pct) + " %";
-    tip = `Límite semanal: ${Math.round(pct)} % usado (se renueva en ${hasta(u.siete_d.reinicia)})`
-      + (u.cinco_h ? ` · ventana de 5 h: se renueva en ${hasta(u.cinco_h.reinicia)}` : "") + ` · ${tip}`;
-  } else {
-    const tope = u.tope || TOPE_GEMINI;
-    pct = ia === "codex" && !u.tope ? 0 : Math.min(100, u.tokens / tope * 100);   // Codex: sin cuota real no hay barra inventada
-    txt.textContent = u.turnos ? fmtTok(u.tokens) : "—";
-    if (ia === "gemini") tip += ` · Antigravity no informa su límite: la barra es frente a ${fmtTok(tope)} tokens (se cambia en uso.json)`;
+  if ((ia === "codex" || IAS_TOKENS.has(ia)) && u.turnos) { caja.dataset.conUso = "1"; caja.hidden = false; }
+  const barraCaja = caja.querySelector(".uso-barra");
+  const barra = barraCaja ? barraCaja.querySelector("i") : null;
+  const txt = caja.querySelector(".uso-t");
+  const tipBase = `${fmtTok(u.tokens)} tokens en ${u.turnos} respuesta(s) (acumulado, se guarda entre reinicios)`;
+
+  if (IAS_TOKENS.has(ia)) {
+    txt.textContent = u.turnos ? `${fmtTok(u.tokens)} tokens` : "—";
+    caja.classList.remove("alto", "lleno");
+    let tip = `${tipBase} · consumo por tokens (sin porcentaje)`;
+    if (ia === "deepseek" && u.coste) tip += ` · coste estimado ≈ $${u.coste.toFixed(4)}`;
+    caja.title = tip;
+    return;
   }
+
+  let usadoSesion = null, reiniciaSesion = null, cualSesion = SESION_CLAUDE;
   const real = REAL[ia];
-  if (real) {                       // cuota real de la sesión actual (5 h): % usado
+  if (real && real.usado != null) {
     if (ia === "codex") caja.hidden = false;
-    const usado = real.usado;
-    pct = usado;
-    txt.textContent = Math.round(usado) + " %";
-    const cual = ia !== "gemini" ? real.nombre : `${real.grupo} · ${NOMBRES_AGY[real.nombre] || real.nombre}`;
-    tip = `${cual}: ${Math.round(usado)} % usado` + (real.reinicia ? ` (se restablece en ${hasta(real.reinicia)})` : "")
-      + ` · pulsa para ver todos los límites · ${fmtTok(u.tokens)} tokens en ${u.turnos} respuesta(s) en total`;
+    usadoSesion = real.usado;
+    reiniciaSesion = real.reinicia;
+    cualSesion = ia !== "gemini" ? real.nombre : `${real.grupo} · ${NOMBRES_AGY[real.nombre] || real.nombre}`;
+  } else if (ia === "claude" && u.cinco_h && u.cinco_h.uso != null) {
+    usadoSesion = u.cinco_h.uso * 100;
+    reiniciaSesion = u.cinco_h.reinicia;
   }
-  barra.style.width = Math.max(pct, u.turnos || pct ? 3 : 0) + "%";
-  caja.classList.toggle("alto", pct >= 75);
-  caja.classList.toggle("lleno", pct >= 90);
+
+  if (usadoSesion != null) {
+    const v = valorCuota(usadoSesion);
+    if (barraCaja) barraCaja.hidden = false;
+    if (barra) barra.style.width = (v.pct > 0 ? Math.max(v.pct, 3) : 0) + "%";
+    txt.textContent = `${v.pctEntero} % ${v.etiqueta}`;
+    caja.classList.toggle("alto", v.usado >= 75);
+    caja.classList.toggle("lleno", v.usado >= 90);
+    let tip = `${cualSesion}: ${v.pctEntero} % ${v.etiqueta}`
+      + (reiniciaSesion ? ` (se restablece en ${hasta(reiniciaSesion)})` : "")
+      + ` · pulsa para ver todos los límites · ${tipBase}`;
+    if (ia === "claude" && u.coste) tip += ` · coste ≈ $${u.coste.toFixed(2)}`;
+    caja.title = tip;
+    return;
+  }
+
+  if (barraCaja) barraCaja.hidden = true;
+  if (barra) barra.style.width = "0%";
+  txt.textContent = u.turnos ? `${fmtTok(u.tokens)} tokens` : "—";
+  caja.classList.remove("alto", "lleno");
+  let tip = tipBase;
+  if (ia === "claude" && u.coste) tip += ` · coste ≈ $${u.coste.toFixed(2)}`;
+  tip += " · pulsa para consultar los límites de la sesión";
   caja.title = tip;
 }
 
@@ -2479,31 +2531,35 @@ fetch("/skills", { headers: CLAVE }).then(r => r.json()).then(d => { SKILLS = d.
   });
 
 
-// ---- panel «Límites de uso»: cuotas reales, las dos IAs en «% usado» (Antigravity informa «restante» y se invierte) ----
+// ---- panel «Límites de uso»: todas las IAs unificadas en «% restante» por defecto (o «% usado» si el usuario lo cambia) ----
 const cuotasPanel = $("cuotas"), cuotasBoton = $("usos");
 const NOMBRES_AGY = { "Weekly Limit Remaining": "Límite semanal", "Five Hour Limit Remaining": "Sesión actual (5 h)" };
-function filaCuota(nombre, usado, reinicia) {                      // siempre «% usado», para Claude y para Antigravity
-  const pct = usado, texto = (Math.round(usado * 10) / 10) + "% usado";
-  const clase = usado >= 90 ? " lleno" : usado >= 70 ? " alto" : "";
+function filaCuota(nombre, usado, reinicia) {
+  const v = valorCuota(usado);
+  const texto = `${v.pct}% ${v.etiqueta}`;
+  const clase = v.usado >= 90 ? " lleno" : v.usado >= 70 ? " alto" : "";
   const cuando = reinicia ? `Se restablece en ${hasta(reinicia)}` : "";
-  return `<div class="cuota${clase}"><div class="cuota-fila"><span>${esc(nombre)}</span><span>${texto}</span></div>` +
-    `<div class="cuota-barra"><i data-pct="${Math.max(0, Math.min(100, pct))}"></i></div>` +
+  return `<div class="cuota${clase}"><div class="cuota-fila"><span>${esc(nombre)}</span><span>${esc(texto)}</span></div>` +
+    `<div class="cuota-barra"><i data-pct="${v.pct}"></i></div>` +
     (cuando ? `<div class="cuota-reinicio">${cuando}</div>` : "") + `</div>`;
 }
-function pintarCuotas(d) {
-  resumenReal(d);
+function renderizarCuotas(d) {
+  const subModo = modoCuotas === "restante"
+    ? trCuota("Límites del plan · porcentaje restante")
+    : trCuota("Límites del plan · porcentaje usado");
+  const sufijoModo = modoCuotas === "restante" ? trCuota("porcentaje restante") : trCuota("porcentaje usado");
   let h = "";
   const c = d.claude || {};
   h += `<section class="cuotas-sec claude"><h3><i></i>Claude</h3>`;
   if (c.ok) {
-    h += `<p class="sub">Límites del plan · porcentaje usado</p>`;
+    h += `<p class="sub">${esc(subModo)}</p>`;
     h += c.limites.map(l => filaCuota(l.nombre, l.usado, l.reinicia)).join("");
   } else h += `<div class="cuotas-error">${esc(c.error || "Sin datos")}</div>`;
   h += `</section>`;
   const g = d.gemini || {};
   h += `<section class="cuotas-sec gemini"><h3><i></i>Gemini (Antigravity)</h3>`;
   if (g.ok) {
-    h += `<p class="sub">Límites del plan · porcentaje usado</p>`;
+    h += `<p class="sub">${esc(subModo)}</p>`;
     for (const grupo of g.grupos) {
       h += `<p class="sub grupo"><b>${esc(grupo.grupo)}</b></p>`;
       h += grupo.limites.map(l => filaCuota(NOMBRES_AGY[l.nombre] || l.nombre, usadoAgy(l.restante), l.reinicia)).join("");
@@ -2513,16 +2569,37 @@ function pintarCuotas(d) {
   const x = d.codex || {};
   h += `<section class="cuotas-sec codex"><h3><i></i>Codex</h3>`;
   if (x.ok) {
-    h += `<p class="sub">Límites del plan${x.plan ? " " + esc(x.plan.charAt(0).toUpperCase() + x.plan.slice(1)) : ""} · porcentaje usado</p>`;
+    h += `<p class="sub">Límites del plan${x.plan ? " " + esc(x.plan.charAt(0).toUpperCase() + x.plan.slice(1)) : ""} · ${esc(sufijoModo)}</p>`;
     if (x.agotado) h += `<div class="cuotas-error">Límite alcanzado: Codex no responderá hasta que se restablezca.</div>`;
     h += x.limites.map(l => filaCuota(l.nombre, l.usado, l.reinicia)).join("");
   } else h += `<div class="cuotas-error">${esc(x.error || "Sin datos")}</div>`;
   const ux = ULTIMO_USO.codex;
   if (ux && ux.turnos) h += `<p class="sub">En Parley: ${fmtTok(ux.tokens)} tokens en ${ux.turnos} respuesta(s)</p>`;
   h += `</section>`;
+
+  const filasTokens = [];
+  for (const [ia, nombre] of [["deepseek", "OpenRouter free"], ["aistudio", "Gemini AI Studio"]]) {
+    const u = ULTIMO_USO[ia];
+    const activo = ia === "deepseek" ? deepseekActivo : aistudioActivo;
+    if (activo || (u && u.turnos)) {
+      const val = u && u.turnos ? `${fmtTok(u.tokens)} tokens` : "0 tokens";
+      filasTokens.push(`<div class="cuota-tokens-fila"><span class="cuota-tokens-ia"><span class="uso-punto ${ia}"></span>${esc(nombre)}</span><span class="cuota-tokens-val">${esc(val)}</span></div>`);
+    }
+  }
+  if (filasTokens.length) {
+    h += `<section class="cuotas-sec tokens"><h3>${esc(trCuota("Proveedores por tokens"))}</h3>` +
+      `<p class="sub">${esc(trCuota("Consumo acumulado en tokens (sin barra de %)"))}</p>` +
+      filasTokens.join("") + `</section>`;
+  }
+
   $("cuotas-cuerpo").innerHTML = h;
   $("cuotas-cuerpo").querySelectorAll("i[data-pct]").forEach(i => { i.style.width = i.dataset.pct + "%"; });   // la CSP no admite style="" en el HTML
   $("cuotas-act").textContent = d.actualizado ? "Actualizado " + new Date(d.actualizado * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+  actualizarBotonesModoCuotas();
+}
+function pintarCuotas(d) {
+  resumenReal(d);
+  renderizarCuotas(d);
 }
 function cargarCuotas(forzar) {
   const b = $("cuotas-refrescar");
@@ -2536,8 +2613,15 @@ function alternarCuotas(abrir) {
   abrir = abrir ?? cuotasPanel.hidden;
   cuotasPanel.hidden = !abrir;
   cuotasBoton.setAttribute("aria-expanded", String(abrir));
-  if (abrir) cargarCuotas(false);
+  if (abrir) {
+    actualizarBotonesModoCuotas();
+    cargarCuotas(false);
+  }
 }
+actualizarBotonesModoCuotas();
+$("cuotas-modo")?.querySelectorAll("button[data-modo-cuotas]").forEach(b => {
+  b.addEventListener("click", () => fijarModoCuotas(b.dataset.modoCuotas));
+});
 cuotasBoton.addEventListener("click", () => alternarCuotas());
 cuotasBoton.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); alternarCuotas(); } });
 $("cuotas-refrescar").addEventListener("click", () => cargarCuotas(true));

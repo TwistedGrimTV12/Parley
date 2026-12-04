@@ -112,7 +112,9 @@ header h1 {
 .usos {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
+  row-gap: 6px;
 }
 
 .uso[hidden] { display: none !important; }
@@ -155,6 +157,7 @@ header h1 {
   border: 1px solid var(--borde-suave);
   overflow: hidden;
 }
+.uso-barra[hidden] { display: none; }
 
 .uso-barra i {
   display: block;
@@ -175,6 +178,16 @@ header h1 {
   min-width: 28px;
   font-variant-numeric: tabular-nums;
   color: var(--suave);
+  white-space: nowrap;
+}
+
+.uso.uso-tokens .uso-t {
+  min-width: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--superficie-2);
+  border: 1px solid var(--borde-suave);
+  font-size: 11px;
 }
 
 .uso-tiempo {
@@ -2342,7 +2355,7 @@ footer textarea:focus { outline: none; }
   .enc-atras { min-width: 34px; min-height: 32px; }
 }
 
-/* Panel «Límites de uso» (Claude: % usado · Gemini/Agy: % restante) */
+/* Panel «Límites de uso» (unificado en «% restante» por defecto, con alternador a «% usado») */
 .usos { cursor: pointer; border-radius: 10px; }
 .usos:focus-visible { outline: 2px solid var(--borde-foco); outline-offset: 3px; }
 .cuotas {
@@ -2354,11 +2367,36 @@ footer textarea:focus { outline: none; }
   backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
 }
 .cuotas[hidden] { display: none !important; }
-.cuotas-cab { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; color: var(--texto-fuerte); }
+.cuotas-cab { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; color: var(--texto-fuerte); }
+.cuotas-modo {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--superficie-2);
+  border: 1px solid var(--borde-suave);
+}
+.cuotas-modo button {
+  background: transparent;
+  border: 0;
+  color: var(--suave);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cuotas-modo button:hover { color: var(--texto-fuerte); }
+.cuotas-modo button[aria-pressed="true"] {
+  background: var(--superficie-hover);
+  color: var(--texto-fuerte);
+  font-weight: 600;
+}
 .cuotas-act { margin-left: auto; font-size: 11px; color: var(--texto-tenue, var(--texto)); opacity: 0.65; }
-.cuotas-cab button { background: transparent; border: 1px solid var(--borde); color: var(--texto); border-radius: 8px; width: 28px; height: 28px; cursor: pointer; }
-.cuotas-cab button:hover { background: var(--superficie-hover); }
-.cuotas-cab button.girando { opacity: 0.5; pointer-events: none; }
+.cuotas-cab > button { background: transparent; border: 1px solid var(--borde); color: var(--texto); border-radius: 8px; width: 28px; height: 28px; cursor: pointer; }
+.cuotas-cab > button:hover { background: var(--superficie-hover); }
+.cuotas-cab > button.girando { opacity: 0.5; pointer-events: none; }
 .cuotas-sec { margin-top: 14px; }
 .cuotas-sec h3 { margin: 0 0 2px; font-size: 13px; font-weight: 650; color: var(--texto-fuerte); display: flex; align-items: center; gap: 7px; }
 .cuotas-sec h3 i { width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--texto)); }
@@ -2376,6 +2414,12 @@ footer textarea:focus { outline: none; }
 .cuotas-sec.claude { --c: var(--claude); }
 .cuotas-sec.gemini { --c: var(--gemini); }
 .cuotas-sec.codex { --c: var(--codex); }
+.cuotas-sec.tokens { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--borde-suave); }
+.cuota-tokens-fila { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; font-size: 12.5px; }
+.cuota-tokens-ia { display: inline-flex; align-items: center; gap: 7px; color: var(--texto-fuerte); }
+.cuota-tokens-ia .uso-punto.deepseek { background: var(--deepseek); }
+.cuota-tokens-ia .uso-punto.aistudio { background: var(--aistudio); }
+.cuota-tokens-val { font-variant-numeric: tabular-nums; opacity: 0.85; padding: 2px 8px; border-radius: 999px; background: var(--superficie-2); border: 1px solid var(--borde-suave); font-size: 11.5px; }
 .cuotas-sec .sub.grupo { margin-top: 10px; }
 
 /* ---------- Documentos (Artifacts) ---------- */
