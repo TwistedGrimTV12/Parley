@@ -18,7 +18,7 @@ Documento vivo del orquestador Parley. Se actualiza en cada bloque y alimenta el
 | 2 | Recursos y aviso de RAM | [PR #13](https://github.com/TwistedGrimTV12/Parley/pull/13) | 34 Python + 1 E2E; CI verde | Aprobado (Gemini) | Fusionado en `main` (`1148144`) |
 | 3 | Aislamiento y cabeceras | [PR #18](https://github.com/TwistedGrimTV12/Parley/pull/18) | 591 Python correctas, 6 omitidas (Codex); 186 correctas y 3 omitidas, `bwrap` real 30/30 (Gemini) | Aprobado (Gemini) | Fusionado en `main` (`cfc4429`) |
 | 4 | «Quién responde» | [PR #15](https://github.com/TwistedGrimTV12/Parley/pull/15), [PR #17](https://github.com/TwistedGrimTV12/Parley/pull/17) | 29 E2E locales; CI del #15 verde | Aprobado (Gemini) | #15 fusionado en la rama del #14 (`57102b0`); #17 fusionado en `main` (`0c9a12d`) |
-| 5 | Historial y contexto para llevar | [PR #19](https://github.com/TwistedGrimTV12/Parley/pull/19) | 593 Python correctas, 6 omitidas y E2E de ↪ (Codex); 178 correctas y 3 omitidas (Gemini) | Con cambios (Gemini): CI de Windows en rojo | En corrección; sin fusionar |
+| 5 | Historial y contexto para llevar | [PR #19](https://github.com/TwistedGrimTV12/Parley/pull/19) | 593 Python correctas, 6 omitidas y E2E de ↪ (Codex); 178 correctas y 3 omitidas (Gemini) | Aprobado (Gemini) en `ff0a120`; CI 7/7 | Fusionado en `main` (`fe0f645`) |
 | 6 | Angular con carga diferida | — | — | — | Pendiente |
 | 7 | Documentación | [PR #16](https://github.com/TwistedGrimTV12/Parley/pull/16) | Generación Word y validación de contenido; CI verde antes del ajuste | Aprobado (Gemini) tras el ajuste | Fusionado en `main` (`904e3d4`) |
 
@@ -55,7 +55,7 @@ Orden de implementación: 2, 1, 4, 3, 5, 6, 7. Los bloques 3 y 5 comparten hunks
 
 ## 6. Backlog
 
-- **PAR-002:** botón ↪ (llevar contexto). El código está en el [PR #19](https://github.com/TwistedGrimTV12/Parley/pull/19) (bloque 5). Pendiente reproducir el fallo original en el servidor aislado.
+- **PAR-002:** botón ↪ (llevar contexto). El código está fusionado en `main` con el [PR #19](https://github.com/TwistedGrimTV12/Parley/pull/19) (bloque 5). Verificado con una prueba real única el 2026-12-04 (servidor aislado, 1 navegador, 1 worker, IAs falsas): ↪ crea el chat nuevo, escribe el adjunto `contexto_*.md` en `adjuntos/`, el envío hace `POST /mensaje` y `POST /ronda` solo a la IA elegida, y la conversación nueva se guarda. Cerrado.
 - Encuesta de usuarios: formulario creado, falta probar los saltos con una respuesta de prueba.
 
 ## 7. Historial de este documento
@@ -69,3 +69,5 @@ Orden de implementación: 2, 1, 4, 3, 5, 6, 7. Los bloques 3 y 5 comparten hunks
 | 2026-12-03 | #16 y #17 fusionados en `main`; bloque 3 documentado y enviado a revisión (auditoría de Gemini: aprobado) | Claude |
 | 2026-12-04 | #18 (bloque 3) fusionado en `main` (`cfc4429`); siguiente: bloque 5 | Claude |
 | 2026-12-03 | #19 (bloque 5) abierto; auditoría de Gemini: con cambios (CI de Windows y menores). Riesgo de persistencia de `*_contexto_*.md` registrado | Claude |
+| 2026-12-04 | #19 (bloque 5) aprobado por Gemini en `ff0a120` y fusionado en `main` (`fe0f645`); PAR-002 sigue pendiente de reproducir | Claude |
+| 2026-12-04 | PAR-002 verificado con prueba real única y cerrado | Claude |
