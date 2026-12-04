@@ -28,7 +28,7 @@ Estado: **aprobado por Gemini y fusionado** (merge `40d5a8d`). Unifica el encabe
 **Pruebas:** 9 Python y 18 E2E locales del área afectada, un worker; sintaxis JavaScript y `git diff --check`. CI 7/7 en verde.
 
 ### Bloque 3 — Aislamiento y cabeceras de seguridad ([PR #18](https://github.com/TwistedGrimTV12/Parley/pull/18))
-Estado: **PR en revisión**; auditoría de Gemini: aprobado.
+Estado: **fusionado en `main`** (`cfc4429`); auditoría de Gemini: aprobado; CI 7/7 en verde.
 
 **Cambiado**
 - `aislamiento.py`: el estado de Gemini (`~/.gemini/antigravity-cli`) se monta en `--tmpfs` en cada turno. Solo se reinyectan, en solo lectura, los archivos estáticos de identidad. `conversations/`, `brain/` e `history.jsonl` del equipo quedan ocultos y no se escribe nada persistente, con o sin acceso al PC.

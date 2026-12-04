@@ -16,7 +16,7 @@ Documento vivo del orquestador Parley. Se actualiza en cada bloque y alimenta el
 |---|---|---|---|---|---|
 | 1 | Cuotas: % restante / % usado y tokens | [PR #14](https://github.com/TwistedGrimTV12/Parley/pull/14) | 9 Python + 18 E2E locales; CI verde | Aprobado (Gemini) | Fusionado en `main` (`40d5a8d`) |
 | 2 | Recursos y aviso de RAM | [PR #13](https://github.com/TwistedGrimTV12/Parley/pull/13) | 34 Python + 1 E2E; CI verde | Aprobado (Gemini) | Fusionado en `main` (`1148144`) |
-| 3 | Aislamiento y cabeceras | [PR #18](https://github.com/TwistedGrimTV12/Parley/pull/18) | 591 Python correctas, 6 omitidas (Codex); 186 correctas y 3 omitidas, `bwrap` real 30/30 (Gemini) | Aprobado (Gemini) | PR en revisión |
+| 3 | Aislamiento y cabeceras | [PR #18](https://github.com/TwistedGrimTV12/Parley/pull/18) | 591 Python correctas, 6 omitidas (Codex); 186 correctas y 3 omitidas, `bwrap` real 30/30 (Gemini) | Aprobado (Gemini) | Fusionado en `main` (`cfc4429`) |
 | 4 | «Quién responde» | [PR #15](https://github.com/TwistedGrimTV12/Parley/pull/15), [PR #17](https://github.com/TwistedGrimTV12/Parley/pull/17) | 29 E2E locales; CI del #15 verde | Aprobado (Gemini) | #15 fusionado en la rama del #14 (`57102b0`); #17 fusionado en `main` (`0c9a12d`) |
 | 5 | Historial y contexto para llevar | — | — | — | Pendiente |
 | 6 | Angular con carga diferida | — | — | — | Pendiente |
@@ -62,3 +62,4 @@ Orden de implementación: 2, 1, 4, 3, 5, 6, 7. Los bloques 3 y 5 comparten hunks
 | 2026-12-03 | #14 fusionado en `main`; #15 fusionado en su base temporal, con #17 abierto para integrarlo en `main`; #16 corregido para excluir documentación interna y LICENSE temporalmente del ZIP | Codex |
 | 2026-12-03 | Licencia completada con los datos del titular e incluida en el ZIP público; la verificación del empaquetado comprueba que no queden marcadores pendientes | Codex |
 | 2026-12-03 | #16 y #17 fusionados en `main`; bloque 3 documentado y enviado a revisión (auditoría de Gemini: aprobado) | Claude |
+| 2026-12-04 | #18 (bloque 3) fusionado en `main` (`cfc4429`); siguiente: bloque 5 | Claude |
