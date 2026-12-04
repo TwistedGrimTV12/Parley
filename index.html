@@ -18,11 +18,11 @@
   </div>
   <span class="estado" id="estado">Comprobando…</span>
   <div class="usos" id="usos" role="button" tabindex="0" aria-haspopup="dialog" aria-expanded="false" aria-controls="cuotas" title="Ver límites de uso del plan">
-    <div class="uso claude" id="uso-claude" title="Claude: sin datos todavía"><span class="uso-n"><span class="uso-punto"></span>Claude</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-claude" title="Claude: tiempo acumulado en esta conversación">⏱ 0s</span></div>
-    <div class="uso gemini" id="uso-gemini" title="Gemini: sin datos todavía"><span class="uso-n"><span class="uso-punto"></span>Gemini</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-gemini" title="Gemini: tiempo acumulado en esta conversación">⏱ 0s</span></div>
-    <div class="uso codex" id="uso-codex" title="Codex: sin datos todavía" hidden><span class="uso-n"><span class="uso-punto"></span>Codex</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-codex" title="Codex: tiempo acumulado en esta conversación">⏱ 0s</span></div>
-    <div class="uso deepseek" id="uso-deepseek" title="OpenRouter free: sin datos todavía" hidden><span class="uso-n"><span class="uso-punto"></span>OpenRouter</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-deepseek" title="OpenRouter free: tiempo acumulado en esta conversación">⏱ 0s</span></div>
-    <div class="uso aistudio" id="uso-aistudio" title="Gemini AI Studio: sin datos todavía" hidden><span class="uso-n"><span class="uso-punto"></span>AI Studio</span><span class="uso-barra"><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-aistudio" title="Gemini AI Studio: tiempo acumulado en esta conversación">⏱ 0s</span></div>
+    <div class="uso claude" id="uso-claude" title="Claude: sin datos todavía"><span class="uso-n"><span class="uso-punto"></span>Claude</span><span class="uso-barra" hidden><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-claude" title="Claude: tiempo acumulado en esta conversación">⏱ 0s</span></div>
+    <div class="uso gemini" id="uso-gemini" title="Gemini: sin datos todavía"><span class="uso-n"><span class="uso-punto"></span>Gemini</span><span class="uso-barra" hidden><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-gemini" title="Gemini: tiempo acumulado en esta conversación">⏱ 0s</span></div>
+    <div class="uso codex" id="uso-codex" title="Codex: sin datos todavía" hidden><span class="uso-n"><span class="uso-punto"></span>Codex</span><span class="uso-barra" hidden><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-codex" title="Codex: tiempo acumulado en esta conversación">⏱ 0s</span></div>
+    <div class="uso deepseek uso-tokens" id="uso-deepseek" title="OpenRouter free: sin datos todavía" hidden><span class="uso-n"><span class="uso-punto"></span>OpenRouter</span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-deepseek" title="OpenRouter free: tiempo acumulado en esta conversación">⏱ 0s</span></div>
+    <div class="uso aistudio uso-tokens" id="uso-aistudio" title="Gemini AI Studio: sin datos todavía" hidden><span class="uso-n"><span class="uso-punto"></span>AI Studio</span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-aistudio" title="Gemini AI Studio: tiempo acumulado en esta conversación">⏱ 0s</span></div>
   </div>
   <div class="header-acciones">
     <div class="tema-selector" id="tema-selector" role="group" aria-label="Tema de color">
@@ -51,7 +51,15 @@
   </div>
 </header>
 <div class="cuotas" id="cuotas" role="dialog" aria-label="Límites de uso" hidden>
-  <div class="cuotas-cab"><b>Límites de uso</b><span class="cuotas-act" id="cuotas-act"></span><button type="button" id="cuotas-refrescar" title="Actualizar" aria-label="Actualizar">↻</button></div>
+  <div class="cuotas-cab">
+    <b>Límites de uso</b>
+    <div class="cuotas-modo" id="cuotas-modo" role="group" aria-label="Modo de porcentaje">
+      <button type="button" data-modo-cuotas="restante" aria-pressed="true">% restante</button>
+      <button type="button" data-modo-cuotas="usado" aria-pressed="false">% usado</button>
+    </div>
+    <span class="cuotas-act" id="cuotas-act"></span>
+    <button type="button" id="cuotas-refrescar" title="Actualizar" aria-label="Actualizar">↻</button>
+  </div>
   <div class="cuotas-cuerpo" id="cuotas-cuerpo"></div>
 </div>
 <div id="banner-actualizacion" class="banner-act" role="region" aria-label="Actualización disponible" hidden>

@@ -288,7 +288,8 @@ test.describe('Integración de Codex en Parley', () => {
     await expect(burbujaCodex.getByRole('button', { name: /Sí, adelante/ })).toBeVisible();
 
     // Uso acumulado y tiempo en el encabezado
-    await expect(page.locator('#uso-codex .uso-t')).toHaveText('12 k');
+    await expect(page.locator('#uso-codex .uso-t')).toHaveText('12 k tokens');
+    await expect(page.locator('#uso-codex .uso-barra')).toBeHidden();
     await expect(page.locator('#tiempo-codex')).toHaveText('⏱ 4s');
   });
 });
