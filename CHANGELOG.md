@@ -59,8 +59,16 @@ Estado: **en corrección** tras la auditoría de Gemini (con cambios); no fusion
 
 **Límites conocidos:** cada `*_contexto_*.md` permanece en `TRABAJO/adjuntos/`, visible para el sandbox de las IAs, hasta que se limpie a mano.
 
-### Bloque 6 — Angular (pendiente)
+### Bloque 6 — Angular con carga diferida (PR por abrir)
 Rutas con carga diferida. `web/dist` se regenera una sola vez, aquí.
+
+**Cambiado**
+- `web/src/app/app.routes.ts`: `/` y `/chat` cargan `InstaladorComponent` y `ChatComponent` con `loadComponent`. Cada pantalla descarga solo su chunk.
+- `web/dist` regenerado: chunks separados por ruta y `modulepreload` del chunk común.
+
+**Medición (build de producción):** archivos iniciales 297,24 → 249,16 kB (−48,08 kB); transferencia estimada 76,66 → 68,08 kB (−8,58 kB).
+
+**Pruebas:** Codex: 142 Angular correctas, incluidas las de rutas (3/3). Gemini: 18/18 E2E de la barra de conversaciones y comprobación real con un worker (`/` ~69 ms, `/chat` ~75 ms, sin errores de consola ni violaciones de CSP).
 
 ### Bloque 7 — Documentación ([PR #16](https://github.com/TwistedGrimTV12/Parley/pull/16))
 `LICENSE`, `docs/seguridad/RELEASE.md`, este registro, `docs/SEGUIMIENTO.md`, el generador reproducible y el Word de seguimiento en `docs/`. La licencia definitiva se incluye en el ZIP público; el Word y el seguimiento permanecen en el repo privado y se excluyen del ZIP.
