@@ -1407,7 +1407,13 @@ function pintarPrevia(adjunto, caja = null) {
     const x = document.createElement("span"); x.className = "archivo-quitar"; x.textContent = "✕";
     etiqueta.append(x); caja.append(etiqueta);
   }
-  caja.onclick = () => { pendientes = pendientes.filter(p => p !== adjunto); caja.remove(); };
+  caja.onclick = async () => {
+    pendientes = pendientes.filter(p => p !== adjunto); caja.remove();
+    if (/^[0-9]+_contexto_[\p{L}\p{N}_-]+\.md$/u.test(adjunto.nombre)) {
+      try { await post("/borrar-contexto", { nombre: adjunto.nombre }); }
+      catch (e) { mostrarToast("No se pudo borrar el contexto descartado: " + e.message, "error"); }
+    }
+  };
   return caja;
 }
 

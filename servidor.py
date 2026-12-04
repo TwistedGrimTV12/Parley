@@ -576,6 +576,64 @@ def contexto_para_llevar(conv, ia=""):
             "recortado": recortado, "texto": f"{intro}\n\n{reciente}\n\n---\nContinúa desde aquí: "}
 
 
+RE_CONTEXTO = re.compile(r"[0-9]+_contexto_[\w-]+\.md\Z")
+EDAD_CONTEXTO_HUERFANO = 24 * 60 * 60
+
+
+def _contextos_referenciados():
+    """Nombres usados por mensajes guardados. Un historial ilegible impide borrar por precaución."""
+    usados = set()
+    carpeta = carpeta_conversaciones()
+    if not carpeta.exists():
+        return usados
+    for ruta in carpeta.glob("*.json"):
+        if ruta.is_symlink():
+            raise OSError(f"Historial enlazado: {ruta}")
+        datos = json.loads(ruta.read_text(encoding="utf-8"))
+        for mensaje in datos.get("mensajes", []):
+            if not isinstance(mensaje, dict):
+                continue
+            for nombre in (*mensaje.get("imagenes", []), *mensaje.get("archivos", [])):
+                if isinstance(nombre, str) and RE_CONTEXTO.fullmatch(nombre):
+                    usados.add(nombre)
+            # También protege historiales antiguos que mencionan el nombre solo en el texto.
+            texto = mensaje.get("texto", "")
+            if isinstance(texto, str):
+                usados.update(RE_CONTEXTO_EN_TEXTO.findall(texto))
+    return usados
+
+
+RE_CONTEXTO_EN_TEXTO = re.compile(r"(?<![\w-])([0-9]+_contexto_[\w-]+\.md)(?![\w.-])")
+
+
+def limpiar_contextos_huerfanos(ahora=None):
+    """Borra solo transcripciones no referenciadas de más de 24 h, sin seguir enlaces."""
+    if ADJUNTOS.is_symlink() or not ADJUNTOS.is_dir():
+        return 0
+    limite = (time.time() if ahora is None else ahora) - EDAD_CONTEXTO_HUERFANO
+    with candado:
+        usados = _contextos_referenciados()
+        borrados = 0
+        with os.scandir(ADJUNTOS) as entradas:
+            for entrada in entradas:
+                if not RE_CONTEXTO.fullmatch(entrada.name) or not entrada.is_file(follow_symlinks=False):
+                    continue
+                if entrada.stat(follow_symlinks=False).st_mtime >= limite or entrada.name in usados:
+                    continue
+                (ADJUNTOS / entrada.name).unlink()
+                borrados += 1
+        return borrados
+
+
+def _limpiar_contextos_periodicamente():
+    while True:
+        time.sleep(60 * 60)
+        try:
+            limpiar_contextos_huerfanos()
+        except (OSError, ValueError, TypeError) as e:
+            print(f"Aviso: no pude limpiar contextos huérfanos: {e}", file=sys.stderr)
+
+
 def turno_de(id_):
     with candado:
         return turnos.setdefault(id_, threading.Lock())
@@ -3346,6 +3404,21 @@ class Manejador(BaseHTTPRequestHandler):
                 self._json(contexto_para_llevar(copia, str(datos.get("ia") or "")[:20]))
             except OSError as e:
                 raise ErrorPeticion(500, f"No pude guardar la transcripción: {e}")
+        elif ruta == "/borrar-contexto":
+            nombre = datos.get("nombre")
+            if not isinstance(nombre, str) or not RE_CONTEXTO.fullmatch(nombre):
+                raise ErrorPeticion(400, "Nombre de contexto no válido.")
+            with candado:
+                ruta_archivo = ADJUNTOS / nombre
+                if ADJUNTOS.is_symlink() or ruta_archivo.is_symlink():
+                    raise ErrorPeticion(400, "No se aceptan enlaces simbólicos.")
+                try:
+                    if nombre in _contextos_referenciados():
+                        raise ErrorPeticion(409, "El contexto ya forma parte de una conversación.")
+                    ruta_archivo.unlink(missing_ok=True)
+                except (OSError, ValueError, TypeError) as e:
+                    raise ErrorPeticion(500, f"No pude borrar el contexto: {e}")
+            self._json({"ok": True})
         elif ruta == "/importar-claude-web":
             # Uno o varios ZIP (la exportación nueva de claude.ai viene en partes: conversations, projects…).
             nombres = datos.get("nombres") or [datos.get("nombre", "")]
@@ -3536,6 +3609,11 @@ if __name__ == "__main__":
     print(f"  Carpeta de trabajo de las IAs: {TRABAJO}")
     asegurar_secreto_acceso()
     barrer_enlaces()
+    try:
+        limpiar_contextos_huerfanos()
+    except (OSError, ValueError, TypeError) as e:
+        print(f"Aviso: no pude limpiar contextos huérfanos: {e}", file=sys.stderr)
+    threading.Thread(target=_limpiar_contextos_periodicamente, daemon=True).start()
     print(f"\nAbre en tu navegador (el enlace vale una vez y caduca en {NONCE_VIDA} s):"
           f" http://127.0.0.1:{PUERTO}/?t={crear_enlace_unico()}")
     cmd_detener = "py parley.py detener" if procesos.es_windows() else "./chat-ias.sh detener"

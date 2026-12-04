@@ -606,6 +606,68 @@ class HistorialDeConversaciones(Base):
         self.assertIn("con todas las IAs activas", segundo["texto"])
         self.assertEqual(self.pedir("POST", "/llevar-contexto", {"id": "1" * 13}, h)[0], 404)
 
+    def test_limpieza_contextos_conserva_referenciados_y_recientes(self):
+        carpeta = Path(tempfile.mkdtemp(prefix="contextos-prueba-"))
+        self.addCleanup(shutil.rmtree, carpeta)
+        self.addCleanup(setattr, servidor, "ADJUNTOS", servidor.ADJUNTOS)
+        servidor.ADJUNTOS = carpeta
+        nombres = ["100_contexto_huerfano.md", "101_contexto_usado.md", "102_contexto_reciente.md"]
+        for nombre in nombres:
+            ruta = carpeta / nombre
+            ruta.write_text("transcripción", encoding="utf-8")
+            self.addCleanup(ruta.unlink, missing_ok=True)
+            os.utime(ruta, (100, 100))
+        os.utime(carpeta / nombres[2], (200000, 200000))
+        h = self.propias()
+        self.assertEqual(self.pedir("POST", "/mensaje", {"texto": "consulta", "archivos": [nombres[1]]}, h)[0], 200)
+        self.assertEqual(servidor.limpiar_contextos_huerfanos(ahora=200001), 1)
+        self.assertFalse((carpeta / nombres[0]).exists())
+        self.assertTrue((carpeta / nombres[1]).exists())
+        self.assertTrue((carpeta / nombres[2]).exists())
+
+    def test_limpieza_contextos_ignora_enlaces_y_otros_archivos(self):
+        carpeta = Path(tempfile.mkdtemp(prefix="contextos-prueba-"))
+        self.addCleanup(shutil.rmtree, carpeta)
+        self.addCleanup(setattr, servidor, "ADJUNTOS", servidor.ADJUNTOS)
+        servidor.ADJUNTOS = carpeta
+        fuera = TMP / "no-borrar-contexto.md"
+        fuera.write_text("privado", encoding="utf-8")
+        self.addCleanup(fuera.unlink, missing_ok=True)
+        enlace = carpeta / "103_contexto_enlace.md"
+        try:
+            enlace.symlink_to(fuera)
+        except OSError as e:
+            if getattr(e, "winerror", None) == 1314:
+                self.skipTest("Windows requiere permiso para enlaces simbólicos")
+            raise
+        self.addCleanup(enlace.unlink, missing_ok=True)
+        otro = carpeta / "104_otro.md"
+        otro.write_text("conservar", encoding="utf-8")
+        self.addCleanup(otro.unlink, missing_ok=True)
+        os.utime(otro, (100, 100))
+        self.assertEqual(servidor.limpiar_contextos_huerfanos(ahora=200000), 0)
+        self.assertEqual(fuera.read_text(encoding="utf-8"), "privado")
+        self.assertTrue(otro.exists())
+
+    def test_borrar_contexto_descartado_y_proteger_el_enviado(self):
+        h = self.propias()
+        carpeta = Path(tempfile.mkdtemp(prefix="contextos-prueba-"))
+        self.addCleanup(shutil.rmtree, carpeta)
+        self.addCleanup(setattr, servidor, "ADJUNTOS", servidor.ADJUNTOS)
+        servidor.ADJUNTOS = carpeta
+        libre = carpeta / "105_contexto_libre.md"
+        usado = carpeta / "106_contexto_usado.md"
+        for ruta in (libre, usado):
+            ruta.write_text("contenido", encoding="utf-8")
+            self.addCleanup(ruta.unlink, missing_ok=True)
+        self.assertEqual(self.pedir("POST", "/borrar-contexto", {"nombre": libre.name}, {})[0], 403)
+        self.assertEqual(self.pedir("POST", "/borrar-contexto", {"nombre": "../servidor.py"}, h)[0], 400)
+        self.assertEqual(self.pedir("POST", "/borrar-contexto", {"nombre": libre.name}, h)[0], 200)
+        self.assertFalse(libre.exists())
+        self.assertEqual(self.pedir("POST", "/mensaje", {"texto": "enviado", "archivos": [usado.name]}, h)[0], 200)
+        self.assertEqual(self.pedir("POST", "/borrar-contexto", {"nombre": usado.name}, h)[0], 409)
+        self.assertTrue(usado.exists())
+
     def test_la_respuesta_de_la_ia_tambien_se_guarda(self):
         h = self.propias()
         conv = self.nueva(h, "hola")
