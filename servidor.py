@@ -557,18 +557,22 @@ def contexto_para_llevar(conv, ia=""):
     tramo reciente (hasta MAX_HISTORIAL) y, si hubo recorte, la ruta del archivo con todo."""
     completo = exportar_conversacion(conv, "md")
     base = re.sub(r"[^\w\-]", "_", Path(completo["nombre"]).stem)[:60] or "conversacion"
-    nombre = f"{int(time.time() * 1000)}_contexto_{base}.md"
+    nombre = f"{next(_IDS)}_contexto_{base}.md"
     _carpeta_privada(ADJUNTOS)
-    _escribir_privado_atomico(ADJUNTOS / nombre, completo["contenido"])
+    ruta = ADJUNTOS / nombre
+    _escribir_privado_atomico(ruta, completo["contenido"])
     lineas = [f"[{m['autor']}]: {m['texto'].strip()}" for m in conv["mensajes"]]
     reciente = recortar_historial(lineas)
     recortado = len("\n\n".join(lineas)) > MAX_HISTORIAL
-    destino = f" a {ia}" if ia else ""
+    nombres_ia = {"claude": "Claude", "gemini": "Gemini", "codex": "Codex",
+                  "deepseek": "OpenRouter", "aistudio": "Gemini AI Studio"}
+    destino = (" con todas las IAs activas" if ia == "todos" else
+               f" con {nombres_ia[ia]}" if ia in nombres_ia else "")
     intro = (f"Continúo{destino} una conversación que empecé en otro chat de Parley. "
              f"La transcripción completa está adjunta ({nombre.split('_', 1)[1]}).")
     if recortado:
         intro += " Abajo va solo el tramo más reciente; lee el archivo si necesitas lo anterior."
-    return {"adjunto": nombre, "tamano": len(completo["contenido"].encode("utf-8")),
+    return {"adjunto": nombre, "tamano": ruta.stat().st_size,
             "recortado": recortado, "texto": f"{intro}\n\n{reciente}\n\n---\nContinúa desde aquí: "}
 
 

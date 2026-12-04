@@ -589,11 +589,21 @@ class HistorialDeConversaciones(Base):
         datos = json.loads(cuerpo)
         ruta = servidor.ADJUNTOS / datos["adjunto"]
         self.assertTrue(ruta.is_file())
-        self.assertEqual(ruta.stat().st_mode & 0o777, 0o600)
+        if os.name != "nt":
+            self.assertEqual(ruta.stat().st_mode & 0o777, 0o600)
         self.assertEqual(datos["tamano"], ruta.stat().st_size)
         self.assertIn("primera pregunta", ruta.read_text(encoding="utf-8"))
         self.assertIn("segundo mensaje", datos["texto"])
         self.assertFalse(datos["recortado"])
+        with mock.patch.object(servidor.time, "time", return_value=1700000000.0):
+            estado2, cuerpo2, _ = self.pedir("POST", "/llevar-contexto", {"id": conv, "ia": "todos"}, h)
+            estado3, cuerpo3, _ = self.pedir("POST", "/llevar-contexto", {"id": conv, "ia": "todos"}, h)
+        self.assertEqual((estado2, estado3), (200, 200))
+        segundo, tercero = json.loads(cuerpo2), json.loads(cuerpo3)
+        self.assertNotEqual(segundo["adjunto"], tercero["adjunto"])
+        self.assertTrue((servidor.ADJUNTOS / segundo["adjunto"]).is_file())
+        self.assertTrue((servidor.ADJUNTOS / tercero["adjunto"]).is_file())
+        self.assertIn("con todas las IAs activas", segundo["texto"])
         self.assertEqual(self.pedir("POST", "/llevar-contexto", {"id": "1" * 13}, h)[0], 404)
 
     def test_la_respuesta_de_la_ia_tambien_se_guarda(self):

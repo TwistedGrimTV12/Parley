@@ -18,7 +18,7 @@ Documento vivo del orquestador Parley. Se actualiza en cada bloque y alimenta el
 | 2 | Recursos y aviso de RAM | [PR #13](https://github.com/TwistedGrimTV12/Parley/pull/13) | 34 Python + 1 E2E; CI verde | Aprobado (Gemini) | Fusionado en `main` (`1148144`) |
 | 3 | Aislamiento y cabeceras | [PR #18](https://github.com/TwistedGrimTV12/Parley/pull/18) | 591 Python correctas, 6 omitidas (Codex); 186 correctas y 3 omitidas, `bwrap` real 30/30 (Gemini) | Aprobado (Gemini) | Fusionado en `main` (`cfc4429`) |
 | 4 | «Quién responde» | [PR #15](https://github.com/TwistedGrimTV12/Parley/pull/15), [PR #17](https://github.com/TwistedGrimTV12/Parley/pull/17) | 29 E2E locales; CI del #15 verde | Aprobado (Gemini) | #15 fusionado en la rama del #14 (`57102b0`); #17 fusionado en `main` (`0c9a12d`) |
-| 5 | Historial y contexto para llevar | — | — | — | Pendiente |
+| 5 | Historial y contexto para llevar | [PR #19](https://github.com/TwistedGrimTV12/Parley/pull/19) | 593 Python correctas, 6 omitidas y E2E de ↪ (Codex); 178 correctas y 3 omitidas (Gemini) | Con cambios (Gemini): CI de Windows en rojo | En corrección; sin fusionar |
 | 6 | Angular con carga diferida | — | — | — | Pendiente |
 | 7 | Documentación | [PR #16](https://github.com/TwistedGrimTV12/Parley/pull/16) | Generación Word y validación de contenido; CI verde antes del ajuste | Aprobado (Gemini) tras el ajuste | Fusionado en `main` (`904e3d4`) |
 
@@ -39,6 +39,10 @@ Orden de implementación: 2, 1, 4, 3, 5, 6, 7. Los bloques 3 y 5 comparten hunks
 | 2 | `app.js`: si llegara `libre_mb: null`, `Number(null)` da 0 y mostraría «0.0 GB» | Menor | Abierto; hoy no ocurre |
 | 2 | `servidor.py`: tras `cola:memoria` se emite un `cola:fin` inmediato | Menor | Inofensivo en `app.js` |
 | 2 | Lectura de memoria de Windows sin validar en equipo real | Riesgo | Sin probar |
+| 5 | `tests/test_servidor.py`: el `assertEqual(... & 0o777, 0o600)` no tiene guarda `os.name != "nt"`; falla en Windows (`438 != 384`) | Bloqueante | Codex corrige |
+| 5 | `tamano` de `contexto_para_llevar` se calcula en bytes UTF-8 y en Windows el archivo se guarda con `\r\n`; fallará la comparación con `st_size`. Usar el tamaño real en disco o escribir con `newline="\n"` | Bloqueante | Codex corrige |
+| 5 | `app.js`: `elegirIADestino` ofrece IAs no conectadas; con `ia="todos"` la introducción dice «a todos» | Menor | Codex corrige |
+| 5 | `servidor.py`: el nombre del archivo usa milisegundos; dos peticiones en el mismo ms pueden pisarse | Menor | Codex corrige |
 
 ## 5. Riesgos y deuda
 
@@ -46,11 +50,12 @@ Orden de implementación: 2, 1, 4, 3, 5, 6, 7. Los bloques 3 y 5 comparten hunks
 - El repo de trabajo tiene archivos locales que no deben subirse: `config.json`, `uso.json`, `conversaciones/`, `adjuntos/`. Gemini lo comprueba en cada PR.
 - Hay copias `servidor.py.bak*` en el árbol; conviene excluirlas o borrarlas antes de empaquetar.
 - Bloque 3: el aislamiento con `--tmpfs` solo existe en Linux con `bwrap`; Windows sigue sin sandbox del sistema operativo.
+- Bloque 5: cada `*_contexto_*.md` queda en `TRABAJO/adjuntos/`, que se monta en el sandbox de todas las IAs. Persiste aunque el usuario quite el adjunto o no envíe el mensaje, y una IA de un chat posterior podría leerlo, incluso sin acceso al PC. Límite conocido; a futuro, limpiar borradores huérfanos o sacar `ADJUNTOS` de `TRABAJO`.
 - Antes del próximo release `v*`: decidir si `LICENSE` va en el instalador de Windows y depurar o excluir `CHANGELOG.md` del ZIP público.
 
 ## 6. Backlog
 
-- **PAR-002:** botón ↪ (llevar contexto). Depende de `contexto_para_llevar` del bloque 5. Pendiente reproducir el fallo en el servidor aislado.
+- **PAR-002:** botón ↪ (llevar contexto). El código está en el [PR #19](https://github.com/TwistedGrimTV12/Parley/pull/19) (bloque 5). Pendiente reproducir el fallo original en el servidor aislado.
 - Encuesta de usuarios: formulario creado, falta probar los saltos con una respuesta de prueba.
 
 ## 7. Historial de este documento
@@ -63,3 +68,4 @@ Orden de implementación: 2, 1, 4, 3, 5, 6, 7. Los bloques 3 y 5 comparten hunks
 | 2026-12-03 | Licencia completada con los datos del titular e incluida en el ZIP público; la verificación del empaquetado comprueba que no queden marcadores pendientes | Codex |
 | 2026-12-03 | #16 y #17 fusionados en `main`; bloque 3 documentado y enviado a revisión (auditoría de Gemini: aprobado) | Claude |
 | 2026-12-04 | #18 (bloque 3) fusionado en `main` (`cfc4429`); siguiente: bloque 5 | Claude |
+| 2026-12-03 | #19 (bloque 5) abierto; auditoría de Gemini: con cambios (CI de Windows y menores). Riesgo de persistencia de `*_contexto_*.md` registrado | Claude |

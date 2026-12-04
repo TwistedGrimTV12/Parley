@@ -1741,7 +1741,7 @@ async function llevarContexto(c, ia) {
     const d = await post("/llevar-contexto", { id: c.id, ia });
     fijarConv(null); chat.innerHTML = ""; reiniciarTiempos();
     const selector = $("quien");
-    if ([...selector.options].some(o => o.value === ia)) {
+    if (ia === "todos" || [...selector.options].some(o => o.value === ia && !o.disabled && !o.hidden)) {
       selector.value = ia;
       selector.dispatchEvent(new Event("change", { bubbles: true }));
     }
@@ -1754,7 +1754,11 @@ async function llevarContexto(c, ia) {
 }
 function elegirIADestino(c, fila) {
   const sel = document.createElement("select"); sel.className = "hist-elegir";
-  [["\u0000", "Llevar a…"], ["claude", "Claude"], ["gemini", "Gemini"], ["codex", "Codex"], ["todos", "Todas las activas"]].forEach(([v, t]) => {
+  const nombres = { claude: "Claude", gemini: "Gemini", codex: "Codex", deepseek: "OpenRouter", aistudio: "Gemini AI Studio" };
+  const activas = [...$("quien").options].filter(o => nombres[o.value] && !o.disabled && !o.hidden);
+  const destinos = [["\u0000", "Llevar a…"], ...activas.map(o => [o.value, nombres[o.value]])];
+  if (activas.length > 1) destinos.push(["todos", "Todas las activas"]);
+  destinos.forEach(([v, t]) => {
     const o = document.createElement("option"); o.value = v; o.textContent = t; sel.append(o);
   });
   sel.onclick = e => e.stopPropagation();
