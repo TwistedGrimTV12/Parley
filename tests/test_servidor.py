@@ -634,7 +634,12 @@ class HistorialDeConversaciones(Base):
         fuera.write_text("privado", encoding="utf-8")
         self.addCleanup(fuera.unlink, missing_ok=True)
         enlace = carpeta / "103_contexto_enlace.md"
-        enlace.symlink_to(fuera)
+        try:
+            enlace.symlink_to(fuera)
+        except OSError as e:
+            if getattr(e, "winerror", None) == 1314:
+                self.skipTest("Windows requiere permiso para enlaces simbólicos")
+            raise
         self.addCleanup(enlace.unlink, missing_ok=True)
         otro = carpeta / "104_otro.md"
         otro.write_text("conservar", encoding="utf-8")
