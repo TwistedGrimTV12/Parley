@@ -1,0 +1,70 @@
+LICENCIA DE USO DE PARLEY (EULA)
+Versión del documento: 1.0 — 2026
+
+Copyright © 2026 Huaman Rodriguez Gerardo Saul. Todos los derechos reservados.
+«Parley» y su logotipo son marcas del titular (o están en trámite de registro).
+
+Al descargar, instalar o usar Parley («el Software») aceptas estos términos.
+Si no los aceptas, no lo uses.
+
+1. CONCESIÓN
+El titular te concede una licencia personal, no exclusiva, intransferible y
+revocable para instalar y usar el Software en tus propios equipos, para uso
+personal o interno de tu trabajo.
+
+2. LO QUE NO PUEDES HACER
+Salvo permiso escrito del titular, no puedes:
+  a) copiar o redistribuir el Software, ni publicarlo, ni ofrecerlo a terceros,
+     ni venderlo, alquilarlo o sublicenciarlo;
+  b) crear y distribuir obras derivadas, ni publicar versiones modificadas;
+  c) eliminar o alterar avisos de autoría, de marca o de licencia;
+  d) eludir, desactivar o modificar la comprobación de licencia o las firmas
+     de las actualizaciones;
+  e) hacer ingeniería inversa, descompilar o desensamblar el Software, salvo
+     en la medida en que la ley aplicable lo permita expresamente;
+  f) ofrecer el Software como servicio a terceros.
+
+3. COMPONENTES DE TERCEROS
+El Software puede incluir o invocar componentes de terceros (por ejemplo,
+Python, bibliotecas y las herramientas de línea de comandos de Claude, Gemini u
+otros proveedores). Se rigen por sus propias licencias y términos, que debes
+cumplir por tu cuenta. Parley no incluye cuentas ni claves de esos proveedores:
+usas las tuyas.
+
+4. TUS DATOS
+Parley funciona en tu equipo. Tus conversaciones y archivos se guardan
+localmente. La comprobación de licencia se hace sin conexión y Parley no envía
+telemetría ni datos de uso al titular. Las únicas conexiones de red propias de
+Parley son: (a) la consulta a GitHub para comprobar y descargar actualizaciones
+firmadas, y (b) las consultas de cuota de uso a Anthropic y OpenAI, que solo se
+hacen cuando tú las pides y con tus propias sesiones locales. El contenido que envíes a un proveedor de IA mediante sus
+herramientas queda sujeto a las políticas de ese proveedor.
+
+5. PROPIEDAD
+El Software se licencia, no se vende. El titular conserva todos los derechos
+que esta licencia no te concede expresamente.
+
+6. SIN GARANTÍA
+EL SOFTWARE SE ENTREGA «TAL CUAL», SIN GARANTÍA DE NINGÚN TIPO, EXPRESA O
+IMPLÍCITA, INCLUIDAS LAS DE COMERCIABILIDAD, IDONEIDAD PARA UN FIN CONCRETO Y
+AUSENCIA DE ERRORES. Las respuestas generadas por las IAs pueden ser
+incorrectas; revísalas antes de usarlas.
+
+7. LIMITACIÓN DE RESPONSABILIDAD
+En la medida que la ley lo permita, el titular no responderá por daños
+indirectos, pérdida de datos o de beneficios derivados del uso del Software. Su
+responsabilidad total no excederá lo que hayas pagado por la licencia, o cero
+si el Software fue gratuito. Nada de esto limita responsabilidades que la ley no
+permita limitar.
+
+8. TERMINACIÓN
+La licencia termina automáticamente si incumples estos términos. Al terminar
+debes dejar de usar el Software y borrar tus copias.
+
+9. LEY APLICABLE
+Estos términos se rigen por las leyes de la República del Perú. Para cualquier
+disputa, las partes se someten a los jueces y tribunales de Lima, Perú, sin
+perjuicio de los derechos que la ley reconozca al consumidor.
+
+10. CONTACTO
+parley.app.contacto@gmail.com
