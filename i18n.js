@@ -101,8 +101,10 @@
     "Cuánto cuida Parley tu RAM y tu CPU cuando las IAs trabajan.": "How much Parley protects your RAM and CPU while the AIs work.",
     "Perfil de recursos": "Resource profile",
     "Ligero": "Light", "Sin límites": "Unlimited",
-    "Una IA a la vez, prioridad mínima y pocos hilos. Espera si queda poca RAM. Para equipos justos o si trabajas con otras cosas abiertas.":
-      "One AI at a time, lowest priority and few threads. Waits if RAM is low. For modest machines or when you have other things open.",
+    "Una IA a la vez, prioridad mínima y pocos hilos. Avisa si queda poca RAM. Para equipos justos o si trabajas con otras cosas abiertas.":
+      "One AI at a time, lowest priority and few threads. Warns if RAM is low. For modest machines or when you have other things open.",
+    "Poca memoria libre ({libre} GB): puede ir lento.": "Low free memory ({libre} GB): it may run slowly.",
+    "Poca memoria libre: puede ir lento.": "Low free memory: it may run slowly.",
     "Hasta 3 IAs a la vez según tus núcleos y prioridad baja. Si hay más turnos, esperan en cola.":
       "Up to 3 AIs at once depending on your cores, at low priority. Extra turns wait in a queue.",
     "Sin cola ni prioridad baja ni aviso de memoria. Con varias conversaciones o tareas pesadas puede saturar tu equipo.":

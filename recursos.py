@@ -2,15 +2,15 @@
 
 Tres perfiles que elige el usuario en Ajustes:
   - «ligero»      equipos justos o trabajo en paralelo: 1 proceso a la vez, prioridad mínima, pocos hilos.
-  - «normal»      por defecto: hasta 3 procesos según los núcleos, prioridad baja.
+  - «normal»      hasta 3 procesos según los núcleos, prioridad baja.
   - «sin_limites» no se toca nada (el comportamiento de antes).
 
 Qué hace cada pieza:
   - `Cola`: tope de IAs locales (claude/agy) corriendo a la vez. Los turnos que sobran esperan en fila
     (FIFO), se pueden cancelar con ⏹ y avisan de su posición. El límite se lee en cada vuelta, así que
     cambiar de perfil se nota al instante.
-  - Memoria: antes de lanzar un proceso se mira la RAM libre (/proc/meminfo, sin dependencias). Si falta,
-    se espera un tiempo acotado y se avisa; nunca se queda colgado para siempre.
+  - Memoria: antes de lanzar un proceso se mira la RAM libre (/proc/meminfo, sin dependencias).
+    Si falta, se avisa y el proceso sigue sin esperar.
   - `prefijo_prioridad`: antepone `nice` (e `ionice`) al comando. Se hace así y no con `preexec_fn`,
     que puede bloquearse tras un fork en un servidor con hilos.
   - `entorno_hilos` y `pauta_para_ia`: lo que lance la IA (ffmpeg, tests, builds, scripts de imagen)
@@ -22,13 +22,10 @@ import os
 import shutil
 import sys
 import threading
-import time
 from contextlib import contextmanager
 
-PERFIL_DEFECTO = "normal"
 PERFILES_VALIDOS = ("ligero", "normal", "sin_limites")
-ESPERA_MAX_RAM = 120      # segundos que se espera a que haya memoria antes de seguir de todas formas
-SONDEO = 0.25             # cada cuánto se revisa si se canceló, cambió el límite o hay memoria
+SONDEO = 0.25             # cada cuánto se revisa si se canceló o cambió el límite de procesos
 
 _IDLE_PRIORITY_CLASS = 0x00000040
 _BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
@@ -39,12 +36,12 @@ def _es_windows():
 
 
 def perfil(nombre):
-    """Valores del perfil (un nombre desconocido cae en «normal»). El tope de procesos de «normal» se
+    """Valores del perfil (un nombre desconocido cae en el recomendado). El tope de procesos de «normal» se
     calcula con los núcleos del equipo: uno por cada 4, entre 1 y 3. En «sin_limites» todo vale 0 = sin tope."""
     if nombre not in PERFILES_VALIDOS:
         nombre = PERFIL_DEFECTO
     if nombre == "ligero":
-        datos = {"procesos": 1, "ram_min_mb": 3072, "nice": 15, "ionice": ("3", None), "hilos": 2}
+        datos = {"procesos": 1, "ram_min_mb": 2048, "nice": 15, "ionice": ("3", None), "hilos": 2}
     elif nombre == "sin_limites":
         datos = {"procesos": 0, "ram_min_mb": 0, "nice": 0, "ionice": None, "hilos": 0}
     else:
@@ -62,8 +59,8 @@ def _leer_meminfo():
         return f.read()
 
 
-def _memoria_windows_mb():
-    """RAM física disponible en MB mediante GlobalMemoryStatusEx (Windows, solo stdlib)."""
+def _memoria_windows_mb(campo="ullAvailPhys"):
+    """RAM física disponible o total en MB mediante GlobalMemoryStatusEx (Windows, solo stdlib)."""
     if sys.platform != "win32":
         return None
     try:
@@ -85,7 +82,7 @@ def _memoria_windows_mb():
         estado = _MEMORYSTATUSEX()
         estado.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
         if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(estado)):
-            return int(estado.ullAvailPhys // (1024 * 1024))
+            return int(getattr(estado, campo) // (1024 * 1024))
     except Exception:
         pass
     return None
@@ -102,6 +99,27 @@ def memoria_disponible_mb():
     except (OSError, ValueError, IndexError):
         pass
     return None
+
+
+def memoria_total_mb():
+    """RAM física total en MiB, o None si el sistema no la informa."""
+    if _es_windows():
+        return _memoria_windows_mb("ullTotalPhys")
+    try:
+        for linea in _leer_meminfo().splitlines():
+            if linea.startswith("MemTotal:"):
+                return int(linea.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def perfil_recomendado():
+    total = memoria_total_mb()
+    return "ligero" if total is not None and total <= 8192 else "normal"
+
+
+PERFIL_DEFECTO = perfil_recomendado()
 
 
 # ---------- prioridad, hilos y pauta para la IA ----------
@@ -210,15 +228,16 @@ class Cola:
             self._cond.notify_all()
 
     @contextmanager
-    def plaza(self, limite, cancelado, avisar, ram_min=lambda: 0, sondeo=SONDEO, espera_max_ram=ESPERA_MAX_RAM):
+    def plaza(self, limite, cancelado, avisar, ram_min=lambda: 0, sondeo=SONDEO, espera_max_ram=None):
         """`with cola.plaza(...) as ok:` → ok False si el usuario canceló mientras esperaba (no ejecutar nada).
-        limite(), cancelado() y ram_min() se consultan en cada vuelta (el perfil puede cambiar en caliente).
-        avisar(motivo, posicion, a, b): «procesos» (posición, activos, tope) o «memoria» (0, libre_mb, mínimo_mb)."""
+        limite() y cancelado() se consultan durante la espera por procesos; ram_min() al obtener plaza.
+        avisar(motivo, posicion, a, b): «procesos» (posición, activos, tope) o «memoria» (0, libre_mb, mínimo_mb).
+        espera_max_ram se conserva por compatibilidad, aunque la RAM ya no causa esperas."""
         if not self._entrar(limite, cancelado, avisar, sondeo):
             yield False
             return
         try:
-            if not self._esperar_memoria(ram_min, cancelado, avisar, sondeo, espera_max_ram):
+            if not self._avisar_memoria(ram_min, cancelado, avisar):
                 yield False
             else:
                 yield True
@@ -226,26 +245,17 @@ class Cola:
             self._salir()
 
     @staticmethod
-    def _esperar_memoria(ram_min, cancelado, avisar, sondeo, espera_max):
-        """Con la plaza ya tomada (así solo espera uno y los demás siguen en fila). False = cancelado."""
+    def _avisar_memoria(ram_min, cancelado, avisar):
+        """Comprueba una vez la RAM al obtener plaza. False = cancelado."""
+        if cancelado():
+            return False
         minimo = ram_min()
         if minimo <= 0:
             return True
-        inicio = time.monotonic()
-        avisado = False
-        while True:
-            libre = memoria_disponible_mb()
-            if libre is None or libre >= minimo:
-                return True
-            if cancelado():
-                return False
-            if time.monotonic() - inicio >= espera_max:
-                return True      # mejor seguir (el usuario ya vio el aviso) que dejar el turno colgado
-            if not avisado:
-                avisado = True
-                avisar("memoria", 0, libre, minimo)
-            time.sleep(sondeo)
-            minimo = ram_min()
+        libre = memoria_disponible_mb()
+        if libre is not None and libre < minimo:
+            avisar("memoria", 0, libre, minimo)
+        return True
 
 
 COLA = Cola()
