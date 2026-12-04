@@ -14,15 +14,15 @@ Documento vivo del orquestador Parley. Se actualiza en cada bloque y alimenta el
 
 | # | Bloque | Rama / PR | Pruebas | Auditoría | Estado |
 |---|---|---|---|---|---|
-| 1 | Cuotas: % restante / % usado y tokens | [PR #14](https://github.com/TwistedGrimTV12/Parley/pull/14) | 9 Python + 18 E2E locales | Pendiente (Gemini) | PR abierto; CI pendiente |
+| 1 | Cuotas: % restante / % usado y tokens | [PR #14](https://github.com/TwistedGrimTV12/Parley/pull/14) | 9 Python + 18 E2E locales; CI verde | Aprobado (Gemini) | Fusionado en `main` (`40d5a8d`) |
 | 2 | Recursos y aviso de RAM | [PR #13](https://github.com/TwistedGrimTV12/Parley/pull/13) | 34 Python + 1 E2E; CI verde | Aprobado (Gemini) | Fusionado en `main` (`1148144`) |
 | 3 | Aislamiento y cabeceras | — | — | — | Pendiente |
-| 4 | «Quién responde» | [PR #15](https://github.com/TwistedGrimTV12/Parley/pull/15) | 29 E2E locales | Pendiente (Gemini) | PR abierto sobre #14 |
+| 4 | «Quién responde» | [PR #15](https://github.com/TwistedGrimTV12/Parley/pull/15), [PR #17](https://github.com/TwistedGrimTV12/Parley/pull/17) | 29 E2E locales; CI del #15 verde | Aprobado (Gemini) | #15 fusionado en la rama del #14 (`57102b0`); #17 abierto para integrar en `main` |
 | 5 | Historial y contexto para llevar | — | — | — | Pendiente |
 | 6 | Angular con carga diferida | — | — | — | Pendiente |
-| 7 | Documentación | Este PR | Generación Word y validación de contenido | Pendiente (Gemini) | En curso (Claude + Codex) |
+| 7 | Documentación | [PR #16](https://github.com/TwistedGrimTV12/Parley/pull/16) | Generación Word y validación de contenido; CI verde antes del ajuste | Con cambios (Gemini); requiere nueva revisión | PR abierto |
 
-Orden de implementación: 2, 1, 4, 3, 5, 6, 7. Los bloques 3 y 5 comparten hunks de `servidor.py` y se separan con `git add -p`. El PR #15 se basa temporalmente en la rama del #14; al fusionar el #14 se cambiará su base a `main`.
+Orden de implementación: 2, 1, 4, 3, 5, 6, 7. Los bloques 3 y 5 comparten hunks de `servidor.py` y se separan con `git add -p`.
 
 ## 3. Reparto de roles
 
@@ -57,3 +57,4 @@ Orden de implementación: 2, 1, 4, 3, 5, 6, 7. Los bloques 3 y 5 comparten hunks
 |---|---|---|
 | 2026-12-03 | Primera versión: bloques, roles y PR #13 | Claude |
 | 2026-12-03 | Estado de fusión del #13 y apertura de los PR #14 y #15; generador incorporado al repo privado | Codex |
+| 2026-12-03 | #14 fusionado en `main`; #15 fusionado en su base temporal, con #17 abierto para integrarlo en `main`; #16 corregido para excluir documentación interna y licencia en borrador del ZIP | Codex |

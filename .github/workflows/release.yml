@@ -101,6 +101,8 @@ jobs:
                  "$staging/docs/AUDITORIA-SEGURIDAD-2026-11.md" \
                  "$staging/docs/REVISION-ORQUESTADOR.md" \
                  "$staging/docs/HANDOFF-EQUIPO-SUBAGENTES-2026-11-29.md" \
+                 "$staging/docs/Parley-Documentacion-y-Product-Backlog.docx" \
+                 "$staging/docs/SEGUIMIENTO.md" "$staging/LICENSE" \
                  "$staging/AGENTS.md" "$staging/CONTEXTO.md" "$staging/PRODUCT.md" \
                  "$staging/DESIGN.md" "$staging/ROADMAP.md" "$staging/CAMBIOS.md" \
                  "$staging/.gitleaksignore" "$staging/restaurar.sh"
@@ -117,7 +119,7 @@ jobs:
           assert any(n.startswith("web/dist/main-") and n.endswith(".js") for n in names), "Falta el bundle JS de web/dist"
           nm = [n for n in names if n.startswith("web/node_modules/")]
           assert not nm, f"web/node_modules no debe ir en el zip: {nm[:3]}"
-          prohibidos = [n for n in names if n.startswith((".git/", ".github/", "./", "tests/", "e2e/", "tools/", "empaquetado/", "web/src/", "docs/seguridad/", "docs/superpowers/", "docs/adr/")) or n in ("AGENTS.md", "CONTEXTO.md", "PRODUCT.md", "DESIGN.md", "ROADMAP.md", "restaurar.sh")]
+          prohibidos = [n for n in names if n.startswith((".git/", ".github/", "./", "tests/", "e2e/", "tools/", "empaquetado/", "web/src/", "docs/seguridad/", "docs/superpowers/", "docs/adr/")) or n in ("AGENTS.md", "CONTEXTO.md", "PRODUCT.md", "DESIGN.md", "ROADMAP.md", "restaurar.sh", "docs/Parley-Documentacion-y-Product-Backlog.docx", "docs/SEGUIMIENTO.md", "LICENSE")]
           assert not prohibidos, f"Entradas no permitidas en el zip: {prohibidos[:5]}"
           print(f"Zip verificado: {len(names)} archivos.")
           PY

@@ -23,17 +23,17 @@ Estado: **aprobado por Gemini y fusionado** (commit `33201ee`, merge `1148144`).
 **Pruebas:** 34 Python y 1 E2E (Codex); 34 + 23 (2 omitidas) + 27 Python y comprobaciones de sintaxis (Gemini). **No probado:** lectura de memoria en Windows real; suite completa.
 
 ### Bloque 1 — Cuotas ([PR #14](https://github.com/TwistedGrimTV12/Parley/pull/14))
-Estado: **en revisión de Gemini y CI**. Unifica el encabezado y el panel en «% restante» por defecto, con alternador persistente a «% usado». Usa solo la cuota de la sesión de cinco horas; si falta, muestra tokens. OpenRouter free y Gemini AI Studio muestran consumo en tokens sin barra porcentual. Claude conserva la utilización de cinco horas recibida en los eventos de cuota. El botón de reintento avisa del consumo posible.
+Estado: **aprobado por Gemini y fusionado** (merge `40d5a8d`). Unifica el encabezado y el panel en «% restante» por defecto, con alternador persistente a «% usado». Usa solo la cuota de la sesión de cinco horas; si falta, muestra tokens. OpenRouter free y Gemini AI Studio muestran consumo en tokens sin barra porcentual. Claude conserva la utilización de cinco horas recibida en los eventos de cuota. El botón de reintento avisa del consumo posible.
 
-**Pruebas locales:** 9 Python y 18 E2E del área afectada, un worker; sintaxis JavaScript y `git diff --check`. La suite completa y la auditoría están pendientes.
+**Pruebas:** 9 Python y 18 E2E locales del área afectada, un worker; sintaxis JavaScript y `git diff --check`. CI 7/7 en verde.
 
 ### Bloque 3 — Aislamiento y cabeceras de seguridad (pendiente)
 Rutas de caché de agy y cabeceras de seguridad en el servidor.
 
 ### Bloque 4 — «Quién responde» ([PR #15](https://github.com/TwistedGrimTV12/Parley/pull/15))
-Estado: **en revisión de Gemini y CI**. El chat nuevo empieza sin IA elegida; enviar requiere selección explícita y conserva el borrador si falta. Se puede desmarcar todo y «Nueva» limpia la selección. Las respuestas a encuestas esperan a que se elija equipo y se pulse «Enviar ahora».
+Estado: **aprobado por Gemini y fusionado en la rama temporal de cuotas** (merge `57102b0`); [PR #17](https://github.com/TwistedGrimTV12/Parley/pull/17) abierto para integrarlo en `main`. El chat nuevo empieza sin IA elegida; enviar requiere selección explícita y conserva el borrador si falta. Se puede desmarcar todo y «Nueva» limpia la selección. Las respuestas a encuestas esperan a que se elija equipo y se pulse «Enviar ahora».
 
-**Pruebas locales:** 29 E2E con un worker; sintaxis JavaScript y `git diff --check`. La suite completa y la auditoría están pendientes.
+**Pruebas:** 29 E2E locales con un worker; sintaxis JavaScript y `git diff --check`. CI 7/7 en verde.
 
 ### Bloque 5 — Historial (pendiente)
 Índice en caché de conversaciones y `contexto_para_llevar` (base del ↪ de PAR-002).
@@ -41,8 +41,8 @@ Estado: **en revisión de Gemini y CI**. El chat nuevo empieza sin IA elegida; e
 ### Bloque 6 — Angular (pendiente)
 Rutas con carga diferida. `web/dist` se regenera una sola vez, aquí.
 
-### Bloque 7 — Documentación (este PR)
-`LICENSE`, `docs/seguridad/RELEASE.md`, este registro, `docs/SEGUIMIENTO.md`, el generador reproducible y el Word de seguimiento en `docs/`.
+### Bloque 7 — Documentación ([PR #16](https://github.com/TwistedGrimTV12/Parley/pull/16))
+`LICENSE`, `docs/seguridad/RELEASE.md`, este registro, `docs/SEGUIMIENTO.md`, el generador reproducible y el Word de seguimiento en `docs/`. El Word, el seguimiento y la licencia en borrador permanecen en el repo privado y se excluyen del ZIP público.
 
 ## 0.2.3
 
