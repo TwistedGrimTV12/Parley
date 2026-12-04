@@ -224,6 +224,12 @@ class WindowsSinShell(Base):
         self.assertNotIn('--disallowedTools', args)
         self.assertIn('--dangerously-skip-permissions', args)
 
+    def test_claude_no_guarda_sesion_en_disco_para_no_mezclar_chats(self):
+        args = self._args(servidor.responder_claude, self._config(), windows=False)
+        self.assertIn('--no-session-persistence', args)
+        self.assertNotIn('--continue', args)
+        self.assertNotIn('--resume', args)
+
     def test_claude_en_linux_con_permisos_totales_conserva_el_shell(self):
         args = self._args(servidor.responder_claude, self._config(sin_permisos=True), windows=False)
         self.assertNotIn('--disallowedTools', args)

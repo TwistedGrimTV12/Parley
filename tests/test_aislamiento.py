@@ -218,6 +218,79 @@ class TestAislamientoLogica(unittest.TestCase):
             tmpfs = {cmd[i + 1] for i, a in enumerate(cmd[:-1]) if a == "--tmpfs"}
             self.assertIn(str(r["omniroute"]), tmpfs)
 
+    def test_gemini_usa_tmpfs_y_solo_monta_ro_archivos_existentes(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="parley-aisl-agy-args-") as tmp:
+            r = _crear_entorno_simulado(Path(tmp))
+            agy_dir = r["agy_dir"]
+            (agy_dir / "cache").mkdir(parents=True, exist_ok=True)
+            (agy_dir / "installation_id").write_text("inst-123\n", encoding="utf-8")
+            (agy_dir / "cache" / "default_project_id.txt").write_text("default-cli-project\n", encoding="utf-8")
+
+            for acceso_pc, pc_ro in ((False, True), (True, False)):
+                with self.subTest(acceso_pc=acceso_pc, pc_solo_lectura=pc_ro):
+                    cmd = aislamiento.envolver_comando(
+                        ["/bin/true"],
+                        ia="gemini",
+                        trabajo=r["trabajo"],
+                        carpeta_programa=r["programa"],
+                        acceso_pc=acceso_pc,
+                        pc_solo_lectura=pc_ro,
+                        home=r["home"],
+                        estado_parley=r["estado"],
+                        config_parley=r["config"],
+                        bwrap="/usr/bin/bwrap",
+                        es_windows=False,
+                        env={},
+                        comprobar_bwrap=False,
+                    )
+                    pares_tmpfs = {cmd[i + 1] for i, a in enumerate(cmd[:-1]) if a == "--tmpfs"}
+                    pares_bind = {cmd[i + 1] for i, a in enumerate(cmd[:-1]) if a == "--bind"}
+                    pares_ro = {cmd[i + 1] for i, a in enumerate(cmd[:-1]) if a == "--ro-bind"}
+                    self.assertIn(str(agy_dir), pares_tmpfs)
+                    self.assertNotIn(str(agy_dir), pares_bind)
+                    self.assertIn(str(agy_dir / "installation_id"), pares_ro)
+                    self.assertIn(str(agy_dir / "cache" / "default_project_id.txt"), pares_ro)
+                    self.assertIn(str(agy_dir / "settings.json"), pares_ro)
+                    self.assertNotIn(str(agy_dir / "cache" / "nux_state.json"), pares_ro)
+
+            # Si tampoco existen installation_id ni settings.json, no debe añadirlos.
+            (agy_dir / "installation_id").unlink()
+            (agy_dir / "settings.json").unlink()
+            cmd_sin = aislamiento.envolver_comando(
+                ["/bin/true"],
+                ia="gemini",
+                trabajo=r["trabajo"],
+                carpeta_programa=r["programa"],
+                home=r["home"],
+                estado_parley=r["estado"],
+                config_parley=r["config"],
+                bwrap="/usr/bin/bwrap",
+                es_windows=False,
+                env={},
+                comprobar_bwrap=False,
+            )
+            pares_ro_sin = {cmd_sin[i + 1] for i, a in enumerate(cmd_sin[:-1]) if a == "--ro-bind"}
+            self.assertNotIn(str(agy_dir / "installation_id"), pares_ro_sin)
+            self.assertNotIn(str(agy_dir / "settings.json"), pares_ro_sin)
+
+            # Claude y Codex siguen montando su directorio de estado con --bind.
+            for ia, ruta_cli in (("claude", r["claude_dir"]), ("codex", r["codex_dir"])):
+                cmd_cli = aislamiento.envolver_comando(
+                    ["/bin/true"],
+                    ia=ia,
+                    trabajo=r["trabajo"],
+                    carpeta_programa=r["programa"],
+                    home=r["home"],
+                    estado_parley=r["estado"],
+                    config_parley=r["config"],
+                    bwrap="/usr/bin/bwrap",
+                    es_windows=False,
+                    env={},
+                    comprobar_bwrap=False,
+                )
+                pares_bind_cli = {cmd_cli[i + 1] for i, a in enumerate(cmd_cli[:-1]) if a == "--bind"}
+                self.assertIn(str(ruta_cli), pares_bind_cli, ia)
+
 
 _DIAG_REAL = aislamiento.diagnostico(env={})
 
@@ -339,6 +412,7 @@ class TestAislamientoRealBwrap(unittest.TestCase):
             self.assertNotIn("codex-secret", res.stdout)
             self.assertIn("AGY_SET=BLOCKED", res.stdout)
             self.assertIn("AGY_HIST=OK", res.stdout)
+            self.assertEqual((r["agy_dir"] / "history.jsonl").read_text(encoding="utf-8"), '{"msg": "privado"}\n')
 
     def test_acceso_pc_con_escritura_sigue_protegiendo_programa_settings_y_secretos(self) -> None:
         with tempfile.TemporaryDirectory(prefix="parley-aisl-pc-") as tmp:
@@ -534,6 +608,86 @@ class TestAislamientoRealBwrap(unittest.TestCase):
             # Los archivos originales en el host no fueron alterados.
             self.assertIn("youtube", (r["agy_cfg_dir"] / "mcp_config.json").read_text(encoding="utf-8"))
             self.assertIn("pwn", (ws_agents / "hooks.json").read_text(encoding="utf-8"))
+
+    def test_gemini_estado_es_efimero_en_tmpfs_con_y_sin_acceso_pc(self) -> None:
+        for acceso_pc, pc_ro in ((False, True), (True, False)):
+            with self.subTest(acceso_pc=acceso_pc, pc_solo_lectura=pc_ro), tempfile.TemporaryDirectory(
+                prefix="parley-aisl-agy-tmpfs-"
+            ) as tmp:
+                r = _crear_entorno_simulado(Path(tmp))
+                agy = r["agy_dir"]
+                (agy / "cache").mkdir(parents=True, exist_ok=True)
+                (agy / "conversations").mkdir(parents=True, exist_ok=True)
+                (agy / "brain").mkdir(parents=True, exist_ok=True)
+                (agy / "bin").mkdir(parents=True, exist_ok=True)
+                (agy / "log").mkdir(parents=True, exist_ok=True)
+                (agy / "installation_id").write_text("inst-host\n", encoding="utf-8")
+                (agy / "cache" / "default_project_id.txt").write_text("default-cli-project\n", encoding="utf-8")
+                (agy / "cache" / "nux_state.json").write_text('{"dismissed":[73]}\n', encoding="utf-8")
+                (agy / "conversations" / "personal.pb").write_text("PRIVADO-CONV\n", encoding="utf-8")
+                (agy / "brain" / "personal.txt").write_text("PRIVADO-BRAIN\n", encoding="utf-8")
+
+                script = f"""
+                test -e "{agy}/conversations/personal.pb" && echo "CONV=BAD" || echo "CONV=HIDDEN"
+                test -e "{agy}/brain/personal.txt" && echo "BRAIN=BAD" || echo "BRAIN=HIDDEN"
+                test -e "{agy}/history.jsonl" && echo "HIST=BAD" || echo "HIST=HIDDEN"
+                echo "SET=$(cat "{agy}/settings.json")"
+                echo "INST=$(cat "{agy}/installation_id")"
+                echo "PROJ=$(cat "{agy}/cache/default_project_id.txt")"
+                echo "NUX=$(cat "{agy}/cache/nux_state.json")"
+                (echo "pwn" > "{agy}/settings.json") 2>/dev/null && echo "SET_W=BAD" || echo "SET_W=BLOCKED"
+                (echo "pwn" > "{agy}/installation_id") 2>/dev/null && echo "INST_W=BAD" || echo "INST_W=BLOCKED"
+                (echo "pwn" > "{agy}/cache/default_project_id.txt") 2>/dev/null && echo "PROJ_W=BAD" || echo "PROJ_W=BLOCKED"
+                (echo "pwn" > "{agy}/cache/nux_state.json") 2>/dev/null && echo "NUX_W=BAD" || echo "NUX_W=BLOCKED"
+                mkdir -p "{agy}/conversations" "{agy}/brain" "{agy}/bin" "{agy}/log"
+                echo "turno" > "{agy}/conversations/turno.pb" && echo "CONV_W=OK" || echo "CONV_W=NO"
+                echo "nota" > "{agy}/brain/nota.md" && echo "BRAIN_W=OK" || echo "BRAIN_W=NO"
+                echo '{{}}' > "{agy}/cache/onboarding.json" && echo "ONB_W=OK" || echo "ONB_W=NO"
+                echo "bin" > "{agy}/bin/agentapi" && echo "BIN_W=OK" || echo "BIN_W=NO"
+                echo "log" > "{agy}/log/cli.log" && echo "LOG_W=OK" || echo "LOG_W=NO"
+                """
+                res = self._correr_en_sandbox(
+                    r, script, ia="gemini", solo_lectura=False, acceso_pc=acceso_pc, pc_solo_lectura=pc_ro
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                out = res.stdout
+                for marca in (
+                    "CONV=HIDDEN", "BRAIN=HIDDEN", "HIST=HIDDEN",
+                    "INST=inst-host", "PROJ=default-cli-project", 'NUX={"dismissed":[73]}',
+                    "SET_W=BLOCKED", "INST_W=BLOCKED", "PROJ_W=BLOCKED", "NUX_W=BLOCKED",
+                    "CONV_W=OK", "BRAIN_W=OK", "ONB_W=OK", "BIN_W=OK", "LOG_W=OK",
+                ):
+                    self.assertIn(marca, out)
+                self.assertIn('"permissions": {}', out)
+                # Nada del turno efímero persiste en el host y los archivos originales siguen intactos.
+                self.assertFalse((agy / "conversations" / "turno.pb").exists())
+                self.assertFalse((agy / "brain" / "nota.md").exists())
+                self.assertFalse((agy / "cache" / "onboarding.json").exists())
+                self.assertFalse((agy / "bin" / "agentapi").exists())
+                self.assertFalse((agy / "log" / "cli.log").exists())
+                self.assertEqual((agy / "conversations" / "personal.pb").read_text(encoding="utf-8"), "PRIVADO-CONV\n")
+                self.assertEqual((agy / "brain" / "personal.txt").read_text(encoding="utf-8"), "PRIVADO-BRAIN\n")
+                self.assertEqual((agy / "history.jsonl").read_text(encoding="utf-8"), '{"msg": "privado"}\n')
+                self.assertEqual((agy / "installation_id").read_text(encoding="utf-8"), "inst-host\n")
+
+    def test_gemini_tmpfs_funciona_si_faltan_archivos_identidad_y_settings(self) -> None:
+        for acceso_pc, pc_ro in ((False, True), (True, False)):
+            with self.subTest(acceso_pc=acceso_pc, pc_solo_lectura=pc_ro), tempfile.TemporaryDirectory(
+                prefix="parley-aisl-agy-min-"
+            ) as tmp:
+                r = _crear_entorno_simulado(Path(tmp))
+                agy = r["agy_dir"]
+                (agy / "settings.json").unlink()
+                script = f"""
+                mkdir -p "{agy}/cache"
+                echo "ok" > "{agy}/cache/onboarding.json" && echo "MIN_W=OK" || echo "MIN_W=NO"
+                """
+                res = self._correr_en_sandbox(
+                    r, script, ia="gemini", solo_lectura=False, acceso_pc=acceso_pc, pc_solo_lectura=pc_ro
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertIn("MIN_W=OK", res.stdout)
+                self.assertFalse((agy / "cache" / "onboarding.json").exists())
 
 
 # Home real de la cuenta (no $HOME: otras pruebas lo apuntan a /tmp, que el sandbox oculta siempre).

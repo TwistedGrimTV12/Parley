@@ -1015,6 +1015,10 @@ class SeguridadDeArchivos(Base):
         dist.mkdir(parents=True, exist_ok=True)
         (dist / "index.html").write_text('<meta name="chat-token" content="__CHAT_TOKEN__"><p>Angular</p>', encoding="utf-8")
         (dist / "main.js").write_text("console.log('ok');", encoding="utf-8")
+        (dist / "main-SKI3VXSM.js").write_text("export const x=1;", encoding="utf-8")
+        (dist / "styles-GVDKFIAS.css").write_text("body{}", encoding="utf-8")
+        (dist / "chunk-ABC12345.js").write_text("export const y=1;", encoding="utf-8")
+        (dist / "index-ABC12345.html").write_text('<meta name="chat-token" content="__CHAT_TOKEN__">', encoding="utf-8")
         secreto = self.carpeta / "secreto.txt"
         secreto.write_text("NO_LEER", encoding="utf-8")
         enlace = dist / "fuga.txt"
@@ -1037,10 +1041,28 @@ class SeguridadDeArchivos(Base):
             self.assertIn(servidor.CLAVE.encode(), cuerpo_idx)
             self.assertNotIn(b"__CHAT_TOKEN__", cuerpo_idx)
             self.assertIn("style-src 'self'", r_idx.getheader("Content-Security-Policy", ""))
+            self.assertEqual(r_idx.getheader("Cache-Control"), "no-store")
 
-            est_js, cuerpo_js, _ = self.pedir("GET", "/app/main.js")
+            est_spa, _, r_spa = self.pedir("GET", "/app/chat")
+            self.assertEqual(est_spa, 200)
+            self.assertEqual(r_spa.getheader("Cache-Control"), "no-store")
+
+            est_js, cuerpo_js, r_js = self.pedir("GET", "/app/main.js")
             self.assertEqual(est_js, 200)
             self.assertIn(b"console.log", cuerpo_js)
+            self.assertEqual(r_js.getheader("Cache-Control"), "no-store")
+
+            est_html_hash, cuerpo_html_hash, r_html_hash = self.pedir("GET", "/app/index-ABC12345.html")
+            self.assertEqual(est_html_hash, 200)
+            self.assertIn(servidor.CLAVE.encode(), cuerpo_html_hash)
+            self.assertEqual(r_html_hash.getheader("Cache-Control"), "no-store")
+
+            for estatico in ("main-SKI3VXSM.js", "styles-GVDKFIAS.css", "chunk-ABC12345.js"):
+                est_h, _, r_h = self.pedir("GET", f"/app/{estatico}")
+                self.assertEqual(est_h, 200)
+                self.assertEqual(r_h.getheader("Cache-Control"), "private, max-age=31536000, immutable")
+                self.assertEqual(r_h.getheader("X-Content-Type-Options"), "nosniff")
+                self.assertIn("style-src 'self'", r_h.getheader("Content-Security-Policy", ""))
 
             est_trav, _, _ = self.pedir("GET", "/app/../../secreto.txt")
             self.assertEqual(est_trav, 404)

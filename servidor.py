@@ -1401,7 +1401,9 @@ def ajustes_gemini(config, *, solo_lectura=False):
 
 
 def responder_claude(config, enviar, mensajes, marcha=None, proyecto=None, rol=None, equipo=None, continuacion=None):
-    comando = [CLAUDE, "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
+    # Parley reenvía el historial de cada conversación; no persistir sesiones locales evita cruzarlas.
+    comando = [CLAUDE, "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+               "--no-session-persistence"]
     if config.get("claude_modelo"):
         comando += ["--model", config["claude_modelo"]]
     if config.get("claude_esfuerzo"):
@@ -2720,14 +2722,16 @@ SCRIPTS_PROPIOS = frozenset({
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
        "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+RE_ESTATICO_CON_HASH = re.compile(r"-[A-Z0-9]{8}\.(?:js|mjs|css|woff2|svg|png|jpg|jpeg|webp)$")
+CACHE_INMUTABLE = "private, max-age=31536000, immutable"
 
 
 class Manejador(BaseHTTPRequestHandler):
-    def _cabeceras_seguridad(self):
+    def _cabeceras_seguridad(self, cache="no-store"):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", CSP)
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
 
     def _json(self, datos, codigo=200):
         cuerpo = json.dumps(datos, ensure_ascii=False).encode("utf-8")
@@ -2741,7 +2745,7 @@ class Manejador(BaseHTTPRequestHandler):
     def _error(self, codigo, mensaje, tipo=None):
         self._json({"error": mensaje, **({"codigo": tipo} if tipo else {})}, codigo)
 
-    def _archivo(self, ruta, cuerpo=None):
+    def _archivo(self, ruta, cuerpo=None, cache="no-store"):
         if cuerpo is None:
             if not ruta.is_file():
                 return self._error(404, "No existe.")
@@ -2750,7 +2754,7 @@ class Manejador(BaseHTTPRequestHandler):
         tipo = TIPOS.get(ruta.suffix.lower(), "application/octet-stream")
         self.send_header("Content-Type", tipo + ("; charset=utf-8" if tipo.startswith("text") else ""))
         self.send_header("Content-Length", str(len(cuerpo)))
-        self._cabeceras_seguridad()
+        self._cabeceras_seguridad(cache=cache)
         self.end_headers()
         self.wfile.write(cuerpo)
 
@@ -2990,7 +2994,8 @@ class Manejador(BaseHTTPRequestHandler):
             if ext == ".html":
                 pagina = archivo.read_text(encoding="utf-8").replace("__CHAT_TOKEN__", CLAVE)
                 return self._archivo(archivo, pagina.encode("utf-8"))
-            return self._archivo(archivo)
+            cache = CACHE_INMUTABLE if RE_ESTATICO_CON_HASH.search(archivo.name) else "no-store"
+            return self._archivo(archivo, cache=cache)
         # Rutas SPA sin extensión: devuelven index.html con el token inyectado
         if "." not in partes[-1]:
             pagina = indice.read_text(encoding="utf-8").replace("__CHAT_TOKEN__", CLAVE)

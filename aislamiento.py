@@ -17,6 +17,9 @@ En Linux usa bubblewrap (`bwrap`) para confinar cada turno de Claude, Gemini (`a
   evitar ejecución implícita fuera de Parley (M-5).
 - Aísla credenciales entre CLIs (cada IA no puede leer los tokens de las demás) y oculta
   `~/.ssh`, `~/.gnupg`, `~/.aws` y `~/.kube` cuando `acceso_pc` está desactivado.
+- Monta `~/.gemini/antigravity-cli` en `--tmpfs` efímero por turno para `agy` (PAR-001),
+  conservando en solo lectura únicamente `settings.json` y archivos estáticos de identidad
+  existentes, de modo que no escriba sesiones ni logs en disco ni compita entre chats.
 - Limpia variables internas del entorno (`CHAT_IAS_SECRETO`) antes de lanzar cualquier CLI, en
   Linux y en Windows.
 
@@ -126,6 +129,21 @@ _DIR_RUNTIME_CLI = {
     "claude": ".claude",
     "gemini": ".gemini/antigravity-cli",
     "codex": ".codex",
+}
+
+# CLIs sin flag de no persistencia (`agy`, PAR-001): su directorio de estado va en tmpfs por turno
+# para no acumular sesiones/logs en disco ni competir por SQLite/locks del host.
+_CLIS_ESTADO_EFIMERO = frozenset(("gemini",))
+
+# Archivos estáticos de identidad/preferencias que se conservan en solo lectura dentro del tmpfs
+# de cada CLI efímera (solo se montan si existen como archivo; `settings.json` va en
+# `_CONFIGS_CLI_PROTEGIDOS`).
+_ARCHIVOS_EFIMEROS_RO_CLI = {
+    "gemini": (
+        ".gemini/antigravity-cli/installation_id",
+        ".gemini/antigravity-cli/cache/default_project_id.txt",
+        ".gemini/antigravity-cli/cache/nux_state.json",
+    ),
 }
 
 _cache_soporte: dict[str, tuple[bool, str]] = {}
@@ -529,7 +547,15 @@ def envolver_comando(
     if rel_cli:
         dir_cli = base_home / rel_cli
         if dir_cli.is_dir():
-            args += ["--bind", str(dir_cli), str(dir_cli)]
+            if ia_norm in _CLIS_ESTADO_EFIMERO:
+                if not _es_subruta(dir_trabajo, dir_cli):
+                    args += ["--tmpfs", str(dir_cli)]
+                    for rel_ro in _ARCHIVOS_EFIMEROS_RO_CLI.get(ia_norm, ()):
+                        ruta_ro = base_home / rel_ro
+                        if ruta_ro.is_file():
+                            _agregar_ro_si_existe(args, ruta_ro)
+            else:
+                args += ["--bind", str(dir_cli), str(dir_cli)]
 
     # 5. Capas protegidas AL FINAL (prevalecen sobre cualquier --bind anterior):
     #    a) Secretos y estado de Parley siempre ocultos (acceso.key, deepseek.key, pid, log).
