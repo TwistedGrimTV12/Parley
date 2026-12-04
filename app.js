@@ -531,7 +531,10 @@ function pintarGuardadas() {
   if (!g.length) return;
   const falta = sinContestar().length, ocupado = $("enviar").disabled;
   $("guardadas-txt").textContent = `⏳ ${g.length} ${g.length === 1 ? "respuesta guardada" : "respuestas guardadas"} · ` +
-    (ocupado ? "se envían cuando terminen las IAs" : falta ? `falta contestar ${falta} ${falta === 1 ? "encuesta" : "encuestas"}` : "enviando…");
+    (ocupado ? "se envían cuando terminen las IAs"
+      : falta ? `falta contestar ${falta} ${falta === 1 ? "encuesta" : "encuestas"}`
+      : quienes().length ? (g.length === 1 ? "lista para enviar" : "listas para enviar")
+        : "elige al menos una IA para enviar");
   $("guardadas-enviar").hidden = ocupado;
 }
 $("guardadas-enviar").addEventListener("click", () => intentarEnviarGuardadas(true));
@@ -1060,7 +1063,7 @@ async function parar() {
 
 let claudeActivo = true, geminiActivo = true, codexActivo = false, deepseekActivo = false, aistudioActivo = false, quienTocado = false;
 let rondaEnCurso = false;
-$("quien").addEventListener("change", () => { quienTocado = true; });
+$("quien").addEventListener("change", () => { quienTocado = true; pintarGuardadas(); });
 try { const m = localStorage.getItem("modo"); if (m && [...$("modo").options].some(o => o.value === m)) $("modo").value = m; } catch {}
 $("modo").addEventListener("change", () => { try { localStorage.setItem("modo", $("modo").value); } catch {} });
 function pintarBotonesExtras() {
@@ -1145,14 +1148,13 @@ function aplicarEstadoIAs(codex, ds, as, claude = true, gemini = true) {
   if (opCodex) { opCodex.hidden = !codexActivo; opCodex.disabled = !codexActivo; }
   opDs.hidden = !deepseekActivo; opDs.disabled = !deepseekActivo;
   if (opAs) { opAs.hidden = !aistudioActivo; opAs.disabled = !aistudioActivo; }
-  if (claudeActivo && geminiActivo && extras > 0 && !quienTocado && q.value === "ambos") q.value = "todos";
   const opActual = [...q.options].find(o => o.value === q.value);
-  if (!opActual || opActual.hidden || opActual.disabled) {
-    if (claudeActivo && geminiActivo) q.value = "ambos";
-    else if (activas.length === 1) q.value = activas[0];
-    else if (activas.length >= 3) q.value = "todos";
-    else if (activas.length === 2) q.value = "seleccion";
-    else q.value = "";
+  if (q.value && q.value !== "seleccion" && (!opActual || opActual.disabled)) {
+    if (q.value === "ambos" && (claudeActivo || geminiActivo)) {
+      q.value = claudeActivo ? "claude" : "gemini";
+    } else {
+      q.value = "";
+    }
   }
   document.dispatchEvent(new Event("parley:quien"));   // quien-chips.js vuelve a dibujar los botones
   for (const [ia, activo, msg] of [
@@ -1298,16 +1300,13 @@ function quienes() {
   const activas = iasActivas();
   if (!activas.length) return [];
   const v = $("quien").value;
+  if (!v) return [];
   if (v === "seleccion") {   // combinación elegida con los botones (quien-chips.js), en orden de turno
-    const e = (window.parleyEquipo?.() || []).filter(x => activas.includes(x));
-    return e.length ? e : activas.slice();
+    return (window.parleyEquipo?.() || []).filter(x => activas.includes(x));
   }
   if (v === "todos") return activas;
-  if (v === "ambos") {
-    const par = ["claude", "gemini"].filter(x => activas.includes(x));
-    return par.length ? par : activas.slice();
-  }
-  return activas.includes(v) ? [v] : activas.slice(0, 1);
+  if (v === "ambos") return ["claude", "gemini"].filter(x => activas.includes(x));
+  return activas.includes(v) ? [v] : [];
 }
 
 function ajustarAltura() { texto.style.height = "auto"; texto.style.height = Math.min(texto.scrollHeight, 220) + "px"; }
@@ -1340,17 +1339,23 @@ async function enviar(soloGuardadas = false) {   // soloGuardadas: salen solo la
   const imagenes = adj.filter(p => p.imagen).map(p => p.nombre);
   const archivos = adj.filter(p => !p.imagen).map(p => p.nombre);
   const adjuntosEnviados = adj;
-  if (!soloGuardadas) { pendientes = []; $("previas").innerHTML = ""; texto.value = ""; guardarBorrador(); ajustarAltura(); cerrarPaleta(); }
-  bloquear(true);
   const salientes = guardadas().map(x => [x, x._guardada]);   // actualizarEncuestas() las suelta al cerrarse: se restauran si el envío falla
   const tras = propio || adj.length ? null : rondaTrasLimite(salientes.map(([x]) => x));
+  const elegidas = tras ? tras.ias : quienes();
+  if (!tras && !elegidas.length) {
+    mostrarToast("Elige al menos una IA antes de enviar.", "aviso");
+    document.querySelector("#quien-chips button")?.focus({ preventScroll: true });
+    return;
+  }
+  if (!soloGuardadas) { pendientes = []; $("previas").innerHTML = ""; texto.value = ""; guardarBorrador(); ajustarAltura(); cerrarPaleta(); }
+  bloquear(true);
   const nodo = burbuja("Tú", msg, { imagenes, archivos });
   actualizarEncuestas();
   let guardado = false;
   try {
     fijarConv((await post("/mensaje", { texto: msg, imagenes, archivos, conv: CONV })).conv);
     guardado = true;
-    if (!tras) await turnos(quienes());
+    if (!tras) await turnos(elegidas);
     else if (tras.ias.length) await turnos(tras.ias, tras.modo);
   } catch (e) {
     if (e.status === 404) fijarConv(null);   // se borró desde otra ventana: el próximo mensaje empieza una nueva
@@ -1629,7 +1634,20 @@ $("debatir").onclick = async () => {
 };
 // Nueva conversación: solo en esta ventana. La anterior queda guardada (🕘 Historial) y se crea la nueva
 // con el primer mensaje. Las otras ventanas siguen con la suya.
-$("reiniciar").onclick = () => { if (rondaCtrl) rondaCtrl.abort(); fijarConv(null); window.cerrarPanelDocumentos?.(); chat.innerHTML = ""; pintarGuardadas(); reiniciarTiempos(); pintarBienvenidaChat(); texto.focus(); };
+$("reiniciar").onclick = () => {
+  if (rondaCtrl) rondaCtrl.abort();
+  fijarConv(null);
+  quienTocado = false;
+  $("quien").value = "";
+  try { localStorage.removeItem("parley-equipo"); } catch {}
+  document.dispatchEvent(new Event("parley:limpiar-equipo"));
+  window.cerrarPanelDocumentos?.();
+  chat.innerHTML = "";
+  pintarGuardadas();
+  reiniciarTiempos();
+  pintarBienvenidaChat();
+  texto.focus();
+};
 
 // ---------- historial de conversaciones (/resume) ----------
 const panelHist = $("panel-historial");

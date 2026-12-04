@@ -161,6 +161,7 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
       r.fulfill({ contentType: 'application/x-ndjson', body: '{"t":"ronda_fin"}\n' }),
     );
     await page.goto(`${servidor.url}/?chat=1`);
+    await page.locator('.quien-chip[data-valor="claude"]').click();
 
     await page.evaluate(() => {
       // @ts-expect-error globales de app.js (script clásico)
@@ -201,6 +202,7 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
       r.fulfill({ contentType: 'application/x-ndjson', body: '{"t":"ronda_fin"}\n' }),
     );
     await page.goto(`${servidor.url}/?chat=1`);
+    await page.locator('.quien-chip[data-valor="claude"]').click();
     await page.evaluate(() => {
       // @ts-expect-error
       burbuja('Claude', '❓ ¿Qué rama?\n🔘 Rama A\n🔘 Rama B');
@@ -208,6 +210,51 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
     await page.locator('.encuesta').getByRole('button', { name: /Rama A/ }).click();
     await expect.poll(() => enviados.length).toBe(1);
     expect(enviados[0]).toBe('Rama A');
+  });
+
+  test('contestar sin equipo elegido guarda la respuesta y permite elegir varias IAs antes de «Enviar ahora»', async ({
+    page,
+    servidor,
+  }) => {
+    const enviados: string[] = [];
+    const rondas: Array<{ ias: string[] }> = [];
+    await page.route('**/mensaje', async (r) => {
+      enviados.push(JSON.parse(r.request().postData() || '{}').texto);
+      await r.fulfill({ json: { conv: 'conv-prueba' } });
+    });
+    await page.route('**/ronda', async (r) => {
+      rondas.push(JSON.parse(r.request().postData() || '{}'));
+      await r.fulfill({ json: { ok: true } });
+    });
+    await page.route('**/ronda/eventos*', (r) =>
+      r.fulfill({ contentType: 'application/x-ndjson', body: '{"t":"ronda_fin"}\n' }),
+    );
+    await page.goto(`${servidor.url}/?chat=1`);
+    await page.evaluate(() => {
+      // @ts-expect-error
+      burbuja('Claude', '❓ ¿Qué rama?\n🔘 Rama A\n🔘 Rama B');
+    });
+
+    await page.locator('.encuesta').getByRole('button', { name: /Rama A/ }).click();
+    expect(enviados).toHaveLength(0);
+    await expect(page.locator('#guardadas')).toBeVisible();
+    await expect(page.locator('#guardadas-txt')).toContainText('elige al menos una IA para enviar');
+
+    await page.locator('.quien-chip[data-valor="claude"]').click();
+    expect(enviados).toHaveLength(0);
+    await expect(page.locator('#guardadas-txt')).toContainText('lista para enviar');
+    await expect(page.locator('#guardadas-txt')).not.toContainText('enviando');
+
+    await page.locator('.quien-chip[data-valor="gemini"]').click();
+    expect(enviados).toHaveLength(0);
+
+    await page.locator('#guardadas-enviar').click();
+    await expect.poll(() => enviados.length).toBe(1);
+    expect(enviados[0]).toBe('Rama A');
+    await expect.poll(() => rondas.length).toBe(1);
+    expect(rondas[0].ias).toEqual(['claude', 'gemini']);
+    await expect(page.locator('#guardadas')).toBeHidden();
+    await expect(page.locator('.encuesta .opcion.elegida')).toHaveText(/Rama A/);
   });
 
   test.describe('envío caído', () => {
@@ -229,6 +276,7 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
         r.fulfill({ contentType: 'application/x-ndjson', body: '{"t":"ronda_fin"}\n' }),
       );
       await page.goto(`${servidor.url}/?chat=1`);
+      await page.locator('.quien-chip[data-valor="claude"]').click();
       await page.evaluate(() => {
         // @ts-expect-error
         burbuja('Claude', '❓ ¿Qué rama?\n🔘 Rama A\n🔘 Rama B');
@@ -271,10 +319,12 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
       // Se espera a que acabe el arranque (deja el foco en #texto tras mirar si había una conversación que
       // reabrir); si no, puede intentar reabrir 'conv-prueba' cuando ya está guardada y dar un 404.
       await expect(page.locator('#texto')).toBeFocused();
-      // varias IAs seleccionadas: la respuesta no debe arrancar a todo el equipo. Se espera a que los botones
-      // de equipo (quien-chips.js) terminen de pintarse; si no, pueden reescribir #quien después.
-      for (const ia of ['claude', 'gemini'])
+      // varias IAs seleccionadas: la respuesta no debe arrancar a todo el equipo. Se pulsan explícitamente
+      // los botones de equipo (ninguna viene elegida por defecto) antes de seguir.
+      for (const ia of ['claude', 'gemini']) {
+        await page.locator(`.quien-chip[data-valor="${ia}"]`).click();
         await expect(page.locator(`.quien-chip[data-valor="${ia}"]`)).toHaveAttribute('aria-checked', 'true');
+      }
       await page.evaluate(
         ([texto, modo, rol]) => {
           (document.getElementById('modo') as HTMLSelectElement).value = modo;
@@ -360,6 +410,7 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
       burbuja('Gemini', '❓ ¿Qué estilo?\n🔘 Claro\n🔘 Oscuro');
     });
     const claude = page.locator('.msg').filter({ has: page.locator('.encuesta') }).nth(0);
+    await page.locator('.quien-chip[data-valor="claude"]').click();
     await claude.getByRole('button', { name: /Rama B/ }).click();
     await page.locator('#texto').fill('y además avísame al terminar');
     await page.locator('#enviar').click();
@@ -403,13 +454,22 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
 
     await page.goto(`${servidor.url}/?chat=1`);
     await expect(page.locator('#subtitulo')).toHaveText('Tú + Claude + Gemini + OpenRouter free + Gemini AI Studio');
-    await expect(page.locator('#quien')).toHaveValue('todos');
+    await expect(page.locator('#quien')).toHaveValue('');
     await expect(page.locator('#quien option[value="todos"]')).toHaveText('Responden los cuatro');
     await expect(page.locator('#quien option[value="aistudio"]')).toBeEnabled();
     await expect(page.locator('#uso-aistudio')).toBeVisible();
     await expect(page.locator('#uso-aistudio .uso-t')).toHaveText('1 k tokens');
     await expect(page.locator('#uso-aistudio .uso-barra')).toHaveCount(0);
     await expect(page.locator('#uso-deepseek .uso-barra')).toHaveCount(0);
+
+    await page.route('**/cuotas*', (r) => r.fulfill({ json: CUOTAS }));
+    await page.locator('#usos').click();
+    const secTokens = page.locator('#cuotas-cuerpo .cuotas-sec.tokens');
+    await expect(secTokens).toBeVisible();
+    await expect(secTokens).toContainText('Gemini AI Studio');
+    await expect(secTokens).toContainText('1 k tokens');
+    await expect(secTokens.locator('.cuota-barra')).toHaveCount(0);
+    await page.keyboard.press('Escape');
 
     // Burbuja y avatar de Gemini AI Studio
     await page.evaluate(() => {

@@ -38,7 +38,12 @@
       return Array.isArray(g) ? [...new Set(g.filter(v => IAS.includes(v)))] : [];
     } catch { return []; }
   }
-  function guardar() { try { localStorage.setItem(CLAVE, JSON.stringify(equipo)); } catch {} }
+  function guardar() {
+    try {
+      if (equipo.length) localStorage.setItem(CLAVE, JSON.stringify(equipo));
+      else localStorage.removeItem(CLAVE);
+    } catch {}
+  }
 
   function desdeValor(v, disp) {
     if (v === "todos") return disp;
@@ -54,6 +59,11 @@
     return "seleccion";
   }
   function asegurarOpcion() {
+    if (![...sel.options].some(o => o.value === "")) {
+      const vacia = document.createElement("option");
+      vacia.value = ""; vacia.hidden = true; vacia.textContent = "Ninguna IA elegida";
+      sel.prepend(vacia);
+    }
     if ([...sel.options].some(o => o.value === "seleccion")) return;
     const op = document.createElement("option");
     op.value = "seleccion"; op.hidden = true; op.textContent = "Equipo elegido";
@@ -65,17 +75,18 @@
     const disp = disponibles();
     if (!disp.length) {
       equipo = [];
+      if (sel.value !== "") sel.value = "";
       return false;
     }
     let lista;
-    if (!tocado && guardado().some(v => disp.includes(v))) {
-      lista = guardado().filter(v => disp.includes(v));            // lo de la última vez, sin las IAs que ya no están
+    if (!tocado) {
+      const g = guardado();
+      lista = g.length ? g.filter(v => disp.includes(v)) : [];      // solo lo guardado explícitamente; nunca preselecciona
     } else if (sel.value === "seleccion") {
       lista = equipo.filter(v => disp.includes(v));
     } else {
       lista = desdeValor(sel.value, disp).filter(v => disp.includes(v));
     }
-    if (!lista.length) lista = (disp.includes("claude") && disp.includes("gemini")) ? ["claude", "gemini"] : disp.slice();
     equipo = lista;
     const nuevo = valorDe(equipo, disp);
     if (sel.value !== nuevo) { sel.value = nuevo; return true; }
@@ -96,7 +107,8 @@
   }
   function resumen() {
     const modo = document.getElementById("modo")?.value || "libre";
-    if (!equipo.length) return "No hay ninguna IA conectada todavía.";
+    if (!disponibles().length) return "No hay ninguna IA conectada todavía.";
+    if (!equipo.length) return "Elige al menos una IA para responder.";
     if (equipo.length === 1) return `Responde solo ${ETIQUETA[equipo[0]]}.`;
     if (modo === "libre") return "Trabajan juntas: " + equipo.map(v => ETIQUETA[v]).join(" + ") + ".";
     return rolesDe(equipo, modo).map((r, i) => `${ETIQUETA[equipo[i]]} ${r}`).join(" · ") + ".";
@@ -138,10 +150,6 @@
     if (!b) return;
     const v = b.dataset.valor;
     const sigue = equipo.includes(v) ? equipo.filter(x => x !== v) : [...equipo, v];
-    if (!sigue.length) {   // siempre tiene que haber alguien que responda
-      window.mostrarToast?.("Tiene que haber al menos una IA elegida.", "aviso");
-      return;
-    }
     equipo = sigue;
     tocado = true;
     guardar();
@@ -156,6 +164,13 @@
     dibujar();
   });
   document.addEventListener("parley:quien", dibujar);            // app.js cambió el valor por código
+  document.addEventListener("parley:limpiar-equipo", () => {
+    equipo = [];
+    tocado = false;
+    guardar();
+    if (sel.value !== "") sel.value = "";
+    dibujar();
+  });
   document.getElementById("modo")?.addEventListener("change", dibujar);
   new MutationObserver(dibujar).observe(sel, { subtree: true, childList: true, attributes: true, characterData: true });
 

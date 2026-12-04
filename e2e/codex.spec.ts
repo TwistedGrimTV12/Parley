@@ -106,7 +106,7 @@ test.describe('Integración de Codex en Parley', () => {
     await expect(page.locator('#subtitulo')).toHaveText('Tú + Claude + Gemini + Codex');
 
     const quien = page.locator('#quien');
-    await expect(quien).toHaveValue('todos');
+    await expect(quien).toHaveValue('');
     await expect(quien.locator('option[value="todos"]')).toHaveText('Responden los tres');
     await expect(quien.locator('option[value="codex"]')).toBeEnabled();
 
@@ -129,7 +129,7 @@ test.describe('Integración de Codex en Parley', () => {
     await expect(page.locator('#subtitulo')).toHaveText('Tú + Claude + Gemini');
 
     const quien = page.locator('#quien');
-    await expect(quien).toHaveValue('ambos');
+    await expect(quien).toHaveValue('');
     await expect(quien.locator('option[value="codex"]')).toBeDisabled();
     await expect(quien.locator('option[value="todos"]')).toBeDisabled();
 
@@ -262,9 +262,8 @@ test.describe('Integración de Codex en Parley', () => {
     );
 
     await page.goto(`${servidor.url}/?chat=1`);
-    // «Quién responde» son interruptores: se quitan Claude y Gemini y se queda solo Codex.
-    await page.locator('.quien-chip[data-valor="claude"]').click();
-    await page.locator('.quien-chip[data-valor="gemini"]').click();
+    // «Quién responde» empieza vacío: se elige solo Codex.
+    await page.locator('.quien-chip[data-valor="codex"]').click();
     await expect(page.locator('#quien')).toHaveValue('codex');
     await page.locator('#texto').fill('Ejecuta las pruebas');
     await page.locator('#enviar').click();
@@ -287,7 +286,7 @@ test.describe('Integración de Codex en Parley', () => {
     await expect(burbujaCodex.locator('.encuesta')).toBeVisible();
     await expect(burbujaCodex.getByRole('button', { name: /Sí, adelante/ })).toBeVisible();
 
-    // Uso acumulado y tiempo en el encabezado
+    // Uso acumulado en tokens (sin barra de %) y tiempo en el encabezado
     await expect(page.locator('#uso-codex .uso-t')).toHaveText('12 k tokens');
     await expect(page.locator('#uso-codex .uso-barra')).toBeHidden();
     await expect(page.locator('#tiempo-codex')).toHaveText('⏱ 4s');
