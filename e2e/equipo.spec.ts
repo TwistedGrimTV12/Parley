@@ -33,12 +33,13 @@ test.describe('Elegir quién trabaja en la ronda', () => {
   test('el teclado conserva el foco al cambiar una IA', async ({ page, servidor }) => {
     await mockearEstado(page);
     await page.goto(`${servidor.url}/?chat=1`);
+    await expect(chip(page, 'gemini')).toHaveAttribute('aria-checked', 'false');
     await chip(page, 'gemini').focus();
     await page.keyboard.press('Space');
-    await expect(chip(page, 'gemini')).toHaveAttribute('aria-checked', 'false');
+    await expect(chip(page, 'gemini')).toHaveAttribute('aria-checked', 'true');
     await expect(chip(page, 'gemini')).toBeFocused();
     await page.keyboard.press('Space');
-    await expect(chip(page, 'gemini')).toHaveAttribute('aria-checked', 'true');
+    await expect(chip(page, 'gemini')).toHaveAttribute('aria-checked', 'false');
   });
 
   test('con una sola IA conversar pide ampliar el equipo sin llamar a otras', async ({ page, servidor }) => {
@@ -47,8 +48,7 @@ test.describe('Elegir quién trabaja en la ronda', () => {
     await page.route('**/ronda', r => { rondas.push(r.request().postData()); return r.fulfill({ json: { ok: true } }); });
     await page.route('**/ronda/eventos*', r => r.fulfill({ contentType: 'application/x-ndjson', body: '{"t":"ronda_fin"}\n' }));
     await page.goto(`${servidor.url}/?chat=1`);
-    await chip(page, 'gemini').click();
-    await chip(page, 'codex').click();
+    await chip(page, 'claude').click();
     await page.locator('#debatir').click();
     await expect(page.locator('#toasts')).toContainText('Elige al menos dos IAs');
     expect(rondas).toEqual([]);
@@ -86,11 +86,11 @@ test.describe('Elegir quién trabaja en la ronda', () => {
     );
     await page.goto(`${servidor.url}/?chat=1`);
 
-    for (const ia of ['claude', 'gemini', 'codex']) await expect(chip(page, ia)).toHaveAttribute('aria-checked', 'true');
-    await expect(page.locator('#quien')).toHaveValue('todos');
+    for (const ia of ['claude', 'gemini', 'codex']) await expect(chip(page, ia)).toHaveAttribute('aria-checked', 'false');
+    await expect(page.locator('#quien')).toHaveValue('');
 
-    await chip(page, 'gemini').click();                                   // Claude + Codex
-    await expect(chip(page, 'gemini')).toHaveAttribute('aria-checked', 'false');
+    await chip(page, 'claude').click();
+    await chip(page, 'codex').click();                                    // Claude + Codex
     await expect(page.locator('#quien')).toHaveValue('seleccion');
     await expect(page.locator('#equipo-resumen')).toHaveText('Trabajan juntas: Claude + Codex.');
 
@@ -106,28 +106,56 @@ test.describe('Elegir quién trabaja en la ronda', () => {
     expect(rondas[0].ias).toEqual(['codex', 'gemini']);
   });
 
-  test('siempre queda al menos una IA y lo elegido se recuerda al recargar', async ({ page, servidor }) => {
+  test('en un inicio limpio ninguna IA está seleccionada y enviar avisa sin mandar la ronda', async ({ page, servidor }) => {
+    await mockearEstado(page);
+    const mensajes: unknown[] = [];
+    const rondas: unknown[] = [];
+    await page.route('**/mensaje', r => { mensajes.push(r.request().postData()); return r.fulfill({ json: { conv: 'conv-nunca' } }); });
+    await page.route('**/ronda', r => { rondas.push(r.request().postData()); return r.fulfill({ json: { ok: true } }); });
+
+    await page.goto(`${servidor.url}/?chat=1`);
+    for (const ia of ['claude', 'gemini', 'codex']) await expect(chip(page, ia)).toHaveAttribute('aria-checked', 'false');
+    await expect(page.locator('#quien')).toHaveValue('');
+    await expect(page.locator('#equipo-resumen')).toHaveText('Elige al menos una IA para responder.');
+
+    await page.locator('#texto').fill('Hola sin equipo');
+    await page.locator('#enviar').click();
+    await expect(page.locator('#toasts')).toContainText('Elige al menos una IA antes de enviar.');
+    await expect(page.locator('#texto')).toHaveValue('Hola sin equipo');
+    expect(mensajes).toEqual([]);
+    expect(rondas).toEqual([]);
+  });
+
+  test('lo elegido se recuerda al recargar, se puede desmarcar todo y un chat nuevo vuelve a quedar vacío', async ({ page, servidor }) => {
     await mockearEstado(page);
     await page.goto(`${servidor.url}/?chat=1`);
 
-    await chip(page, 'gemini').click();
-    await chip(page, 'codex').click();                                    // solo Claude
-    await expect(page.locator('#quien')).toHaveValue('claude');
-    await chip(page, 'claude').click();                                   // no se puede dejar vacío
-    await expect(chip(page, 'claude')).toHaveAttribute('aria-checked', 'true');
-    await expect(page.locator('#equipo-resumen')).toHaveText('Responde solo Claude.');
-
+    await chip(page, 'claude').click();
     await chip(page, 'codex').click();                                    // Claude + Codex
     await page.reload();
     await expect(chip(page, 'claude')).toHaveAttribute('aria-checked', 'true');
     await expect(chip(page, 'codex')).toHaveAttribute('aria-checked', 'true');
     await expect(chip(page, 'gemini')).toHaveAttribute('aria-checked', 'false');
+
+    await chip(page, 'claude').click();
+    await chip(page, 'codex').click();                                    // se pueden desmarcar todas
+    await expect(chip(page, 'claude')).toHaveAttribute('aria-checked', 'false');
+    await expect(chip(page, 'codex')).toHaveAttribute('aria-checked', 'false');
+    await expect(page.locator('#quien')).toHaveValue('');
+
+    await chip(page, 'claude').click();
+    await expect(chip(page, 'claude')).toHaveAttribute('aria-checked', 'true');
+    await page.locator('#reiniciar').click();                             // chat nuevo vuelve a quedar vacío
+    await expect(chip(page, 'claude')).toHaveAttribute('aria-checked', 'false');
+    await expect(page.locator('#quien')).toHaveValue('');
+    expect(await page.evaluate(() => localStorage.getItem('parley-equipo'))).toBeNull();
   });
 
   test('el resumen dice quién ejecuta y quién revisa según el modo', async ({ page, servidor }) => {
     await mockearEstado(page);
     await page.goto(`${servidor.url}/?chat=1`);
-    await chip(page, 'gemini').click();                                   // Claude + Codex
+    await chip(page, 'claude').click();
+    await chip(page, 'codex').click();                                    // Claude + Codex
     await page.locator('#modo').selectOption('revisar');
     await expect(page.locator('#equipo-resumen')).toHaveText('Claude ejecuta · Codex revisa.');
     await page.locator('#modo').selectOption('consejo');
@@ -156,6 +184,8 @@ test('conversar conserva Ejecutar y revisar en la petición', async ({ page, ser
     contentType: 'application/x-ndjson', body: '{"t":"ronda_fin","motivo":"fin"}\n',
   }));
   await page.goto(`${servidor.url}/?chat=1`);
+  await page.locator('.quien-chip[data-valor="claude"]').click();
+  await page.locator('.quien-chip[data-valor="gemini"]').click();
   await page.locator('#modo').selectOption('revisar');
   await page.locator('#texto').fill('Revisad este cambio');
   await page.locator('#enviar').click();
