@@ -28,7 +28,7 @@ Estado: **aprobado por Gemini y fusionado** (merge `40d5a8d`). Unifica el encabe
 **Pruebas:** 9 Python y 18 E2E locales del área afectada, un worker; sintaxis JavaScript y `git diff --check`. CI 7/7 en verde.
 
 ### Bloque 3 — Aislamiento y cabeceras de seguridad ([PR #18](https://github.com/TwistedGrimTV12/Parley/pull/18))
-Estado: **PR en revisión**; auditoría de Gemini: aprobado.
+Estado: **fusionado en `main`** (`cfc4429`); auditoría de Gemini: aprobado; CI 7/7 en verde.
 
 **Cambiado**
 - `aislamiento.py`: el estado de Gemini (`~/.gemini/antigravity-cli`) se monta en `--tmpfs` en cada turno. Solo se reinyectan, en solo lectura, los archivos estáticos de identidad. `conversations/`, `brain/` e `history.jsonl` del equipo quedan ocultos y no se escribe nada persistente, con o sin acceso al PC.
@@ -44,8 +44,20 @@ Estado: **aprobado por Gemini y fusionado** en la rama temporal de cuotas (merge
 
 **Pruebas:** 29 E2E locales con un worker; sintaxis JavaScript y `git diff --check`. CI 7/7 en verde.
 
-### Bloque 5 — Historial (pendiente)
-Índice en caché de conversaciones y `contexto_para_llevar` (base del ↪ de PAR-002).
+### Bloque 5 — Historial y contexto para llevar ([PR #19](https://github.com/TwistedGrimTV12/Parley/pull/19))
+Estado: **en corrección** tras la auditoría de Gemini (con cambios); no fusionado.
+
+**Añadido**
+- `servidor.py`: índice en caché del historial, invalidado por `(st_mtime_ns, st_size)` y carpeta.
+- `servidor.py`: `POST /llevar-contexto` genera `contexto_para_llevar` y lo guarda como adjunto privado (`0600`). Exige sesión y cabecera `X-Parley-Clave`.
+- `app.js`: botón ↪ (PAR-002) que abre un chat nuevo con el adjunto y marca la IA destinataria.
+
+**Corregido**
+- El `<select>` cambiado por código no actualizaba el equipo de los chips.
+
+**Pruebas:** Codex: 593 Python correctas, 6 omitidas; E2E de ↪ con un worker. Gemini: 178 correctas, 3 omitidas. CI de Windows en rojo (aserción de permisos sin guarda de SO); en corrección.
+
+**Límites conocidos:** cada `*_contexto_*.md` permanece en `TRABAJO/adjuntos/`, visible para el sandbox de las IAs, hasta que se limpie a mano.
 
 ### Bloque 6 — Angular (pendiente)
 Rutas con carga diferida. `web/dist` se regenera una sola vez, aquí.
