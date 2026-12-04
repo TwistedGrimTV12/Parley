@@ -27,7 +27,7 @@ Estado: **aprobado por Gemini y fusionado** (merge `40d5a8d`). Unifica el encabe
 
 **Pruebas:** 9 Python y 18 E2E locales del área afectada, un worker; sintaxis JavaScript y `git diff --check`. CI 7/7 en verde.
 
-### Bloque 3 — Aislamiento y cabeceras de seguridad
+### Bloque 3 — Aislamiento y cabeceras de seguridad ([PR #18](https://github.com/TwistedGrimTV12/Parley/pull/18))
 Estado: **PR en revisión**; auditoría de Gemini: aprobado.
 
 **Cambiado**
