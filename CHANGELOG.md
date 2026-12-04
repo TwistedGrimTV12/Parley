@@ -27,11 +27,20 @@ Estado: **aprobado por Gemini y fusionado** (merge `40d5a8d`). Unifica el encabe
 
 **Pruebas:** 9 Python y 18 E2E locales del área afectada, un worker; sintaxis JavaScript y `git diff --check`. CI 7/7 en verde.
 
-### Bloque 3 — Aislamiento y cabeceras de seguridad (pendiente)
-Rutas de caché de agy y cabeceras de seguridad en el servidor.
+### Bloque 3 — Aislamiento y cabeceras de seguridad
+Estado: **PR en revisión**; auditoría de Gemini: aprobado.
+
+**Cambiado**
+- `aislamiento.py`: el estado de Gemini (`~/.gemini/antigravity-cli`) se monta en `--tmpfs` en cada turno. Solo se reinyectan, en solo lectura, los archivos estáticos de identidad. `conversations/`, `brain/` e `history.jsonl` del equipo quedan ocultos y no se escribe nada persistente, con o sin acceso al PC.
+- `servidor.py`: Claude se lanza con `--no-session-persistence`, así que no guarda ni cruza sesiones en disco.
+- `servidor.py`: los archivos estáticos de `web/dist/` con hash de 8 caracteres (sin `.html`) se sirven con `Cache-Control: private, max-age=31536000, immutable`, y solo con sesión válida. Todo HTML con `CLAVE` inyectada, los estáticos sin hash y la API JSON siguen en `no-store`. Se mantienen `nosniff`, CSP y `Referrer-Policy: no-referrer`.
+
+**Pruebas:** Codex: 90 específicas y suite Python completa (591 correctas, 6 omitidas, entre ellas las de bubblewrap real). Gemini: `test_aislamiento.py` 30/30 con `bwrap` real; 186 correctas y 3 omitidas (solo Windows nativo). `git diff --check` limpio.
+
+**Límites conocidos:** el `--tmpfs` aplica en Linux con `bwrap`; en Windows sigue sin sandbox del sistema operativo. Sin cambios del bloque 5 en este PR.
 
 ### Bloque 4 — «Quién responde» ([PR #15](https://github.com/TwistedGrimTV12/Parley/pull/15))
-Estado: **aprobado por Gemini y fusionado en la rama temporal de cuotas** (merge `57102b0`); [PR #17](https://github.com/TwistedGrimTV12/Parley/pull/17) abierto para integrarlo en `main`. El chat nuevo empieza sin IA elegida; enviar requiere selección explícita y conserva el borrador si falta. Se puede desmarcar todo y «Nueva» limpia la selección. Las respuestas a encuestas esperan a que se elija equipo y se pulse «Enviar ahora».
+Estado: **aprobado por Gemini y fusionado** en la rama temporal de cuotas (merge `57102b0`) y después en `main` mediante el [PR #17](https://github.com/TwistedGrimTV12/Parley/pull/17) (merge `0c9a12d`). El chat nuevo empieza sin IA elegida; enviar requiere selección explícita y conserva el borrador si falta. Se puede desmarcar todo y «Nueva» limpia la selección. Las respuestas a encuestas esperan a que se elija equipo y se pulse «Enviar ahora».
 
 **Pruebas:** 29 E2E locales con un worker; sintaxis JavaScript y `git diff --check`. CI 7/7 en verde.
 
