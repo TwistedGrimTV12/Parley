@@ -857,7 +857,7 @@ async function leerRonda(convId, desde = 0, ias = []) {
       estadoBarra.estadoTip = ev.motivo || "";
       refrescarBarra();
     } else if (ev.t === "cola") {
-      // Turno esperando su plaza (tope de procesos o poca RAM). Se quita solo con el primer texto o con «fin».
+      // La cola de procesos usa la barra; la memoria baja se avisa sin detener el turno.
       if (ev.motivo === "fin") {
         // La espera en cola no forma parte del tiempo de respuesta (el servidor también la descuenta).
         estadoBarra.inicioTurno = Date.now();
@@ -865,15 +865,18 @@ async function leerRonda(convId, desde = 0, ias = []) {
         pintarTiempos();
         limpiarReintento();
       }
-      else {
+      else if (ev.motivo === "memoria") {
         const libre = Number(ev.libre_mb);
-        estadoBarra.estado = ev.motivo === "memoria"
-          ? `⏳ Poca memoria libre${Number.isFinite(libre) ? ` (${(libre / 1024).toFixed(1)} GB)` : ""}: esperando…`
-          : `⏳ En cola: puesto ${ev.posicion || 1} (${ev.activos}/${ev.tope} en marcha)`;
+        const clave = Number.isFinite(libre)
+          ? "Poca memoria libre ({libre} GB): puede ir lento."
+          : "Poca memoria libre: puede ir lento.";
+        mostrarToast(window.t ? window.t(clave, { libre: (libre / 1024).toFixed(1) })
+          : clave.replace("{libre}", (libre / 1024).toFixed(1)), "aviso");
+      }
+      else {
+        estadoBarra.estado = `⏳ En cola: puesto ${ev.posicion || 1} (${ev.activos}/${ev.tope} en marcha)`;
         estadoBarra.reintentando = true;
-        estadoBarra.estadoTip = ev.motivo === "memoria"
-          ? "Parley espera a que haya memoria libre antes de lanzar la IA (Ajustes → Recursos del equipo)."
-          : "Hay otras IAs trabajando y tu perfil de recursos limita cuántas corren a la vez (Ajustes → Recursos del equipo). Pulsa ⏹ para cancelar.";
+        estadoBarra.estadoTip = "Hay otras IAs trabajando y tu perfil de recursos limita cuántas corren a la vez (Ajustes → Recursos del equipo). Pulsa ⏹ para cancelar.";
         refrescarBarra();
       }
     } else if (ev.t === "razonamiento") {
@@ -1947,7 +1950,7 @@ function tarjeta(cont, { activo, titulo, sub, real, alHacerClic }) {
 // Perfil de recursos: lo aplica el servidor (cola de procesos, prioridad baja, límite de hilos y aviso de poca RAM).
 const PERFILES_RECURSOS = [["ligero", "Ligero"], ["normal", "Normal"], ["sin_limites", "Sin límites"]];
 const AYUDA_RECURSOS = {
-  ligero: "Una IA a la vez, prioridad mínima y pocos hilos. Espera si queda poca RAM. Para equipos justos o si trabajas con otras cosas abiertas.",
+  ligero: "Una IA a la vez, prioridad mínima y pocos hilos. Avisa si queda poca RAM. Para equipos justos o si trabajas con otras cosas abiertas.",
   normal: "Hasta 3 IAs a la vez según tus núcleos y prioridad baja. Si hay más turnos, esperan en cola.",
   sin_limites: "Sin cola ni prioridad baja ni aviso de memoria. Con varias conversaciones o tareas pesadas puede saturar tu equipo.",
 };

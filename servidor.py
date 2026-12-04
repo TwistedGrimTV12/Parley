@@ -2428,14 +2428,14 @@ def correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, conti
                         extra_rol["equipo"] = equipo
                     if continuacion:
                         extra_rol["continuacion"] = continuacion
-                    # Solo claude/agy se ponen en fila: OpenRouter free es una petición HTTP ligera.
+                    # Solo los CLIs locales (claude, gemini, codex) se ponen en fila: los colegas de solo texto son HTTP ligeros.
                     # La plaza se pide en cada intento (no se retiene mientras se espera el reintento).
                     llegada = time.monotonic()
                     fila = (recursos.COLA.plaza(
                                 lambda: recursos.perfil(leer_config().get("recursos"))["procesos"],
                                 lambda: marcha["detenido"], avisar_cola,
                                 ram_min=lambda: recursos.perfil(leer_config().get("recursos"))["ram_min_mb"])
-                            if quien != "OpenRouter free" else nullcontext(True))
+                            if ia not in IAS_SOLO_TEXTO else nullcontext(True))
                     with fila as plaza:
                         espera_cola[0] += time.monotonic() - llegada
                         if avisada[0]:

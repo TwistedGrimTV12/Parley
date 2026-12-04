@@ -20,14 +20,20 @@ from test_servidor import Base  # noqa: E402
 
 
 class TestPerfiles(unittest.TestCase):
-    def test_perfil_desconocido_cae_en_normal(self):
-        self.assertEqual(recursos.perfil("cualquiera")["nombre"], "normal")
-        self.assertEqual(recursos.perfil(None)["nombre"], "normal")
+    def test_perfil_desconocido_cae_en_defecto(self):
+        self.assertEqual(recursos.perfil("cualquiera")["nombre"], recursos.PERFIL_DEFECTO)
+        self.assertEqual(recursos.perfil(None)["nombre"], recursos.PERFIL_DEFECTO)
+        with mock.patch.object(recursos, "PERFIL_DEFECTO", "ligero"):
+            self.assertEqual(recursos.perfil("cualquiera")["nombre"], "ligero")
+        with mock.patch.object(recursos, "PERFIL_DEFECTO", "normal"):
+            self.assertEqual(recursos.perfil(None)["nombre"], "normal")
 
     def test_ligero_es_mas_estricto_que_normal(self):
         lig, nor = recursos.perfil("ligero"), recursos.perfil("normal")
         self.assertLessEqual(lig["procesos"], nor["procesos"])
         self.assertGreaterEqual(lig["ram_min_mb"], nor["ram_min_mb"])
+        self.assertEqual(lig["ram_min_mb"], 2048)
+        self.assertEqual(nor["ram_min_mb"], 1536)
         self.assertGreaterEqual(lig["nice"], nor["nice"])
         self.assertLessEqual(lig["hilos"], nor["hilos"])
 
@@ -60,6 +66,38 @@ class TestMemoria(unittest.TestCase):
                 self.assertIsNone(recursos.memoria_disponible_mb())
             with mock.patch.object(recursos, "_leer_meminfo", return_value="basura"):
                 self.assertIsNone(recursos.memoria_disponible_mb())
+
+    def test_lee_memoria_total_de_proc_meminfo(self):
+        texto = "MemTotal:        8388608 kB\nMemAvailable:    2097152 kB\n"
+        with mock.patch.object(recursos, "_es_windows", return_value=False), \
+             mock.patch.object(recursos, "_leer_meminfo", return_value=texto):
+            self.assertEqual(recursos.memoria_total_mb(), 8192)
+
+    def test_memoria_total_sin_meminfo_devuelve_none(self):
+        with mock.patch.object(recursos, "_es_windows", return_value=False):
+            with mock.patch.object(recursos, "_leer_meminfo", side_effect=OSError):
+                self.assertIsNone(recursos.memoria_total_mb())
+            with mock.patch.object(recursos, "_leer_meminfo", return_value="basura"):
+                self.assertIsNone(recursos.memoria_total_mb())
+
+    def test_memoria_total_en_windows_pide_ullTotalPhys(self):
+        with mock.patch.object(recursos, "_es_windows", return_value=True), \
+             mock.patch.object(recursos, "_memoria_windows_mb", return_value=8192) as win_mock:
+            self.assertEqual(recursos.memoria_total_mb(), 8192)
+            win_mock.assert_called_once_with("ullTotalPhys")
+
+    def test_perfil_recomendado_segun_ram_total(self):
+        casos = [
+            (4096, "ligero"),
+            (8192, "ligero"),
+            (8193, "normal"),
+            (16384, "normal"),
+            (None, "normal"),
+        ]
+        for total_mb, esperado in casos:
+            with self.subTest(total_mb=total_mb):
+                with mock.patch.object(recursos, "memoria_total_mb", return_value=total_mb):
+                    self.assertEqual(recursos.perfil_recomendado(), esperado)
 
 
 class TestPrioridad(unittest.TestCase):
@@ -196,30 +234,58 @@ class TestCola(unittest.TestCase):
         self.assertEqual(dentro, [True] * 6)
         self.assertLess(time.monotonic() - t0, 0.9)    # en paralelo, no uno tras otro
 
-    def test_espera_a_que_haya_memoria_y_luego_sigue(self):
+    def test_poca_memoria_avisa_una_vez_y_no_espera(self):
         cola = recursos.Cola()
-        lecturas = iter([300, 300, 5000, 5000])
         avisos = []
-        with mock.patch.object(recursos, "memoria_disponible_mb", side_effect=lambda: next(lecturas)):
+        with mock.patch.object(recursos, "memoria_disponible_mb", return_value=300) as mem_mock, \
+             mock.patch("time.sleep") as sleep_mock:
             with cola.plaza(lambda: 2, lambda: False, lambda *a: avisos.append(a),
                             ram_min=lambda: 1024, sondeo=0.01) as ok:
                 self.assertTrue(ok)
-        self.assertTrue(any(a[0] == "memoria" for a in avisos))
+        self.assertEqual(avisos, [("memoria", 0, 300, 1024)])
+        self.assertEqual(mem_mock.call_count, 1)
+        sleep_mock.assert_not_called()
+        self.assertEqual(cola.estado(), {"activos": 0, "esperando": 0})
 
-    def test_con_poca_memoria_no_espera_para_siempre(self):
+    def test_memoria_suficiente_no_avisa(self):
         cola = recursos.Cola()
-        with mock.patch.object(recursos, "memoria_disponible_mb", return_value=100):
-            t0 = time.monotonic()
-            with cola.plaza(lambda: 2, lambda: False, lambda *a: None,
-                            ram_min=lambda: 1024, sondeo=0.01, espera_max_ram=0.1) as ok:
+        avisos = []
+        with mock.patch.object(recursos, "memoria_disponible_mb", return_value=2048):
+            with cola.plaza(lambda: 2, lambda: False, lambda *a: avisos.append(a), ram_min=lambda: 2048) as ok:
                 self.assertTrue(ok)
-            self.assertLess(time.monotonic() - t0, 2)
+        self.assertEqual(avisos, [])
+
+    def test_espera_max_ram_se_acepta_por_compatibilidad_sin_esperar(self):
+        cola = recursos.Cola()
+        avisos = []
+        with mock.patch.object(recursos, "memoria_disponible_mb", return_value=100) as mem_mock, \
+             mock.patch("time.sleep") as sleep_mock:
+            t0 = time.monotonic()
+            with cola.plaza(lambda: 2, lambda: False, lambda *a: avisos.append(a),
+                            ram_min=lambda: 1024, sondeo=0.01, espera_max_ram=120) as ok:
+                self.assertTrue(ok)
+            self.assertLess(time.monotonic() - t0, 0.5)
+        self.assertEqual(avisos, [("memoria", 0, 100, 1024)])
+        self.assertEqual(mem_mock.call_count, 1)
+        sleep_mock.assert_not_called()
 
     def test_memoria_desconocida_no_bloquea(self):
         cola = recursos.Cola()
+        avisos = []
         with mock.patch.object(recursos, "memoria_disponible_mb", return_value=None):
-            with cola.plaza(lambda: 2, lambda: False, lambda *a: None, ram_min=lambda: 4096) as ok:
+            with cola.plaza(lambda: 2, lambda: False, lambda *a: avisos.append(a), ram_min=lambda: 4096) as ok:
                 self.assertTrue(ok)
+        self.assertEqual(avisos, [])
+
+    def test_cancelado_antes_de_avisar_memoria_devuelve_false(self):
+        cola = recursos.Cola()
+        avisos = []
+        with mock.patch.object(recursos, "memoria_disponible_mb", return_value=100):
+            with cola.plaza(lambda: 2, iter([False, True]).__next__, lambda *a: avisos.append(a),
+                            ram_min=lambda: 4096) as ok:
+                self.assertFalse(ok)
+        self.assertEqual(avisos, [])
+        self.assertEqual(cola.estado()["activos"], 0)
 
     def test_la_plaza_se_libera_aunque_el_trabajo_falle(self):
         cola = recursos.Cola()
@@ -244,9 +310,11 @@ class TestIntegracion(Base):
     def test_config_acepta_solo_perfiles_validos(self):
         h = self.propias()
         self.assertEqual(self.pedir("POST", "/config", {"recursos": "turbo"}, h)[0], 400)
-        self.assertEqual(servidor.leer_config()["recursos"], "normal")
+        self.assertEqual(servidor.leer_config()["recursos"], recursos.PERFIL_DEFECTO)
         self.assertEqual(self.pedir("POST", "/config", {"recursos": "ligero"}, h)[0], 200)
         self.assertEqual(servidor.leer_config()["recursos"], "ligero")
+        self.assertEqual(self.pedir("POST", "/config", {"recursos": "normal"}, h)[0], 200)
+        self.assertEqual(servidor.leer_config()["recursos"], "normal")
 
     def test_el_prompt_lleva_la_pauta_segun_el_perfil(self):
         msgs = [{"autor": "Tú", "texto": "hola"}]
@@ -279,13 +347,14 @@ class TestIntegracion(Base):
         servidor.guardar_config({"recursos": "ligero"})
         a, b = self._conv(), self._conv()
         ev_a, ev_b, res = [], [], []
-        ha = threading.Thread(target=self._turno, args=(a, ev_a, res))
-        hb = threading.Thread(target=self._turno, args=(b, ev_b, res))
-        ha.start()
-        time.sleep(0.4)
-        hb.start()
-        ha.join(15)
-        hb.join(15)
+        with mock.patch.object(recursos, "memoria_disponible_mb", return_value=8192):
+            ha = threading.Thread(target=self._turno, args=(a, ev_a, res))
+            hb = threading.Thread(target=self._turno, args=(b, ev_b, res))
+            ha.start()
+            time.sleep(0.4)
+            hb.start()
+            ha.join(15)
+            hb.join(15)
         colas = [e for e in ev_b if e.get("t") == "cola"]
         self.assertTrue(colas and colas[0]["motivo"] == "procesos" and colas[0]["posicion"] == 1, ev_b)
         self.assertEqual(colas[-1]["motivo"], "fin")           # al empezar, la interfaz quita el aviso
@@ -293,6 +362,19 @@ class TestIntegracion(Base):
         fin = [e for e in ev_b if e.get("t") == "fin"][0]
         self.assertLess(fin["segundos"], 2.6)                  # ~1,5 s de agy; la espera (~1,1 s) no cuenta
         self.assertEqual(len(res), 2)
+
+    def test_poca_ram_emite_aviso_memoria_y_no_bloquea_el_turno(self):
+        servidor.guardar_config({"recursos": "ligero"})
+        ev = []
+        with mock.patch.object(recursos, "memoria_disponible_mb", return_value=500):
+            t0 = time.monotonic()
+            res = servidor.correr_turno(self._conv(), "claude", ev.append)
+            duracion = time.monotonic() - t0
+        self.assertFalse(res["error"])
+        self.assertEqual(res["texto"], "hola")
+        self.assertLess(duracion, 2.0)
+        avisos_mem = [e for e in ev if e.get("t") == "cola" and e.get("motivo") == "memoria"]
+        self.assertEqual(avisos_mem, [{"t": "cola", "motivo": "memoria", "libre_mb": 500, "minimo_mb": 2048}])
 
     def test_parar_mientras_espera_en_la_fila_no_lanza_el_proceso(self):
         servidor.guardar_config({"recursos": "ligero"})
@@ -324,6 +406,35 @@ class TestIntegracion(Base):
             h.join(15)
         self.assertLess(time.monotonic() - t0, 2.8)            # dos de 1,5 s en serie serían > 3 s
         self.assertFalse([e for e in ev_a + ev_b if e.get("t") == "cola"])
+
+    def test_ias_solo_texto_no_esperan_en_la_cola(self):
+        servidor.guardar_config({"recursos": "ligero"})
+        ocupada = threading.Event()
+        suelta = threading.Event()
+
+        def ocupar_plaza():
+            with recursos.COLA.plaza(lambda: 1, lambda: False, lambda *a: None, ram_min=lambda: 0):
+                ocupada.set()
+                suelta.wait(5)
+
+        h = threading.Thread(target=ocupar_plaza)
+        h.start()
+        self.assertTrue(ocupada.wait(2))
+        try:
+            with mock.patch.object(recursos, "memoria_disponible_mb", return_value=100), \
+                 mock.patch.object(servidor, "responder_aistudio", return_value=("ok ai", None, None)), \
+                 mock.patch.object(servidor, "responder_deepseek", return_value=("ok or", None, None)):
+                t0 = time.monotonic()
+                for ia, esperado in (("aistudio", "ok ai"), ("deepseek", "ok or")):
+                    ev = []
+                    res = servidor.correr_turno(self._conv(), ia, ev.append)
+                    self.assertEqual(res["texto"], esperado)
+                    self.assertFalse(res["error"])
+                    self.assertFalse([e for e in ev if e.get("t") == "cola"], f"{ia} no debe entrar en cola: {ev}")
+                self.assertLess(time.monotonic() - t0, 2.0)
+        finally:
+            suelta.set()
+            h.join(5)
 
 
 if __name__ == "__main__":
