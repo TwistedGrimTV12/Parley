@@ -2,7 +2,7 @@
 
 Todos los cambios relevantes de Parley se anotan aquí, agrupados por bloque. Formato inspirado en *Keep a Changelog*. Cada bloque se sube como una rama y un PR; se fusiona cuando Gemini lo aprueba.
 
-## Sin publicar (posterior a la 0.2.3)
+## 0.2.4
 
 ### Bloque 2 — Recursos y aviso de RAM sin bloqueo ([PR #13](https://github.com/TwistedGrimTV12/Parley/pull/13))
 

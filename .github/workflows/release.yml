@@ -105,6 +105,7 @@ jobs:
                  "$staging/docs/SEGUIMIENTO.md" \
                  "$staging/AGENTS.md" "$staging/CONTEXTO.md" "$staging/PRODUCT.md" \
                  "$staging/DESIGN.md" "$staging/ROADMAP.md" "$staging/CAMBIOS.md" \
+                 "$staging/CHANGELOG.md" \
                  "$staging/.gitleaksignore" "$staging/restaurar.sh"
           (cd "$staging" && zip -r -q "$asset" .)
           (cd "$RUNNER_TEMP" && sha256sum "Parley-${GITHUB_REF_NAME}.zip" > "Parley-${GITHUB_REF_NAME}.zip.sha256")
