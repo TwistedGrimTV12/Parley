@@ -50,7 +50,7 @@ Orden de implementación: 2, 1, 4, 3, 5, 6, 7. Los bloques 3 y 5 comparten hunks
 - El repo de trabajo tiene archivos locales que no deben subirse: `config.json`, `uso.json`, `conversaciones/`, `adjuntos/`. Gemini lo comprueba en cada PR.
 - Hay copias `servidor.py.bak*` en el árbol; conviene excluirlas o borrarlas antes de empaquetar.
 - Bloque 3: el aislamiento con `--tmpfs` solo existe en Linux con `bwrap`; Windows sigue sin sandbox del sistema operativo.
-- Bloque 5: cada `*_contexto_*.md` queda en `TRABAJO/adjuntos/`, que se monta en el sandbox de todas las IAs. Persiste aunque el usuario quite el adjunto o no envíe el mensaje, y una IA de un chat posterior podría leerlo, incluso sin acceso al PC. Límite conocido; a futuro, limpiar borradores huérfanos o sacar `ADJUNTOS` de `TRABAJO`.
+- Bloque 5: cada `*_contexto_*.md` queda en `TRABAJO/adjuntos/`, que se monta en el sandbox de todas las IAs. **Mitigado en el [PR #22](https://github.com/TwistedGrimTV12/Parley/pull/22) (`c066b65`):** al quitar el adjunto se borra en el servidor (`POST /borrar-contexto`), y al arrancar y cada hora se borran los huérfanos de más de 24 h. Los referenciados por mensajes guardados se conservan. Queda una ventana de hasta 24 h para borradores no enviados ni descartados explícitamente (p. ej. si se cierra la pestaña).
 - Antes del próximo release `v*`: decidir si `LICENSE` va en el instalador de Windows y depurar o excluir `CHANGELOG.md` del ZIP público.
 
 ## 6. Backlog
@@ -73,3 +73,4 @@ Orden de implementación: 2, 1, 4, 3, 5, 6, 7. Los bloques 3 y 5 comparten hunks
 | 2026-12-04 | PAR-002 verificado con prueba real única y cerrado | Claude |
 | 2026-12-04 | Bloque 6 implementado (Codex) y aprobado por Gemini en la rama `feat/angular-diferido-bloque-6`; archivos iniciales 297,24 → 249,16 kB (−48,08 kB), transferencia estimada 76,66 → 68,08 kB. Commits `94760de` y `0eef296`; CI 7/7 | Claude |
 | 2026-12-04 | #20 (bloque 6) fusionado en `main` (`7e5f04e`); CI de `main` 7/7. Los 7 bloques quedan cerrados | Claude |
+| 2026-12-04 | #22 (deuda del bloque 5: limpieza de `*_contexto_*.md` huérfanos) fusionado en `main` (`c066b65`); CI de `main` 7/7 | Claude |

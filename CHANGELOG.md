@@ -57,7 +57,9 @@ Estado: **en corrección** tras la auditoría de Gemini (con cambios); no fusion
 
 **Pruebas:** Codex: 593 Python correctas, 6 omitidas; E2E de ↪ con un worker. Gemini: 178 correctas, 3 omitidas. CI de Windows en rojo (aserción de permisos sin guarda de SO); en corrección.
 
-**Límites conocidos:** cada `*_contexto_*.md` permanece en `TRABAJO/adjuntos/`, visible para el sandbox de las IAs, hasta que se limpie a mano.
+**Límites conocidos:** cada `*_contexto_*.md` permanece en `TRABAJO/adjuntos/`, visible para el sandbox de las IAs, hasta que se quite el adjunto o lo barra la limpieza automática (ver abajo).
+
+**Corregido después ([PR #22](https://github.com/TwistedGrimTV12/Parley/pull/22), `c066b65`):** `POST /borrar-contexto` borra el borrador al quitar el adjunto; al arrancar y cada hora se eliminan los `*_contexto_*.md` huérfanos de más de 24 h. Se conservan los referenciados por mensajes guardados; no se siguen enlaces simbólicos ni se tocan otros adjuntos.
 
 ### Bloque 6 — Angular con carga diferida ([PR #20](https://github.com/TwistedGrimTV12/Parley/pull/20), `7e5f04e`)
 Rutas con carga diferida. `web/dist` se regenera una sola vez, aquí.
