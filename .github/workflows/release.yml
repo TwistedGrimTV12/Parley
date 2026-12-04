@@ -102,16 +102,18 @@ jobs:
                  "$staging/docs/REVISION-ORQUESTADOR.md" \
                  "$staging/docs/HANDOFF-EQUIPO-SUBAGENTES-2026-11-29.md" \
                  "$staging/docs/Parley-Documentacion-y-Product-Backlog.docx" \
-                 "$staging/docs/SEGUIMIENTO.md" "$staging/LICENSE" \
+                 "$staging/docs/SEGUIMIENTO.md" \
                  "$staging/AGENTS.md" "$staging/CONTEXTO.md" "$staging/PRODUCT.md" \
                  "$staging/DESIGN.md" "$staging/ROADMAP.md" "$staging/CAMBIOS.md" \
                  "$staging/.gitleaksignore" "$staging/restaurar.sh"
           (cd "$staging" && zip -r -q "$asset" .)
           (cd "$RUNNER_TEMP" && sha256sum "Parley-${GITHUB_REF_NAME}.zip" > "Parley-${GITHUB_REF_NAME}.zip.sha256")
           python3 - "$asset" <<'PY'
-          import sys, zipfile
+          import re, sys, zipfile
           with zipfile.ZipFile(sys.argv[1]) as z:
               names = z.namelist()
+              assert "LICENSE" in names, "Falta LICENSE en la raíz del zip"
+              licencia = z.read("LICENSE").decode("utf-8")
           assert "servidor.py" in names, "Falta servidor.py en la raíz del zip"
           assert "VERSION" in names, "Falta VERSION en la raíz del zip"
           assert "app.js" in names, "Falta app.js en la raíz del zip"
@@ -119,8 +121,9 @@ jobs:
           assert any(n.startswith("web/dist/main-") and n.endswith(".js") for n in names), "Falta el bundle JS de web/dist"
           nm = [n for n in names if n.startswith("web/node_modules/")]
           assert not nm, f"web/node_modules no debe ir en el zip: {nm[:3]}"
-          prohibidos = [n for n in names if n.startswith((".git/", ".github/", "./", "tests/", "e2e/", "tools/", "empaquetado/", "web/src/", "docs/seguridad/", "docs/superpowers/", "docs/adr/")) or n in ("AGENTS.md", "CONTEXTO.md", "PRODUCT.md", "DESIGN.md", "ROADMAP.md", "restaurar.sh", "docs/Parley-Documentacion-y-Product-Backlog.docx", "docs/SEGUIMIENTO.md", "LICENSE")]
+          prohibidos = [n for n in names if n.startswith((".git/", ".github/", "./", "tests/", "e2e/", "tools/", "empaquetado/", "web/src/", "docs/seguridad/", "docs/superpowers/", "docs/adr/")) or n in ("AGENTS.md", "CONTEXTO.md", "PRODUCT.md", "DESIGN.md", "ROADMAP.md", "restaurar.sh", "docs/Parley-Documentacion-y-Product-Backlog.docx", "docs/SEGUIMIENTO.md")]
           assert not prohibidos, f"Entradas no permitidas en el zip: {prohibidos[:5]}"
+          assert not re.search(r"\[[^\]\n]+\]", licencia), "LICENSE contiene marcadores sin completar"
           print(f"Zip verificado: {len(names)} archivos.")
           PY
 

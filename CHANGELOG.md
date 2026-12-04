@@ -42,7 +42,7 @@ Estado: **aprobado por Gemini y fusionado en la rama temporal de cuotas** (merge
 Rutas con carga diferida. `web/dist` se regenera una sola vez, aquí.
 
 ### Bloque 7 — Documentación ([PR #16](https://github.com/TwistedGrimTV12/Parley/pull/16))
-`LICENSE`, `docs/seguridad/RELEASE.md`, este registro, `docs/SEGUIMIENTO.md`, el generador reproducible y el Word de seguimiento en `docs/`. El Word, el seguimiento y la licencia en borrador permanecen en el repo privado y se excluyen del ZIP público.
+`LICENSE`, `docs/seguridad/RELEASE.md`, este registro, `docs/SEGUIMIENTO.md`, el generador reproducible y el Word de seguimiento en `docs/`. La licencia definitiva se incluye en el ZIP público; el Word y el seguimiento permanecen en el repo privado y se excluyen del ZIP.
 
 ## 0.2.3
 

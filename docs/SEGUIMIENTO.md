@@ -57,4 +57,5 @@ Orden de implementación: 2, 1, 4, 3, 5, 6, 7. Los bloques 3 y 5 comparten hunks
 |---|---|---|
 | 2026-12-03 | Primera versión: bloques, roles y PR #13 | Claude |
 | 2026-12-03 | Estado de fusión del #13 y apertura de los PR #14 y #15; generador incorporado al repo privado | Codex |
-| 2026-12-03 | #14 fusionado en `main`; #15 fusionado en su base temporal, con #17 abierto para integrarlo en `main`; #16 corregido para excluir documentación interna y licencia en borrador del ZIP | Codex |
+| 2026-12-03 | #14 fusionado en `main`; #15 fusionado en su base temporal, con #17 abierto para integrarlo en `main`; #16 corregido para excluir documentación interna y LICENSE temporalmente del ZIP | Codex |
+| 2026-12-03 | Licencia completada con los datos del titular e incluida en el ZIP público; la verificación del empaquetado comprueba que no queden marcadores pendientes | Codex |
