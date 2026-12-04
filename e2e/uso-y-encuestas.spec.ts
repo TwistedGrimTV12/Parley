@@ -407,7 +407,9 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
     await expect(page.locator('#quien option[value="todos"]')).toHaveText('Responden los cuatro');
     await expect(page.locator('#quien option[value="aistudio"]')).toBeEnabled();
     await expect(page.locator('#uso-aistudio')).toBeVisible();
-    await expect(page.locator('#uso-aistudio .uso-t')).toHaveText('1 k');
+    await expect(page.locator('#uso-aistudio .uso-t')).toHaveText('1 k tokens');
+    await expect(page.locator('#uso-aistudio .uso-barra')).toHaveCount(0);
+    await expect(page.locator('#uso-deepseek .uso-barra')).toHaveCount(0);
 
     // Burbuja y avatar de Gemini AI Studio
     await page.evaluate(() => {
