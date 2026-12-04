@@ -374,7 +374,9 @@ function contenidoParte(parte) {
       bloques.push(new Paragraph({ children: [new TextRun({ text: 'Documento no encontrado.', italics: true, color: 'C00000' })] }));
       continue;
     }
-    let md = fs.readFileSync(ruta, 'utf8').replace(/^---\n[\s\S]*?\n---\n/, '');
+    let md = fs.readFileSync(ruta, 'utf8')
+      .replace(/^---\n[\s\S]*?\n---\n/, '')
+      .replace(/\/home\/[A-Za-z0-9._-]+/g, '~'); // no publicar rutas de usuario en el Word
     // el primer encabezado # ya lo pone el generador como título de sección
     md = md.replace(/^\s*#\s+[^\n]*\n*/, '');
     bloques.push(...mdABloques(md, 2));
