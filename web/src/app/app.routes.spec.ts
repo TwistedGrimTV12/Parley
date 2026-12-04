@@ -3,13 +3,16 @@ import { ChatComponent } from './chat/chat.component';
 import { InstaladorComponent } from './instalador/instalador.component';
 
 describe('rutas', () => {
-  it('el instalador sigue siendo la ruta raíz', () => {
-    expect(routes.find((r) => r.path === '')?.component).toBe(InstaladorComponent);
+  it('el instalador se carga de forma diferida en la ruta raíz', async () => {
+    const ruta = routes.find((r) => r.path === '');
+    expect(ruta?.component).toBeUndefined();
+    expect(await ruta?.loadComponent?.()).toBe(InstaladorComponent);
   });
 
-  it('existe la ruta chat con su título', () => {
+  it('el chat se carga de forma diferida con su título', async () => {
     const ruta = routes.find((r) => r.path === 'chat');
-    expect(ruta?.component).toBe(ChatComponent);
+    expect(ruta?.component).toBeUndefined();
+    expect(await ruta?.loadComponent?.()).toBe(ChatComponent);
     expect(ruta?.title).toBe('Parley — Conversaciones');
   });
 

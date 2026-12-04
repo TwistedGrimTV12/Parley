@@ -19,7 +19,7 @@ Documento vivo del orquestador Parley. Se actualiza en cada bloque y alimenta el
 | 3 | Aislamiento y cabeceras | [PR #18](https://github.com/TwistedGrimTV12/Parley/pull/18) | 591 Python correctas, 6 omitidas (Codex); 186 correctas y 3 omitidas, `bwrap` real 30/30 (Gemini) | Aprobado (Gemini) | Fusionado en `main` (`cfc4429`) |
 | 4 | «Quién responde» | [PR #15](https://github.com/TwistedGrimTV12/Parley/pull/15), [PR #17](https://github.com/TwistedGrimTV12/Parley/pull/17) | 29 E2E locales; CI del #15 verde | Aprobado (Gemini) | #15 fusionado en la rama del #14 (`57102b0`); #17 fusionado en `main` (`0c9a12d`) |
 | 5 | Historial y contexto para llevar | [PR #19](https://github.com/TwistedGrimTV12/Parley/pull/19) | 593 Python correctas, 6 omitidas y E2E de ↪ (Codex); 178 correctas y 3 omitidas (Gemini) | Aprobado (Gemini) en `ff0a120`; CI 7/7 | Fusionado en `main` (`fe0f645`) |
-| 6 | Angular con carga diferida | — | — | — | Pendiente |
+| 6 | Angular con carga diferida | Rama `feat/angular-diferido-bloque-6` (PR por abrir) | 142 Angular (Codex); 18/18 E2E de barra de conversaciones y carga diferida real con 1 worker (Gemini) | Aprobado (Gemini), a falta del CI del PR | Implementado, sin commit |
 | 7 | Documentación | [PR #16](https://github.com/TwistedGrimTV12/Parley/pull/16) | Generación Word y validación de contenido; CI verde antes del ajuste | Aprobado (Gemini) tras el ajuste | Fusionado en `main` (`904e3d4`) |
 
 Orden de implementación: 2, 1, 4, 3, 5, 6, 7. Los bloques 3 y 5 comparten hunks de `servidor.py` y se separan con `git add -p`.
@@ -39,10 +39,10 @@ Orden de implementación: 2, 1, 4, 3, 5, 6, 7. Los bloques 3 y 5 comparten hunks
 | 2 | `app.js`: si llegara `libre_mb: null`, `Number(null)` da 0 y mostraría «0.0 GB» | Menor | Abierto; hoy no ocurre |
 | 2 | `servidor.py`: tras `cola:memoria` se emite un `cola:fin` inmediato | Menor | Inofensivo en `app.js` |
 | 2 | Lectura de memoria de Windows sin validar en equipo real | Riesgo | Sin probar |
-| 5 | `tests/test_servidor.py`: el `assertEqual(... & 0o777, 0o600)` no tiene guarda `os.name != "nt"`; falla en Windows (`438 != 384`) | Bloqueante | Codex corrige |
-| 5 | `tamano` de `contexto_para_llevar` se calcula en bytes UTF-8 y en Windows el archivo se guarda con `\r\n`; fallará la comparación con `st_size`. Usar el tamaño real en disco o escribir con `newline="\n"` | Bloqueante | Codex corrige |
-| 5 | `app.js`: `elegirIADestino` ofrece IAs no conectadas; con `ia="todos"` la introducción dice «a todos» | Menor | Codex corrige |
-| 5 | `servidor.py`: el nombre del archivo usa milisegundos; dos peticiones en el mismo ms pueden pisarse | Menor | Codex corrige |
+| 5 | `tests/test_servidor.py`: el `assertEqual(... & 0o777, 0o600)` no tiene guarda `os.name != "nt"`; falla en Windows (`438 != 384`) | Bloqueante | Resuelto en `ff0a120` |
+| 5 | `tamano` de `contexto_para_llevar` se calcula en bytes UTF-8 y en Windows el archivo se guarda con `\r\n`; fallará la comparación con `st_size`. Usar el tamaño real en disco o escribir con `newline="\n"` | Bloqueante | Resuelto en `ff0a120` |
+| 5 | `app.js`: `elegirIADestino` ofrece IAs no conectadas; con `ia="todos"` la introducción dice «a todos» | Menor | Resuelto en `ff0a120` |
+| 5 | `servidor.py`: el nombre del archivo usa milisegundos; dos peticiones en el mismo ms pueden pisarse | Menor | Resuelto en `ff0a120` |
 
 ## 5. Riesgos y deuda
 
@@ -71,3 +71,4 @@ Orden de implementación: 2, 1, 4, 3, 5, 6, 7. Los bloques 3 y 5 comparten hunks
 | 2026-12-03 | #19 (bloque 5) abierto; auditoría de Gemini: con cambios (CI de Windows y menores). Riesgo de persistencia de `*_contexto_*.md` registrado | Claude |
 | 2026-12-04 | #19 (bloque 5) aprobado por Gemini en `ff0a120` y fusionado en `main` (`fe0f645`); PAR-002 sigue pendiente de reproducir | Claude |
 | 2026-12-04 | PAR-002 verificado con prueba real única y cerrado | Claude |
+| 2026-12-04 | Bloque 6 implementado (Codex) y aprobado por Gemini en la rama `feat/angular-diferido-bloque-6`; archivos iniciales 297,24 → 249,16 kB (−48,08 kB), transferencia estimada 76,66 → 68,08 kB. Pendiente: commit, PR y CI | Claude |

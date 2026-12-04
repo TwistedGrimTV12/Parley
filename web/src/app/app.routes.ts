@@ -1,10 +1,16 @@
 import { Routes } from '@angular/router';
-import { ChatComponent } from './chat/chat.component';
 import { TEXTOS_ES } from './i18n/es';
-import { InstaladorComponent } from './instalador/instalador.component';
 
 export const routes: Routes = [
-  { path: '', component: InstaladorComponent },
-  { path: 'chat', component: ChatComponent, title: TEXTOS_ES.chat.titulo },
+  {
+    path: '',
+    loadComponent: () =>
+      import('./instalador/instalador.component').then((m) => m.InstaladorComponent),
+  },
+  {
+    path: 'chat',
+    loadComponent: () => import('./chat/chat.component').then((m) => m.ChatComponent),
+    title: TEXTOS_ES.chat.titulo,
+  },
   { path: '**', redirectTo: '' },
 ];
