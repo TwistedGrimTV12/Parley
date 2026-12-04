@@ -417,6 +417,9 @@ candado_proc = threading.Lock()
 rondas = {}                  # id -> Ronda (la última de cada conversación)
 candado_rondas = threading.Lock()
 RE_ID_CONVERSACION = re.compile(r"^\d{10,15}$")
+_candado_indice = threading.Lock()
+_indice_carpeta = None
+_indice_convs = {}   # id -> ((mtime_ns, size), resumen | None)
 # Datos de una conversación que hay que conservar al guardarla (proyecto y de dónde se importó).
 EXTRA = ("proyecto", "importada_de", "titulo_fijo", "importada_huella")   # titulo_fijo: el nombre que tenía en claude.ai
 _IDS = itertools.count(int(time.time() * 1000))
@@ -464,6 +467,46 @@ def obtener(id_):
     return conversaciones[id_]
 
 
+def _resumen_conversacion(id_, datos):
+    """Resumen de una conversación para el listado, o None si está vacía/dañada."""
+    if not datos or not datos.get("mensajes"):
+        return None
+    return {
+        "id": id_,
+        "titulo": datos.get("titulo") or titulo_de(datos["mensajes"]),
+        "actualizada": datos.get("actualizada") or 0,
+        "mensajes": len(datos["mensajes"]),
+        "proyecto": str(datos.get("proyecto") or ""),
+    }
+
+
+def _actualizar_indice_conv(carpeta, id_, ruta, datos):
+    """Actualiza el índice en memoria tras guardar una conversación en disco."""
+    global _indice_carpeta
+    if not RE_ID_CONVERSACION.match(str(id_)):
+        return
+    try:
+        st = ruta.stat()
+    except OSError:
+        return
+    firma = (st.st_mtime_ns, st.st_size)
+    resumen = _resumen_conversacion(id_, datos)
+    clave_carpeta = str(carpeta)
+    with _candado_indice:
+        if _indice_carpeta != clave_carpeta:
+            _indice_convs.clear()
+            _indice_carpeta = clave_carpeta
+        _indice_convs[id_] = (firma, resumen)
+
+
+def _eliminar_indice_conv(carpeta, id_):
+    """Elimina una conversación del índice en memoria tras borrarla del disco."""
+    clave_carpeta = str(carpeta)
+    with _candado_indice:
+        if _indice_carpeta == clave_carpeta:
+            _indice_convs.pop(id_, None)
+
+
 def guardar(conv, tocar=True):
     """Escribe la conversación en disco (con candado tomado). Un fallo de disco no debe romper el chat.
     tocar=False conserva la fecha de última actividad (p. ej. al moverla de proyecto)."""
@@ -479,7 +522,9 @@ def guardar(conv, tocar=True):
         datos = {"id": conv["id"], "titulo": conv.get("titulo_fijo") or titulo_de(conv["mensajes"]),
                  "creada": conv["creada"], "actualizada": actualizada, "mensajes": conv["mensajes"],
                  **{k: conv[k] for k in EXTRA if conv.get(k)}}
-        _escribir_privado_atomico(destino / f"{conv['id']}.json", json.dumps(datos, ensure_ascii=False))
+        ruta = destino / f"{conv['id']}.json"
+        _escribir_privado_atomico(ruta, json.dumps(datos, ensure_ascii=False))
+        _actualizar_indice_conv(destino, conv["id"], ruta, datos)
     except OSError:
         pass
 
@@ -504,6 +549,27 @@ def exportar_conversacion(conv, formato):
             lineas += ["", "Adjuntos: " + ", ".join(f"`{a}`" for a in adjuntos)]
         lineas.append("")
     return {"nombre": f"{base}.md", "contenido": "\n".join(lineas).rstrip() + "\n"}
+
+
+def contexto_para_llevar(conv, ia=""):
+    """Prepara «llevar este chat a otra IA»: guarda la transcripción COMPLETA como adjunto y devuelve
+    {"adjunto", "tamano", "texto", "recortado"}. `texto` es el primer mensaje del chat nuevo: la intro más el
+    tramo reciente (hasta MAX_HISTORIAL) y, si hubo recorte, la ruta del archivo con todo."""
+    completo = exportar_conversacion(conv, "md")
+    base = re.sub(r"[^\w\-]", "_", Path(completo["nombre"]).stem)[:60] or "conversacion"
+    nombre = f"{int(time.time() * 1000)}_contexto_{base}.md"
+    _carpeta_privada(ADJUNTOS)
+    _escribir_privado_atomico(ADJUNTOS / nombre, completo["contenido"])
+    lineas = [f"[{m['autor']}]: {m['texto'].strip()}" for m in conv["mensajes"]]
+    reciente = recortar_historial(lineas)
+    recortado = len("\n\n".join(lineas)) > MAX_HISTORIAL
+    destino = f" a {ia}" if ia else ""
+    intro = (f"Continúo{destino} una conversación que empecé en otro chat de Parley. "
+             f"La transcripción completa está adjunta ({nombre.split('_', 1)[1]}).")
+    if recortado:
+        intro += " Abajo va solo el tramo más reciente; lee el archivo si necesitas lo anterior."
+    return {"adjunto": nombre, "tamano": len(completo["contenido"].encode("utf-8")),
+            "recortado": recortado, "texto": f"{intro}\n\n{reciente}\n\n---\nContinúa desde aquí: "}
 
 
 def turno_de(id_):
@@ -643,19 +709,55 @@ def leer_conversacion(id_):
 
 def listar_conversaciones():
     """Resumen de las conversaciones guardadas, la más reciente primero."""
-    lista = []
+    global _indice_carpeta
+    carpeta = carpeta_conversaciones()
+    actuales = {}
     try:
-        archivos = list(carpeta_conversaciones().glob("*.json"))
+        with os.scandir(carpeta) as entradas:
+            for entrada in entradas:
+                nombre = entrada.name
+                if not nombre.endswith(".json"):
+                    continue
+                id_ = nombre[:-5]
+                if not RE_ID_CONVERSACION.match(id_):
+                    continue
+                try:
+                    if not entrada.is_file():
+                        continue
+                    st = entrada.stat()
+                except OSError:
+                    continue
+                actuales[id_] = (st.st_mtime_ns, st.st_size)
     except OSError:
-        archivos = []
+        actuales = {}
+
+    clave_carpeta = str(carpeta)
+    resumenes = []
+    pendientes = []
+    with _candado_indice:
+        if _indice_carpeta != clave_carpeta:
+            _indice_convs.clear()
+            _indice_carpeta = clave_carpeta
+        for id_obsoleto in [k for k in _indice_convs if k not in actuales]:
+            del _indice_convs[id_obsoleto]
+        for id_, firma in actuales.items():
+            cacheado = _indice_convs.get(id_)
+            if cacheado is not None and cacheado[0] == firma:
+                if cacheado[1] is not None:
+                    resumenes.append(cacheado[1])
+            else:
+                pendientes.append((id_, firma, cacheado))
+
+    for id_, firma, previo in pendientes:
+        resumen = _resumen_conversacion(id_, leer_conversacion(id_))
+        with _candado_indice:
+            if _indice_carpeta == clave_carpeta and _indice_convs.get(id_) is previo:
+                _indice_convs[id_] = (firma, resumen)
+        if resumen is not None:
+            resumenes.append(resumen)
+
     activas = set(respondiendo())
-    for archivo in archivos:
-        datos = leer_conversacion(archivo.stem)
-        if not datos or not datos["mensajes"]:
-            continue
-        lista.append({"id": archivo.stem, "titulo": datos.get("titulo") or titulo_de(datos["mensajes"]),
-                      "actualizada": datos.get("actualizada") or 0, "mensajes": len(datos["mensajes"]),
-                      "respondiendo": archivo.stem in activas, "proyecto": str(datos.get("proyecto") or "")})
+    lista = [{**r, "respondiendo": r["id"] in activas} for r in resumenes]
     lista.sort(key=lambda c: c["actualizada"], reverse=True)
     return lista
 
@@ -3177,13 +3279,15 @@ class Manejador(BaseHTTPRequestHandler):
             if r and not r.terminada:
                 raise ErrorPeticion(409, "Hay una ronda en curso en esa conversación. Párala (⏹) o espera.")
             with candado:
+                carpeta_convs = carpeta_conversaciones()
                 try:
-                    (carpeta_conversaciones() / f"{id_}.json").unlink()
+                    (carpeta_convs / f"{id_}.json").unlink()
                 except FileNotFoundError:
                     pass
                 except OSError as e:
                     raise ErrorPeticion(500, f"No pude borrarla: {e}")
                 conversaciones.pop(id_, None)
+                _eliminar_indice_conv(carpeta_convs, id_)
             self._json({"ok": True})
         elif ruta == "/mover-conversacion":
             proyecto = " ".join(str(datos.get("proyecto") or "").split())[:80]   # sin saltos de línea
@@ -3225,6 +3329,19 @@ class Manejador(BaseHTTPRequestHandler):
                     raise ErrorPeticion(404, "Esa conversación está vacía.")
                 copia = {**conv, "mensajes": list(conv["mensajes"])}
             self._json(exportar_conversacion(copia, formato))
+        elif ruta == "/llevar-contexto":
+            with candado:
+                try:
+                    conv = obtener(datos.get("id", ""))
+                except ConversacionDesconocida:
+                    raise ErrorPeticion(404, "Esa conversación ya no existe.")
+                if not conv["mensajes"]:
+                    raise ErrorPeticion(404, "Esa conversación está vacía.")
+                copia = {**conv, "mensajes": list(conv["mensajes"])}
+            try:
+                self._json(contexto_para_llevar(copia, str(datos.get("ia") or "")[:20]))
+            except OSError as e:
+                raise ErrorPeticion(500, f"No pude guardar la transcripción: {e}")
         elif ruta == "/importar-claude-web":
             # Uno o varios ZIP (la exportación nueva de claude.ai viene en partes: conversations, projects…).
             nombres = datos.get("nombres") or [datos.get("nombre", "")]

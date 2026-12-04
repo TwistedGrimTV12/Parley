@@ -1734,6 +1734,34 @@ function elegirFormato(c, fila) {
   sel.onblur = () => setTimeout(() => sel.isConnected && pintarHistorial(), 150);
   fila.querySelector(".hist-exportar").replaceWith(sel); sel.focus();
 }
+// «Llevar a otra IA»: el servidor guarda la transcripción completa como adjunto y devuelve el primer mensaje;
+// aquí se abre un chat nuevo con ese texto y el adjunto listos (no se envía nada solo).
+async function llevarContexto(c, ia) {
+  try {
+    const d = await post("/llevar-contexto", { id: c.id, ia });
+    fijarConv(null); chat.innerHTML = ""; reiniciarTiempos();
+    const selector = $("quien");
+    if ([...selector.options].some(o => o.value === ia)) {
+      selector.value = ia;
+      selector.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    pendientes = [{ nombre: d.adjunto, imagen: false, tamano: d.tamano }];
+    $("previas").innerHTML = ""; pintarPrevia(pendientes[0]);
+    texto.value = d.texto; ajustarAltura(); guardarBorrador();
+    cerrarHistorial(true); texto.focus();
+    mostrarToast(d.recortado ? "Chat nuevo listo: va el tramo reciente y la transcripción completa adjunta." : "Chat nuevo listo con el contexto. Revisa y envía.", "info", 6000);
+  } catch (e) { alert("No se pudo llevar el contexto: " + e.message); }
+}
+function elegirIADestino(c, fila) {
+  const sel = document.createElement("select"); sel.className = "hist-elegir";
+  [["\u0000", "Llevar a…"], ["claude", "Claude"], ["gemini", "Gemini"], ["codex", "Codex"], ["todos", "Todas las activas"]].forEach(([v, t]) => {
+    const o = document.createElement("option"); o.value = v; o.textContent = t; sel.append(o);
+  });
+  sel.onclick = e => e.stopPropagation();
+  sel.onchange = async () => { if (sel.value !== "\u0000") await llevarContexto(c, sel.value); else pintarHistorial(); };
+  sel.onblur = () => setTimeout(() => sel.isConnected && pintarHistorial(), 150);
+  fila.querySelector(".hist-llevar").replaceWith(sel); sel.focus();
+}
 function pintarHistorial() {
   const q = $("hist-buscar").value.trim().toLowerCase(), lista = $("hist-lista");
   const vistas = CONVERSACIONES.filter(c => c.titulo.toLowerCase().includes(q) &&
@@ -1748,7 +1776,7 @@ function pintarHistorial() {
     const f = document.createElement("div"); f.className = "hist-fila" + (actual ? " actual" : "");
     f.innerHTML = '<div class="hist-info"><div class="hist-titulo"></div><div class="hist-meta"></div></div>' +
       '<button class="hist-renombrar" title="Cambiar el nombre">✏️</button><button class="hist-exportar" title="Descargar esta conversación">⬇</button>' +
-      '<button class="hist-mover" title="Mover a un proyecto">📁</button><button class="hist-borrar" title="Borrar esta conversación">🗑</button>';
+      '<button class="hist-llevar" title="Llevar este contexto a otra IA (chat nuevo)">↪</button><button class="hist-mover" title="Mover a un proyecto">📁</button><button class="hist-borrar" title="Borrar esta conversación">🗑</button>';
     f.querySelector(".hist-titulo").textContent = c.titulo;
     if (c.proyecto && !FILTRO) {
       const etiqueta = document.createElement("span"); etiqueta.className = "hist-etiqueta"; etiqueta.textContent = c.proyecto;
@@ -1757,6 +1785,7 @@ function pintarHistorial() {
     f.querySelector(".hist-mover").onclick = e => { e.stopPropagation(); elegirProyecto(c, f); };
     f.querySelector(".hist-renombrar").onclick = e => { e.stopPropagation(); renombrar(c, f); };
     f.querySelector(".hist-exportar").onclick = e => { e.stopPropagation(); elegirFormato(c, f); };
+    f.querySelector(".hist-llevar").onclick = e => { e.stopPropagation(); elegirIADestino(c, f); };
     f.querySelector(".hist-meta").textContent = `${cuando(c.actualizada)} · ${c.mensajes} mensaje${c.mensajes === 1 ? "" : "s"}` + (actual ? " · en esta ventana" : "") + (c.respondiendo ? " · respondiendo…" : "");
     f.querySelector(".hist-info").onclick = () => reanudar(c);
     f.querySelector(".hist-borrar").onclick = e => { e.stopPropagation(); borrarConversacion(c); };

@@ -2197,6 +2197,7 @@ footer textarea:focus { outline: none; }
 }
 .hist-renombrar,
 .hist-exportar,
+.hist-llevar,
 .hist-mover,
 .hist-borrar {
   background: none;
@@ -2271,7 +2272,7 @@ footer textarea:focus { outline: none; }
   #barra-modelos .modelo-rapido { flex: 0 0 auto; min-height: 36px; }
   #enviar, #debatir, #adjuntar, #quien, #modo { min-height: 40px; }
   .msg .copiar, .md .copiar-codigo, .msg .reintentar { min-height: 32px; padding: 4px 10px; }
-  .hist-renombrar, .hist-exportar, .hist-mover, .hist-borrar { opacity: 0.75; min-width: 34px; min-height: 34px; }
+  .hist-renombrar, .hist-exportar, .hist-llevar, .hist-mover, .hist-borrar { opacity: 0.75; min-width: 34px; min-height: 34px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
