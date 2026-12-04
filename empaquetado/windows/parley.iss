@@ -32,6 +32,7 @@ UninstallDisplayIcon={app}\web\dist\favicon.ico
 UninstallDisplayName=Parley
 Compression=lzma2/max
 SolidCompression=yes
+LicenseFile={#StagingDir}\LICENSE
 WizardStyle=modern
 CloseApplications=yes
 ChangesEnvironment=yes

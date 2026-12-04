@@ -6,6 +6,7 @@
   },
   "archivos": [
     "VERSION",
+    "LICENSE",
     "README.md",
     "servidor.py",
     "parley.py",

@@ -174,6 +174,12 @@ foreach ($rel in $Manifiesto.archivos) {
     Copy-Item -LiteralPath $origen -Destination $destino -Force
 }
 
+# Inno Setup 6 lee como ANSI un .txt sin BOM; se guarda el EULA de staging con BOM UTF-8
+# para que la pantalla de aceptación muestre bien tildes y símbolos (el LICENSE del repo no cambia).
+$licenciaStaging = Join-Path $StagingDir "LICENSE"
+$textoLicencia = [System.IO.File]::ReadAllText($licenciaStaging, (New-Object System.Text.UTF8Encoding($false)))
+[System.IO.File]::WriteAllText($licenciaStaging, $textoLicencia, (New-Object System.Text.UTF8Encoding($true)))
+
 foreach ($carpeta in $Manifiesto.carpetas) {
     $origen = Join-Path $Raiz $carpeta
     if (-not (Test-Path -LiteralPath $origen -PathType Container)) {
