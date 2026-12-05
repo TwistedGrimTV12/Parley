@@ -2,6 +2,7 @@
 """Herramienta offline. La privada de releases nunca se incorpora al repositorio."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import secrets
@@ -33,6 +34,12 @@ def huella(publica_hex):
     return hashlib.sha256(clave).hexdigest()
 
 
+def latest_json(tag, notas=""):
+    """Contenido de latest.json: solo tag y notas; las URLs las construye el cliente."""
+    actualizador.nombre_release(tag)
+    return json.dumps({"tag": tag, "notas": str(notas)[:2000]}, ensure_ascii=False, indent=2) + "\n"
+
+
 def leer_privada(ruta):
     texto = Path(ruta).read_text(encoding="ascii").strip()
     if len(texto) != 64:
@@ -48,6 +55,10 @@ def main():
     g.add_argument("--privada", type=Path, default=predeterminada)
     h = sub.add_parser("huella")
     h.add_argument("publica", help="Hexadecimal público, 32 bytes")
+    l = sub.add_parser("latest", help="Genera latest.json para subirlo junto al release")
+    l.add_argument("--tag", required=True)
+    l.add_argument("--notas", type=Path, help="Archivo de texto con las notas (opcional)")
+    l.add_argument("--salida", type=Path, default=Path("latest.json"))
     for nombre in ("firmar", "verificar"):
         p = sub.add_parser(nombre)
         p.add_argument("zip", type=Path)
@@ -63,6 +74,12 @@ def main():
             return
         if args.accion == "huella":
             print("Huella SHA-256 de la pública:", huella(args.publica))
+            return
+        if args.accion == "latest":
+            notas = args.notas.read_text(encoding="utf-8") if args.notas else ""
+            with args.salida.open("x", encoding="utf-8") as f:
+                f.write(latest_json(args.tag, notas))
+            print("latest.json creado:", args.salida)
             return
         if args.zip.name != actualizador.nombre_release(args.tag):
             raise ValueError("El nombre del ZIP no coincide con el tag.")

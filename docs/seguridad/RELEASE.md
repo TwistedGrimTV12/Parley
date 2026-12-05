@@ -107,10 +107,18 @@ Debe imprimir `Firma creada:` en el primer paso (creando `Parley-$VER.zip.sig`) 
 
 ## 4. Publicar en `TwistedGrimTV12/Parley-releases`
 
-Sube el `.zip`, la firma `.sig` y el `.sha256` al repositorio público:
+Desde la 0.2.5 el actualizador lee `latest.json` (descarga web, sin cuota de la API de GitHub). **Es obligatorio subirlo en cada release**; si falta, el cliente usa la redirección de `/releases/latest`, pero sin notas. Genera el archivo con las notas para clientes y súbelo junto al resto:
+
+```fish
+python3 -I ~/proyectos/chat-ias-v2-mejorado/tools/firma_release.py latest \
+  --tag $VER --notas /tmp/release-$VER/notas.md --salida /tmp/release-$VER/latest.json
+```
+
+Sube el `.zip`, la firma `.sig`, el `.sha256` y `latest.json` al repositorio público:
 
 ```fish
 gh release create $VER \
+  /tmp/release-$VER/latest.json \
   /tmp/release-$VER/Parley-$VER.zip \
   /tmp/release-$VER/Parley-$VER.zip.sig \
   /tmp/release-$VER/Parley-$VER.zip.sha256 \

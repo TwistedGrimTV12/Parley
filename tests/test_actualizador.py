@@ -76,7 +76,8 @@ class Versiones(unittest.TestCase):
                     with self.assertRaises(a.ErrorActualizacion): a.numeros(version)
                     with self.assertRaises(a.ErrorActualizacion): a.leer_version(version.encode())
                     with self.assertRaises(a.ErrorActualizacion): a.nombre_release("v" + version)
-                    with mock.patch.object(a, "_pedir", return_value=json.dumps({"tag_name": "v" + version}).encode()):
+                    with mock.patch.object(a, "_pedir", return_value=json.dumps({"tag": "v" + version}).encode()), \
+                         mock.patch.object(a, "_tag_por_redireccion", side_effect=a.ErrorActualizacion("sin respaldo")):
                         with self.assertRaises(a.ErrorActualizacion): a.ultimo_release()
 
 
@@ -263,17 +264,16 @@ class Firmas(Aplicar):
         self.keys.start()
         self.addCleanup(self.keys.stop)
 
-    def ejecutar(self, paquete=None, tag="v0.2.0", firma=None, assets=None, privada=None):
+    def ejecutar(self, paquete=None, tag="v0.2.0", firma=None, privada=None):
         paquete = hacer_zip(NUEVO) if paquete is None else paquete
         firma = licencia.firmar(privada or self.vieja, a.mensaje_release(tag, paquete)) if firma is None else firma
         nombre = a.nombre_release(tag)
-        release = {"tag_name": tag, "assets": assets if assets is not None else [
-            {"name": nombre, "browser_download_url": "https://github.com/paquete.zip"},
-            {"name": nombre + ".sig", "browser_download_url": "https://github.com/paquete.zip.sig"}]}
+        base = f"https://github.com/TwistedGrimTV12/Parley-releases/releases/download/{tag}/"
         def pedir(url, limite=None, aceptar="*/*"):
-            if url.endswith("/latest"):
-                self.assertEqual(url, "https://api.github.com/repos/TwistedGrimTV12/Parley-releases/releases/latest")
-                return json.dumps(release).encode()
+            if url.endswith("/latest.json"):
+                self.assertEqual(url, "https://github.com/TwistedGrimTV12/Parley-releases/releases/latest/download/latest.json")
+                return json.dumps({"tag": tag, "notas": "n"}).encode()
+            self.assertIn(url, (base + nombre, base + nombre + ".sig"))
             return firma if url.endswith(".sig") else paquete
         with mock.patch.object(a, "_pedir", side_effect=pedir):
             return a.actualizar(self.dir)
@@ -344,11 +344,17 @@ class Firmas(Aplicar):
                 self.ejecutar(paquete=paquete, tag=tag, firma=firma)
             self.intacta()
 
-    def test_assets_ausentes_duplicados(self):
-        z = {"name": "Parley-v0.2.0.zip", "browser_download_url": "https://github.com/a.zip"}
-        f = {"name": z["name"] + ".sig", "browser_download_url": "https://github.com/a.sig"}
-        for assets in ([z], [f], [z,z,f], [z,f,f]):
-            with self.subTest(assets=assets), self.assertRaises(a.ErrorActualizacion): self.ejecutar(assets=assets)
+    def test_falta_firma_o_paquete_en_el_release(self):
+        for faltante in (".zip.sig", ".zip"):
+            def pedir(url, limite=None, aceptar="*/*"):
+                if url.endswith("/latest.json"):
+                    return b'{"tag": "v0.2.0"}'
+                if url.endswith(faltante):
+                    raise a.ErrorActualizacion("GitHub respondió con el error 404.")
+                return b"x"
+            with self.subTest(faltante=faltante), mock.patch.object(a, "_pedir", side_effect=pedir), \
+                 self.assertRaises(a.ErrorActualizacion):
+                a.actualizar(self.dir)
             self.intacta()
 
     def test_version_interna_y_alias(self):
@@ -388,6 +394,80 @@ class Firmas(Aplicar):
     def test_version_terminadores(self):
         for datos in (b"1.2.3", b"1.2.3\n", b"1.2.3\r\n"):
             self.assertEqual(a.leer_version(datos), "1.2.3")
+
+
+class UltimoRelease(unittest.TestCase):
+    BASE = "https://github.com/TwistedGrimTV12/Parley-releases/releases/download/v0.3.0/"
+
+    def test_latest_json_construye_urls_localmente(self):
+        malicioso = {"tag": "v0.3.0", "notas": "x" * 3000, "url": "https://evil.example/a.zip",
+                     "firma_url": "https://evil.example/a.sig"}
+        with mock.patch.object(a, "_pedir", return_value=json.dumps(malicioso).encode()), \
+             mock.patch.object(a, "_tag_por_redireccion") as respaldo:
+            r = a.ultimo_release()
+        respaldo.assert_not_called()
+        self.assertEqual(r["url"], self.BASE + "Parley-v0.3.0.zip")
+        self.assertEqual(r["firma_url"], self.BASE + "Parley-v0.3.0.zip.sig")
+        self.assertEqual(len(r["notas"]), 2000)
+
+    def test_sin_latest_json_usa_redireccion(self):
+        for fallo in (a.ErrorActualizacion("404"), b"no es json", b"[]", b'{"tag": "../x"}', b'{"tag": 3}'):
+            with self.subTest(fallo=fallo):
+                if isinstance(fallo, Exception):
+                    parche = mock.patch.object(a, "_pedir", side_effect=fallo)
+                else:
+                    parche = mock.patch.object(a, "_pedir", return_value=fallo)
+                with parche, mock.patch.object(a, "_tag_por_redireccion", return_value="v0.3.0"):
+                    r = a.ultimo_release()
+                self.assertEqual((r["tag"], r["version"], r["notas"]), ("v0.3.0", "0.3.0", ""))
+                self.assertEqual(r["url"], self.BASE + "Parley-v0.3.0.zip")
+
+    def _redireccion(self, codigo, location):
+        import urllib.error
+        from email.message import Message
+        cab = Message()
+        if location is not None:
+            cab["Location"] = location
+        err = urllib.error.HTTPError("https://github.com/x", codigo, "m", cab, None)
+        opener = mock.Mock()
+        opener.open.side_effect = err
+        return mock.patch("urllib.request.build_opener", return_value=opener)
+
+    def test_redireccion_extrae_tag(self):
+        destino = "https://github.com/TwistedGrimTV12/Parley-releases/releases/tag/v1.2.3"
+        with self._redireccion(302, destino):
+            self.assertEqual(a._tag_por_redireccion(), "v1.2.3")
+        with self._redireccion(302, "/TwistedGrimTV12/Parley-releases/releases/tag/v1.2.3"):
+            self.assertEqual(a._tag_por_redireccion(), "v1.2.3")
+
+    def test_redireccion_rechaza_destinos_ajenos(self):
+        malos = ("https://evil.example/TwistedGrimTV12/Parley-releases/releases/tag/v1.2.3",
+                 "http://github.com/TwistedGrimTV12/Parley-releases/releases/tag/v1.2.3",
+                 "https://github.com/otro/repo/releases/tag/v1.2.3",
+                 "https://github.com/TwistedGrimTV12/Parley-releases/releases/tag/v01.2.3",
+                 "https://github.com/TwistedGrimTV12/Parley-releases/releases/tag/v1.2.3/../x", None)
+        for loc in malos:
+            with self.subTest(loc=loc), self._redireccion(302, loc), self.assertRaises(a.ErrorActualizacion):
+                a._tag_por_redireccion()
+        with self._redireccion(404, None), self.assertRaises(a.ErrorActualizacion):
+            a._tag_por_redireccion()
+
+    def test_redireccion_explica_limite_de_consultas(self):
+        for codigo in (403, 429):
+            with self.subTest(codigo=codigo), self._redireccion(codigo, None), \
+                 self.assertRaises(a.ErrorActualizacion) as ctx:
+                a._tag_por_redireccion()
+            self.assertIn("limitó", str(ctx.exception))
+
+    def test_mensaje_claro_ante_limite_de_consultas(self):
+        import urllib.error
+        err = urllib.error.HTTPError("https://github.com/x", 403, "rate limit", {}, None)
+        opener = mock.Mock()
+        opener.open.side_effect = err
+        with mock.patch("urllib.request.build_opener", return_value=opener), \
+             self.assertRaises(a.ErrorActualizacion) as ctx:
+            a._pedir("https://github.com/x")
+        self.assertIn("limitó", str(ctx.exception))
 
 
 if __name__ == "__main__":
