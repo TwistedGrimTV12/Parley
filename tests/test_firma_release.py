@@ -31,6 +31,14 @@ class HerramientaFirma(unittest.TestCase):
             z.write_bytes(b'alterado')
             self.assertNotEqual(ejecutar('verificar', z, '--tag', 'v1.2.3', '--publica', publica).returncode, 0)
 
+    def test_latest_json_solo_tag_y_notas(self):
+        import json
+        datos = json.loads(f.latest_json("v0.2.5", "notas ñ"))
+        self.assertEqual(datos, {"tag": "v0.2.5", "notas": "notas ñ"})
+        for malo in ("0.2.5", "v0.2", "v01.2.3", "../x"):
+            with self.subTest(malo=malo), self.assertRaises(Exception):
+                f.latest_json(malo)
+
     def test_huella_es_sha256_de_los_32_bytes(self):
         import hashlib
         publica = '01' * 32

@@ -2,6 +2,15 @@
 
 Todos los cambios relevantes de Parley se anotan aquí, agrupados por bloque. Formato inspirado en *Keep a Changelog*. Cada bloque se sube como una rama y un PR; se fusiona cuando Gemini lo aprueba.
 
+## 0.2.5
+
+**Cambiado**
+- El actualizador consulta `latest.json` del release público para detectar versiones nuevas y mostrar sus notas sin usar la API de GitHub. Si el archivo no está disponible, consulta la redirección del último release para detectar su versión.
+- La guía de publicación exige generar y subir `latest.json` con cada release.
+
+**Añadido**
+- `tools/firma_release.py latest` genera `latest.json` a partir del tag y las notas, sin usar la clave privada de firma.
+
 ## 0.2.4
 
 ### Bloque 2 — Recursos y aviso de RAM sin bloqueo ([PR #13](https://github.com/TwistedGrimTV12/Parley/pull/13))

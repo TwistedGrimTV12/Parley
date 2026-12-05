@@ -1,4 +1,4 @@
-"""Actualizador de Parley: consulta el último release en GitHub y, si es más nuevo,
+"""Actualizador de Parley: consulta el último release en GitHub (latest.json, sin API REST) y, si es más nuevo,
 descarga el zip y lo aplica sobre la carpeta del programa sin tocar los datos del usuario.
 Solo biblioteca estándar. Repo público: no hace falta ninguna credencial."""
 
@@ -12,6 +12,7 @@ import re
 import shutil
 import stat
 import tempfile
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -150,6 +151,10 @@ def _pedir(url, limite=None, aceptar="application/vnd.github+json"):
             datos = r.read(limite + 1 if limite else -1)
     except ErrorActualizacion:
         raise
+    except urllib.error.HTTPError as e:
+        if e.code in (403, 429):
+            raise ErrorActualizacion("GitHub limitó temporalmente las consultas. Inténtalo de nuevo más tarde.") from e
+        raise ErrorActualizacion(f"GitHub respondió con el error {e.code}.") from e
     except OSError as e:
         raise ErrorActualizacion(f"No pude conectar con GitHub: {e}")
     if limite and len(datos) > limite:
@@ -177,27 +182,60 @@ def verificar_sha256(datos, esperado):
         raise ErrorActualizacion("La suma SHA-256 del paquete descargado no coincide.")
 
 
-def ultimo_release():
+class _SinRedireccion(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _tag_por_redireccion():
+    """Respaldo sin api.github.com: /releases/latest redirige a /releases/tag/vX.Y.Z."""
+    url = f"https://github.com/{REPO}/releases/latest"
+    _validar_url(url)
+    pet = urllib.request.Request(url, headers={"User-Agent": "Parley-actualizador"})
+    opener = urllib.request.build_opener(_SinRedireccion())
     try:
-        r = json.loads(_pedir(f"https://api.github.com/repos/{REPO}/releases/latest", 1_000_000))
-    except ValueError as e:
-        raise ErrorActualizacion("GitHub devolvió una respuesta que no entiendo.") from e
-    if not isinstance(r, dict):
-        raise ErrorActualizacion("Respuesta de release inválida.")
-    tag = r.get("tag_name")
+        with opener.open(pet, timeout=TIEMPO) as r:
+            raise ErrorActualizacion(f"GitHub no indicó el último release (HTTP {r.status}).")
+    except urllib.error.HTTPError as e:
+        if e.code in (403, 429):
+            raise ErrorActualizacion("GitHub limitó temporalmente las consultas. Inténtalo de nuevo más tarde.") from e
+        if e.code not in (301, 302, 303, 307, 308):
+            raise ErrorActualizacion(f"GitHub respondió con el error {e.code}.") from e
+        destino = urllib.parse.urljoin(url, e.headers.get("Location") or "")
+    except OSError as e:
+        raise ErrorActualizacion(f"No pude conectar con GitHub: {e}") from e
+    _validar_url(destino)
+    p = urllib.parse.urlparse(destino)
+    m = re.fullmatch(f"/{re.escape(REPO)}/releases/tag/(v{VERSION_RE})", p.path)
+    if p.hostname.lower() != "github.com" or not m:
+        raise ErrorActualizacion("GitHub devolvió un destino de release que no entiendo.")
+    return m.group(1)
+
+
+def _tag_y_notas():
+    """Lee latest.json (descarga web, sin cuota de API); si falta, usa la redirección.
+
+    De latest.json solo se aceptan `tag` y `notas`. Las URLs del paquete y de la firma
+    se construyen aquí a partir de REPO; la confianza sigue estando en la firma Ed25519."""
+    try:
+        datos = json.loads(_pedir(f"https://github.com/{REPO}/releases/latest/download/latest.json",
+                                  100_000, "application/json"))
+        if not isinstance(datos, dict):
+            raise ErrorActualizacion("latest.json inválido.")
+        tag = datos.get("tag")
+        nombre_release(tag)
+        notas = datos.get("notas")
+        return tag, (notas if isinstance(notas, str) else "")[:2000]
+    except (ErrorActualizacion, ValueError):
+        return _tag_por_redireccion(), ""
+
+
+def ultimo_release():
+    tag, notas = _tag_y_notas()
     nombre = nombre_release(tag)
-    assets = r.get("assets")
-    if not isinstance(assets, list):
-        raise ErrorActualizacion("El release no tiene assets válidos.")
-    def unico(nombre):
-        encontrados = [a for a in assets if isinstance(a, dict) and a.get("name") == nombre]
-        if len(encontrados) != 1:
-            raise ErrorActualizacion(f"Se exige un único asset {nombre}.")
-        url = encontrados[0].get("browser_download_url")
-        _validar_url(url)
-        return url
-    return {"tag": tag, "version": tag[1:], "url": unico(nombre),
-            "firma_url": unico(nombre + ".sig"), "notas": str(r.get("body") or "")[:2000]}
+    base = f"https://github.com/{REPO}/releases/download/{tag}/"
+    return {"tag": tag, "version": tag[1:], "url": base + nombre,
+            "firma_url": base + nombre + ".sig", "notas": notas}
 
 
 def comprobar(carpeta=CARPETA):
