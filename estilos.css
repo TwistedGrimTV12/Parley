@@ -246,7 +246,8 @@ header h1 {
 }
 
 .header-acciones > button svg,
-#adjuntar svg {
+#adjuntar svg,
+#dictar svg {
   width: 15px;
   height: 15px;
   fill: none;
@@ -2150,7 +2151,8 @@ footer textarea:focus { outline: none; }
   font-size: 12.5px;
 }
 .hist-elegir { flex: 0 1 200px; margin: 0 6px; }
-#hist-importar {
+#hist-importar,
+#hist-exportar-todas {
   background: transparent;
   color: var(--texto);
   border: 1px solid var(--borde);
@@ -2160,8 +2162,11 @@ footer textarea:focus { outline: none; }
   font-weight: 500;
   white-space: nowrap;
 }
-#hist-importar:hover { background: var(--superficie-2); border-color: var(--borde-foco); }
-#hist-importar:disabled { opacity: 0.6; cursor: progress; }
+#hist-importar:hover,
+#hist-exportar-todas:hover { background: var(--superficie-2); border-color: var(--borde-foco); }
+#hist-importar:disabled,
+#hist-exportar-todas:disabled { opacity: 0.6; cursor: progress; }
+#hist-exportar-todas-formato { margin: 0; flex: 0 1 205px; }
 
 #hist-lista { overflow-y: auto; overscroll-behavior: contain; padding: 8px 10px 12px; }
 .hist-fila {
@@ -2270,7 +2275,7 @@ footer textarea:focus { outline: none; }
   #ajustes .ajustes-insignia { top: 6px; right: 6px; }
   #barra-modelos { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   #barra-modelos .modelo-rapido { flex: 0 0 auto; min-height: 36px; }
-  #enviar, #debatir, #adjuntar, #quien, #modo { min-height: 40px; }
+  #enviar, #debatir, #adjuntar, #dictar, #dictar-menu-btn, #quien, #modo { min-height: 40px; }
   .msg .copiar, .md .copiar-codigo, .msg .reintentar { min-height: 32px; padding: 4px 10px; }
   .hist-renombrar, .hist-exportar, .hist-llevar, .hist-mover, .hist-borrar { opacity: 0.75; min-width: 34px; min-height: 34px; }
 }
@@ -2804,3 +2809,258 @@ body.con-panel #toasts {
   .bienvenida-chat { padding: 18px 14px; }
   .bienv-prompts { grid-template-columns: 1fr; }
 }
+
+/* Historial lateral: deja el compositor disponible en escritorio. */
+.hist-combinar-barra { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 16px; }
+.hist-combinar-barra small { color: var(--suave); }
+.hist-seleccionar { margin-left: 8px; flex-shrink: 0; }
+@media (min-width: 1000px) {
+  body.historial-lateral { padding-left: 360px; }
+  #panel-historial {
+    top: 0; bottom: 0; left: 0; transform: none; width: 350px;
+    max-height: 100dvh; border-radius: 0; animation: none;
+  }
+  #panel-historial .aj-cabecera { flex-wrap: wrap; }
+  #hist-buscar { order: 3; flex-basis: 100%; }
+  #hist-barra { flex-wrap: wrap; }
+  #hist-proyecto { width: 100%; }
+  .hist-fila { flex-wrap: wrap; }
+  .hist-info { flex-basis: 270px; }
+}
+#hist-barra { flex-wrap: wrap; }
+#hist-proyecto { flex-basis: 100%; }
+#panel-historial .hist-renombrar,
+#panel-historial .hist-exportar,
+#panel-historial .hist-llevar,
+#panel-historial .hist-mover,
+#panel-historial .hist-borrar { opacity: 0.7; }
+
+/* --- Dictado por micrófono (.dictar-grupo y .dictar-popover) --- */
+.dictar-grupo {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+#dictar {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--radio-sm);
+  background: transparent;
+  border-color: transparent;
+  color: var(--suave);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+#dictar:hover:not(:disabled),
+#dictar-menu-btn:hover:not(:disabled) {
+  background: var(--superficie-2);
+  border-color: var(--borde);
+  color: var(--texto-fuerte);
+}
+#dictar.grabando {
+  background: var(--error-suave);
+  border-color: var(--error-borde);
+  color: var(--error-texto);
+}
+
+#dictar-menu-btn {
+  height: 32px;
+  padding: 0 6px;
+  font-size: 11px;
+  border-radius: var(--radio-sm);
+  background: transparent;
+  border-color: transparent;
+  color: var(--suave);
+}
+
+.dictar-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 50;
+  width: 250px;
+  max-width: calc(100vw - 32px);
+  padding: 10px 12px;
+  background: var(--popover-fondo);
+  border: 1px solid var(--borde);
+  border-radius: var(--radio-md);
+  box-shadow: var(--sombra-popover);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dictar-popover[hidden] { display: none; }
+
+.dictar-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--texto-fuerte);
+}
+
+#microfono-select {
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  font-size: 12.5px;
+  border-radius: var(--radio-sm);
+  background: var(--superficie-2);
+  border: 1px solid var(--borde);
+  color: var(--texto);
+}
+
+.dictar-popover-pie {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#microfono-refrescar {
+  padding: 4px 9px;
+  font-size: 12px;
+  border-radius: var(--radio-sm);
+  background: var(--superficie-2);
+  border: 1px solid var(--borde);
+  color: var(--texto);
+}
+#microfono-refrescar:hover {
+  background: var(--superficie-hover);
+  color: var(--texto-fuerte);
+}
+
+.dictar-estado {
+  font-size: 11.5px;
+  color: var(--suave);
+}
+
+/* --- Carpetas de skills en Ajustes --- */
+.aj-skills-carpetas {
+  padding: 13px 15px;
+  background: var(--fondo);
+  border: 1px solid var(--borde);
+  border-radius: var(--radio-md);
+}
+.aj-skills-carpetas h3 { margin: 0 0 6px; font-size: 13.5px; font-weight: 650; color: var(--texto-fuerte); }
+.aj-skills-carpetas .aj-ayuda { margin: 0 0 10px; }
+
+.skills-carpeta-crear {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.skills-carpeta-crear .aj-otro { flex: 1; margin-top: 0; }
+#skill-carpeta-btn {
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 550;
+  border-radius: var(--radio-sm);
+  background: var(--superficie-2);
+  border: 1px solid var(--borde);
+  color: var(--texto);
+  white-space: nowrap;
+}
+#skill-carpeta-btn:hover { background: var(--superficie-hover); color: var(--texto-fuerte); }
+
+.skills-carpetas-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.skills-carpetas-lista .aj-ayuda { margin: 0; }
+
+.skill-carpeta {
+  padding: 9px 11px;
+  background: var(--superficie);
+  border: 1px solid var(--borde-suave);
+  border-radius: var(--radio-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.skill-carpeta-cab {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.skill-carpeta-titulo {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--texto-fuerte);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skill-carpeta-editar {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  font-size: 12.5px;
+  background: var(--superficie-2);
+  border: 1px solid var(--borde-foco);
+  border-radius: var(--radio-xs);
+  color: var(--texto);
+}
+
+.skill-carpeta-acciones {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.skill-carpeta-acciones button {
+  padding: 2px 7px;
+  font-size: 12px;
+  border-radius: var(--radio-xs);
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--suave);
+}
+.skill-carpeta-acciones button:hover {
+  background: var(--superficie-2);
+  border-color: var(--borde);
+  color: var(--texto-fuerte);
+}
+
+.skill-carpeta-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.skill-carpeta-chips:empty { display: none; }
+
+.skill-carpeta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  color: var(--texto);
+  background: var(--superficie-2);
+  border: 1px solid var(--borde);
+  border-radius: 999px;
+}
+.skill-carpeta-chip span { color: var(--suave); }
+.skill-carpeta-chip:hover { border-color: var(--error-borde); }
+.skill-carpeta-chip:hover span { color: var(--texto-fuerte); }
+
+.skill-carpeta-anadir {
+  width: 100%;
+  padding: 5px 8px;
+  font-size: 12px;
+  background: var(--superficie-2);
+  border: 1px solid var(--borde-suave);
+  border-radius: var(--radio-xs);
+  color: var(--texto);
+}
+.skill-fija.propia { border-style: dashed; }
+.skills-conv-nueva { max-width: 190px; font-size: 12px; padding: 3px 8px; }
+.skills-conv-nueva[hidden] { display: none; }

@@ -230,6 +230,18 @@
       <p class="aj-aviso" id="skills-fijas-error" hidden></p>
     </section>
 
+    <section class="aj-skills-carpetas">
+      <h3>Carpetas de skills</h3>
+      <p class="aj-ayuda">Organiza tus skills por temas para encontrarlas rápido en el menú «/». No mueve archivos del disco.</p>
+      <div class="skills-carpeta-crear">
+        <input id="skill-carpeta-nueva" class="aj-otro" maxlength="40" autocomplete="off" aria-label="Nombre de la nueva carpeta de skills" placeholder="Nueva carpeta… (ej. Diseño, Código)">
+        <button id="skill-carpeta-btn" type="button">Crear</button>
+      </div>
+      <div id="skills-carpetas-lista" class="skills-carpetas-lista"></div>
+      <datalist id="skills-carpetas-opciones"></datalist>
+      <p class="aj-aviso" id="skills-carpetas-error" hidden></p>
+    </section>
+
     <section class="aj-actualizacion">
       <h3>Actualizaciones</h3>
       <p class="aj-ayuda" id="act-ajustes-estado" aria-live="polite">Comprueba si hay una versión nueva de Parley.</p>
@@ -258,7 +270,12 @@
   <div id="hist-barra">
     <select id="hist-proyecto" aria-label="Filtrar por proyecto" title="Ver solo un proyecto"></select>
     <button id="hist-importar" type="button" title="Elige el ZIP (o los ZIP conversations-000 y projects-000) de claude.ai → Ajustes → Privacidad → Exportar datos">⬇ Importar de claude.ai</button>
+    <button id="hist-exportar-todas" type="button" title="Descarga todas las conversaciones en un solo archivo">⬇ Exportar todas</button>
     <input type="file" id="hist-zip" accept=".zip,.json" multiple hidden>
+  </div>
+  <div class="hist-combinar-barra">
+    <button id="hist-combinar" type="button" disabled>Combinar seleccionados (0)</button>
+    <small>Se crea un chat nuevo en el orden de selección. Los originales se conservan.</small>
   </div>
   <div id="hist-lista"></div>
 </div>
@@ -289,6 +306,20 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
           </button>
           <input type="file" id="archivo" multiple hidden>
+          <div class="dictar-grupo">
+            <button id="dictar" type="button" title="Dictar por micrófono" aria-label="Dictar por micrófono" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+            </button>
+            <button id="dictar-menu-btn" type="button" title="Elegir micrófono" aria-label="Elegir micrófono" aria-expanded="false" aria-controls="dictar-popover">▾</button>
+            <div id="dictar-popover" class="dictar-popover" role="dialog" aria-label="Selector de micrófono" hidden>
+              <label class="dictar-label" for="microfono-select">Micrófono</label>
+              <select id="microfono-select" aria-label="Micrófono"></select>
+              <div class="dictar-popover-pie">
+                <button id="microfono-refrescar" type="button">Actualizar</button>
+                <span id="dictar-estado" class="dictar-estado" aria-live="polite"></span>
+              </div>
+            </div>
+          </div>
           <select id="quien" aria-label="Quién responde" title="Quién responde">
             <option value="" hidden selected>Ninguna IA elegida</option>
             <option value="todos" hidden>Responden los tres</option>
@@ -322,6 +353,7 @@
       <button class="modelo-rapido" type="button" data-ia="deepseek" title="Ajustar razonamiento de OpenRouter free"><span class="mr-punto deepseek"></span><span id="mr-deepseek">OpenRouter free</span> ▾</button>
       <button class="modelo-rapido" type="button" data-ia="aistudio" title="Cambiar modelo de Gemini AI Studio"><span class="mr-punto aistudio"></span><span id="mr-aistudio">AI Studio</span> ▾</button>
       <span id="skills-fijas-barra" class="skills-fijas-barra" aria-label="Skills fijas (clic para quitar)" hidden></span>
+      <input id="skills-conv-nueva" class="skills-conv-nueva" list="skills-fijas-opciones" autocomplete="off" aria-label="Fijar skill solo en esta conversación" placeholder="📍 Skill solo en este chat…" hidden>
       <span class="pista"><kbd>/</kbd> skills y acciones</span>
     </div>
   </div>
@@ -348,5 +380,7 @@
 <script src="/apariencia.js"></script>
 <script src="/skills-fijas.js"></script>
 <script src="/quien-chips.js"></script>
+<script src="/skills-carpetas.js"></script>
+<script src="/microfono.js"></script>
 </body>
 </html>

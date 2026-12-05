@@ -340,6 +340,34 @@ class TestAislamientoRealBwrap(unittest.TestCase):
             self.assertIn("T_W=OK", res.stdout)
             self.assertIn("P_W=BLOCKED", res.stdout)
 
+    def test_trabajo_igual_al_programa_no_deshace_proteccion(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="parley-aisl-") as tmp:
+            r = _crear_entorno_simulado(Path(tmp))
+            r["trabajo"] = r["programa"]
+            script = f"""
+            (echo pwn > "{r['programa']}/servidor.py") 2>/dev/null && echo "SRV_W=OK" || echo "SRV_W=BLOCKED"
+            (echo pwn > "{r['programa']}/config.json") 2>/dev/null && echo "CFG_W=OK" || echo "CFG_W=BLOCKED"
+            """
+            res = self._correr_en_sandbox(r, script, ia="claude", permitir_autoedicion=False)
+            self.assertIn("SRV_W=BLOCKED", res.stdout)
+            self.assertIn("CFG_W=BLOCKED", res.stdout)
+            res_auto = self._correr_en_sandbox(r, script, ia="claude", permitir_autoedicion=True)
+            self.assertIn("SRV_W=OK", res_auto.stdout)
+            self.assertIn("CFG_W=BLOCKED", res_auto.stdout)
+
+    def test_archivo_json_vacio_rechaza_symlink_y_usa_0600(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="parley-aisl-") as tmp:
+            estado = Path(tmp) / "estado"
+            destino = aislamiento._archivo_json_vacio(estado)
+            self.assertIsNotNone(destino)
+            self.assertEqual(destino.stat().st_mode & 0o777, 0o600)
+            objetivo = Path(tmp) / "real.txt"
+            objetivo.write_text("intacto", encoding="utf-8")
+            destino.unlink()
+            destino.symlink_to(objetivo)
+            self.assertIsNone(aislamiento._archivo_json_vacio(estado))
+            self.assertEqual(objetivo.read_text(encoding="utf-8"), "intacto")
+
     def test_claude_edita_trabajo_pero_no_puede_tocar_settings_ni_programa_ni_secretos(self) -> None:
         with tempfile.TemporaryDirectory(prefix="parley-aisl-") as tmp:
             r = _crear_entorno_simulado(Path(tmp))

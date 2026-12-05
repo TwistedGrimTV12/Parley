@@ -1,3 +1,4 @@
+from unittest import mock
 """DeepSeek como tercer colega (solo texto), con una API falsa: no se gasta nada ni se sale a internet.
 
 Ejecutar desde la carpeta del proyecto:  python3 -m unittest discover -s tests -v
@@ -241,6 +242,44 @@ class Reintentos(BaseDeepSeek):
         conv = self.nueva(h, "hola")
         self.responder(h, conv, "deepseek")
         self.assertEqual(self.pedir("POST", "/ronda", {"ias": ["deepseek"], "conv": conv, "reintentar": True}, h)[0], 400)
+
+    def test_regenerar_sustituye_una_respuesta_correcta(self):
+        h = self.propias()
+        conv = self.nueva(h, "hola")
+        self.responder(h, conv, "deepseek")
+        self.assertFalse(self.ultimo(conv)["texto"].startswith("⚠️"))
+        peticion = {"ias": ["deepseek"], "conv": conv, "reintentar": True}
+        self.assertEqual(self.pedir("POST", "/ronda", peticion, h)[0], 400)   # sin «regenerar» sigue exigiendo un error
+        self.assertEqual(self.pedir("POST", "/ronda", {**peticion, "regenerar": True}, h)[0], 200)
+        self.pedir("GET", f"/ronda/eventos?conv={conv}&desde=0", None, h)
+        msgs = servidor.leer_conversacion(conv)["mensajes"]
+        self.assertEqual([m["autor"] for m in msgs], ["Tú", "OpenRouter free"])
+
+    def test_regenerar_rechaza_respuestas_con_rol(self):
+        h = self.propias()
+        conv = self.nueva(h, "hola")
+        self.responder(h, conv, "deepseek")
+        servidor.conversaciones[conv]["mensajes"][-1]["rol"] = "ejecutor"
+        estado = self.pedir("POST", "/ronda", {"ias": ["deepseek"], "conv": conv, "reintentar": True, "regenerar": True}, h)[0]
+        self.assertEqual(estado, 400)
+
+
+class SkillsPorConversacion(BaseDeepSeek):
+    def test_se_guardan_en_la_conversacion_y_se_validan(self):
+        h = self.propias()
+        conv = self.nueva(h, "hola")
+        nombre = "skill-de-prueba"
+        parche = mock.patch.object(servidor, "SKILLS", {**servidor.SKILLS, nombre: "/tmp/x"} if isinstance(servidor.SKILLS, dict)
+                                   else [*servidor.SKILLS, nombre])
+        parche.start()
+        self.addCleanup(parche.stop)
+        self.assertEqual(self.pedir("POST", "/skills-conversacion", {"conv": conv, "skills": ["no-existe-xyz"]}, h)[0], 400)
+        self.assertEqual(self.pedir("POST", "/skills-conversacion", {"conv": conv, "skills": [nombre, nombre]}, h)[0], 400)
+        self.assertEqual(self.pedir("POST", "/skills-conversacion", {"conv": "999999", "skills": []}, h)[0], 404)
+        self.assertEqual(self.pedir("POST", "/skills-conversacion", {"conv": conv, "skills": [nombre]}, h)[0], 200)
+        self.assertEqual(servidor.leer_conversacion(conv)["skills_fijas"], [nombre])
+        d = json.loads(self.pedir("POST", "/reanudar", {"id": conv}, h)[1])
+        self.assertEqual(d["skills_fijas"], [nombre])
 
 
 class Parar(BaseDeepSeek):

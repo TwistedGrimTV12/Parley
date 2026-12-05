@@ -35,7 +35,9 @@ const chat = $("chat"), texto = $("texto");
 // y la manda en cada petición; se recuerda en sessionStorage (por ventana) para que recargar no la pierda.
 let CONV = null;
 function fijarConv(id) {
+  const cambio = CONV !== (id || null);
   CONV = id || null;
+  if (cambio) document.dispatchEvent(new CustomEvent("parley:conv", { detail: { skills: [] } }));
   try { CONV ? sessionStorage.setItem("conv", CONV) : sessionStorage.removeItem("conv"); } catch {}
 }
 let pendientes = [];   // adjuntos subidos que aún no se enviaron: [{nombre, imagen}]
@@ -123,6 +125,10 @@ function mostrarToast(mensaje, tipo = "aviso", duracion = 4500, accion = null) {
   return cerrar;
 }
 let SKILLS = [];       // [{nombre, descripcion}] que manda el servidor
+let SKILLS_CARPETAS = {};
+document.addEventListener("parley:skills-carpetas", e => {
+  SKILLS_CARPETAS = (e.detail && typeof e.detail === "object" && !Array.isArray(e.detail)) ? e.detail : {};
+});
 
 // ---------- markdown sencillo (escapa el HTML antes de formatear) ----------
 const esc = s => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -571,7 +577,7 @@ document.addEventListener("keydown", e => {
   const b = abierta && abierta.querySelectorAll(".enc-opciones .opcion:not(.otra):not(.omitir)")[+e.key - 1];
   if (b) { e.preventDefault(); b.click(); }
 });
-const hayDialogo = () => !panelHist.hidden || !panel.hidden || !paleta.hidden || !$("cuotas").hidden;
+const hayDialogo = () => (!panelHist.hidden && !historialEsLateral()) || !panel.hidden || !paleta.hidden || !$("cuotas").hidden;
 
 async function copiarTexto(t, boton) {
   try { await navigator.clipboard.writeText(t); } catch { return; }
@@ -731,7 +737,7 @@ function pintarBarraRonda({ ias = [], actual = -1, hechos = new Set(), inicioTur
   est.title = estadoTip || "";
 }
 
-// Botón ↻: solo aparece en la última burbuja de IA si empieza por ⚠️ y no hay una ronda en marcha.
+// Botón ↻: reintenta errores o regenera la última respuesta normal si no hay ronda en marcha.
 function actualizarReintentos() {
   chat.querySelectorAll(".msg .reintentar").forEach(b => b.remove());
   if ($("enviar").disabled || !CONV) return;
@@ -739,29 +745,33 @@ function actualizarReintentos() {
   const ultima = msgs[msgs.length - 1];
   if (!ultima || ultima.classList.contains("escribiendo")) return;
   const ia = ultima.dataset.ia;
-  if (!ia || ultima.dataset.esError !== "1") return;
+  if (!ia) return;
+  const esError = ultima.dataset.esError === "1";
+  if (!esError && ultima.querySelector(".avatar")?.dataset.rol) return;   // regenerar: solo respuestas normales
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "reintentar";
-  btn.textContent = "↻ " + (window.t ? window.t("Reintentar (puede consumir cuota)") : "Reintentar (puede consumir cuota)");
-  btn.title = window.t ? window.t("Hace una llamada nueva que puede consumir tokens o cuota. Sustituye este error.")
-    : "Hace una llamada nueva que puede consumir tokens o cuota. Sustituye este error.";
-  btn.onclick = () => reintentarUltimo(ultima, ia);
+  const etiqueta = esError ? "Reintentar (puede consumir cuota)" : "Regenerar (puede consumir cuota)";
+  btn.textContent = "↻ " + (window.t ? window.t(etiqueta) : etiqueta);
+  const aviso = esError ? "Hace una llamada nueva que puede consumir tokens o cuota. Sustituye este error."
+    : "Hace una llamada nueva que puede consumir tokens o cuota. Sustituye esta respuesta.";
+  btn.title = window.t ? window.t(aviso) : aviso;
+  btn.onclick = () => reintentarUltimo(ultima, ia, !esError);
   const cab = ultima.querySelector(".cabecera-msg");
   (cab || ultima).append(btn);
 }
 
-async function reintentarUltimo(div, ia) {
+async function reintentarUltimo(div, ia, regenerar = false) {
   if ($("enviar").disabled || !CONV) return;
   const convId = CONV;
   bloquear(true);
   try {
     try {
-      if (!await postRondaConConsentimiento({ ias: [ia], conv: convId, reintentar: true })) return;
+      if (!await postRondaConConsentimiento({ ias: [ia], conv: convId, reintentar: true, regenerar })) return;
     } catch (e) {
       burbuja("Sistema", "⚠️ " + (e.status === 409
         ? "Ya hay una ronda en marcha en esta conversación. Espera a que termine o pulsa ⏹ Parar."
-        : "No se pudo reintentar: " + e.message));
+        : (regenerar ? "No se pudo regenerar: " : "No se pudo reintentar: ") + e.message));
       return;
     }
     const seg = Number(div.dataset.segundos);
@@ -1494,13 +1504,33 @@ function tokenEnCursor() {
   return m ? { inicio: fin - m[2].length - 1, fin, q: m[2].toLowerCase() } : null;
 }
 
+function carpetaDeSkill(nombre) {
+  for (const [carpeta, lista] of Object.entries(SKILLS_CARPETAS || {})) {
+    if (Array.isArray(lista) && lista.includes(nombre)) return carpeta;
+  }
+  return "";
+}
+
 function filtrarPaleta() {
   token = tokenEnCursor();
   if (!token) return cerrarPaleta();
   const q = token.q, tiene = s => (s || "").toLowerCase().includes(q);
   const empieza = s => s.toLowerCase().split(":").pop().startsWith(q);
   const porNombre = SKILLS.filter(s => tiene(s.nombre)).sort((a, b) => empieza(b.nombre) - empieza(a.nombre));
-  const porDesc = q ? SKILLS.filter(s => !tiene(s.nombre) && tiene(s.descripcion)) : [];
+  const porCarpeta = q ? SKILLS.filter(s => !tiene(s.nombre) && tiene(carpetaDeSkill(s.nombre))) : [];
+  const porDesc = q ? SKILLS.filter(s => !tiene(s.nombre) && !tiene(carpetaDeSkill(s.nombre)) && tiene(s.descripcion)) : [];
+  let skillsCoincidentes = [...porNombre, ...porCarpeta, ...porDesc].map(s => ({
+    tipo: "skill", icono: "🧩", nombre: s.nombre, desc: s.descripcion, origen: s.origen, carpeta: carpetaDeSkill(s.nombre),
+  }));
+  if (skillsCoincidentes.some(s => s.carpeta)) {
+    const ordenCarpetas = Object.keys(SKILLS_CARPETAS || {});
+    const ordenadas = [];
+    for (const c of ordenCarpetas) {
+      ordenadas.push(...skillsCoincidentes.filter(s => s.carpeta === c));
+    }
+    ordenadas.push(...skillsCoincidentes.filter(s => !s.carpeta));
+    skillsCoincidentes = ordenadas;
+  }
   // Las acciones solo tienen sentido si el "/" está al inicio del mensaje.
   const acciones = texto.value.slice(0, token.inicio).trim() ? []
     : ACCIONES
@@ -1508,7 +1538,7 @@ function filtrarPaleta() {
       .map(a => ({ ...a, nombre: typeof a.nombre === "function" ? a.nombre() : a.nombre, desc: typeof a.desc === "function" ? a.desc() : a.desc }))
       .filter(a => tiene(a.nombre));
   opciones = [
-    ...[...porNombre, ...porDesc].map(s => ({ tipo: "skill", icono: "🧩", nombre: s.nombre, desc: s.descripcion, origen: s.origen })),
+    ...skillsCoincidentes,
     ...acciones.map(a => ({ ...a, tipo: "accion" })),
   ];
   sel = 0; pintarPaleta();
@@ -1519,11 +1549,21 @@ function pintarPaleta() {
   if (!opciones.length) { paleta.innerHTML = '<div class="vacio">Ninguna skill coincide</div>'; info.hidden = true; return; }
   let grupo = "";
   const conHerramientas = codexActivo ? "Claude, Gemini y Codex" : "Claude y Gemini";
+  const hayCarpetas = opciones.some(x => x.tipo === "skill" && x.carpeta);
   opciones.forEach((o, i) => {
-    if (o.tipo !== grupo) {
-      grupo = o.tipo;
+    const clave = o.tipo === "accion" ? "accion" : (o.carpeta ? "carpeta:" + o.carpeta : "skill");
+    if (clave !== grupo) {
+      grupo = clave;
       const t = document.createElement("div"); t.className = "grupo";
-      t.textContent = grupo === "accion" ? "Acciones" : `Skills · ${conHerramientas} (${opciones.filter(x => x.tipo === "skill").length})`;
+      if (clave === "accion") {
+        t.textContent = "Acciones";
+      } else if (o.carpeta) {
+        const total = opciones.filter(x => x.tipo === "skill" && x.carpeta === o.carpeta).length;
+        t.textContent = `📁 ${o.carpeta} (${total})`;
+      } else {
+        const total = opciones.filter(x => x.tipo === "skill" && !x.carpeta).length;
+        t.textContent = hayCarpetas ? `Sin carpeta · ${conHerramientas} (${total})` : `Skills · ${conHerramientas} (${total})`;
+      }
       paleta.append(t);
     }
     const d = document.createElement("div");
@@ -1546,7 +1586,7 @@ function mostrarInfo() {
   info.append(p);
   if (o.tipo === "skill") {
     const pie = document.createElement("div"); pie.className = "pie-info";
-    pie.textContent = `${codexActivo ? "Claude · Gemini · Codex" : "Claude · Gemini"}  —  skill ${o.origen === "plugin" ? "de plugin" : "personal"}`;
+    pie.textContent = `${codexActivo ? "Claude · Gemini · Codex" : "Claude · Gemini"}  —  skill ${o.origen === "plugin" ? "de plugin" : "personal"}${o.carpeta ? ` · 📁 ${o.carpeta}` : ""}`;
     info.append(pie);
   }
   info.hidden = false;
@@ -1658,6 +1698,25 @@ $("reiniciar").onclick = () => {
 // ---------- historial de conversaciones (/resume) ----------
 const panelHist = $("panel-historial");
 let CONVERSACIONES = [];
+const chatsSeleccionados = new Set();
+const historialEsLateral = () => matchMedia("(min-width: 1000px)").matches;
+function actualizarSeleccionChats() {
+  const b = $("hist-combinar");
+  b.disabled = chatsSeleccionados.size < 2;
+  b.textContent = `Combinar seleccionados (${chatsSeleccionados.size})`;
+}
+$("hist-combinar").onclick = async () => {
+  const b = $("hist-combinar"); b.disabled = true;
+  try {
+    const d = await post("/combinar-conversaciones", { ids: [...chatsSeleccionados] });
+    chatsSeleccionados.clear();
+    await abrirConversacion(d.conv);
+    await abrirHistorial();
+    if (!historialEsLateral()) cerrarHistorial(true);
+    mostrarToast("Chat combinado creado. Los originales se conservan.", "info", 5000);
+  } catch (e) { alert("No se pudo combinar: " + e.message); }
+  finally { actualizarSeleccionChats(); }
+};
 function cuando(ts) {
   const d = new Date(ts * 1000), hoy = new Date();
   const hora = d.toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
@@ -1730,6 +1789,47 @@ async function exportarConversacion(c, formato) {
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   } catch (e) { alert("No se pudo exportar: " + e.message); }
 }
+async function exportarTodas(formato) {
+  const btn = $("hist-exportar-todas");
+  if (btn) btn.disabled = true;
+  try {
+    const d = await post("/exportar-todas", { formato });
+    const url = URL.createObjectURL(new Blob([d.contenido], { type: formato === "json" ? "application/json" : "text/markdown" }));
+    const a = document.createElement("a"); a.href = url; a.download = d.nombre;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    mostrarToast(`Exportadas ${d.total} conversaciones.`, "info", 4000);
+  } catch (e) { alert("No se pudo exportar: " + e.message); }
+  finally { if (btn) btn.disabled = false; }
+}
+function elegirFormatoTodas() {
+  const btn = $("hist-exportar-todas");
+  if (!btn || btn.disabled) return;
+  const sel = document.createElement("select");
+  sel.id = "hist-exportar-todas-formato";
+  sel.className = "hist-elegir";
+  sel.setAttribute("aria-label", "Formato para exportar todas las conversaciones");
+  [["\u0000", "Descargar todas como…"], ["md", "Markdown (.md)"], ["json", "JSON (.json)"]].forEach(([v, t]) => {
+    const o = document.createElement("option"); o.value = v; o.textContent = t; sel.append(o);
+  });
+  let hecho = false;
+  const restaurar = (enfocar = false) => {
+    if (hecho) return;
+    hecho = true;
+    if (sel.isConnected) sel.replaceWith(btn);
+    if (enfocar) btn.focus();
+  };
+  sel.onkeydown = e => { if (e.key === "Escape") { e.stopPropagation(); restaurar(true); } };
+  sel.onchange = async () => {
+    const formato = sel.value;
+    restaurar(false);
+    if (formato !== "\u0000") await exportarTodas(formato);
+  };
+  sel.onblur = () => setTimeout(() => restaurar(false), 150);
+  btn.replaceWith(sel);
+  sel.focus();
+}
+$("hist-exportar-todas")?.addEventListener("click", elegirFormatoTodas);
 function elegirFormato(c, fila) {
   const sel = document.createElement("select"); sel.className = "hist-elegir";
   [["\u0000", "Descargar como…"], ["md", "Markdown (.md)"], ["json", "JSON (.json)"]].forEach(([v, t]) => {
@@ -1776,6 +1876,7 @@ function pintarHistorial() {
   const q = $("hist-buscar").value.trim().toLowerCase(), lista = $("hist-lista");
   const vistas = CONVERSACIONES.filter(c => c.titulo.toLowerCase().includes(q) &&
     (!FILTRO || (FILTRO === SIN ? !c.proyecto : c.proyecto === FILTRO)));
+  actualizarSeleccionChats();
   lista.innerHTML = "";
   if (!vistas.length) {
     lista.innerHTML = `<div class="hist-vacio">${CONVERSACIONES.length ? "Ninguna coincide." : "Aún no hay conversaciones guardadas. Se guardan solas desde tu próximo mensaje."}</div>`;
@@ -1787,6 +1888,16 @@ function pintarHistorial() {
     f.innerHTML = '<div class="hist-info"><div class="hist-titulo"></div><div class="hist-meta"></div></div>' +
       '<button class="hist-renombrar" title="Cambiar el nombre">✏️</button><button class="hist-exportar" title="Descargar esta conversación">⬇</button>' +
       '<button class="hist-llevar" title="Llevar este contexto a otra IA (chat nuevo)">↪</button><button class="hist-mover" title="Mover a un proyecto">📁</button><button class="hist-borrar" title="Borrar esta conversación">🗑</button>';
+    const elegir = document.createElement("input");
+    elegir.type = "checkbox"; elegir.className = "hist-seleccionar";
+    elegir.setAttribute("aria-label", `Seleccionar ${c.titulo} para combinar`);
+    elegir.checked = chatsSeleccionados.has(c.id);
+    elegir.disabled = !!c.respondiendo;
+    elegir.onchange = () => {
+      if (elegir.checked) chatsSeleccionados.add(c.id); else chatsSeleccionados.delete(c.id);
+      actualizarSeleccionChats();
+    };
+    f.prepend(elegir);
     f.querySelector(".hist-titulo").textContent = c.titulo;
     if (c.proyecto && !FILTRO) {
       const etiqueta = document.createElement("span"); etiqueta.className = "hist-etiqueta"; etiqueta.textContent = c.proyecto;
@@ -1797,14 +1908,24 @@ function pintarHistorial() {
     f.querySelector(".hist-exportar").onclick = e => { e.stopPropagation(); elegirFormato(c, f); };
     f.querySelector(".hist-llevar").onclick = e => { e.stopPropagation(); elegirIADestino(c, f); };
     f.querySelector(".hist-meta").textContent = `${cuando(c.actualizada)} · ${c.mensajes} mensaje${c.mensajes === 1 ? "" : "s"}` + (actual ? " · en esta ventana" : "") + (c.respondiendo ? " · respondiendo…" : "");
-    f.querySelector(".hist-info").onclick = () => reanudar(c);
+    const info = f.querySelector(".hist-info");
+    info.tabIndex = 0; info.setAttribute("role", "button");
+    info.onclick = () => reanudar(c);
+    info.onkeydown = e => {
+      if (e.target === info && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); reanudar(c); }
+    };
     f.querySelector(".hist-borrar").onclick = e => { e.stopPropagation(); borrarConversacion(c); };
     lista.append(f);
   });
 }
 let focoAntesDialogo = null;
 function actualizarInertDialogos() {
-  const modalAbierto = !panelHist.hidden || !panel.hidden;
+  const lateral = historialEsLateral();
+  const modalAbierto = (!panelHist.hidden && !lateral) || !panel.hidden;
+  document.body.classList.toggle("historial-lateral", !panelHist.hidden && lateral);
+  panelHist.setAttribute("role", lateral ? "complementary" : "dialog");
+  if (lateral) panelHist.removeAttribute("aria-modal"); else panelHist.setAttribute("aria-modal", "true");
+  panelHist.inert = !panel.hidden;
   [document.querySelector("header"), $("banner-actualizacion"), chat, $("barra-ronda"), document.querySelector("footer"), $("panel-doc"), $("cuotas")]
     .forEach(el => { if (el) el.inert = modalAbierto; });
 }
@@ -1825,6 +1946,7 @@ async function abrirHistorial() {
   $("hist-lista").innerHTML = '<div class="hist-vacio">Cargando…</div>';
   try {
     CONVERSACIONES = (await (await fetch("/conversaciones", { headers: CLAVE })).json()).conversaciones || [];
+    for (const id of chatsSeleccionados) if (!CONVERSACIONES.some(c => c.id === id)) chatsSeleccionados.delete(id);
     pintarFiltro(); pintarHistorial();
     if (!panelHist.hidden) $("hist-buscar").focus();
   } catch (e) { $("hist-lista").innerHTML = '<div class="hist-vacio">No pude leer el historial. ¿Reiniciaste el servidor?</div>'; }
@@ -1840,6 +1962,7 @@ async function abrirConversacion(id) {
   const d = await post("/reanudar", { id });
   if (rondaCtrl) rondaCtrl.abort();
   fijarConv(d.conv);
+  document.dispatchEvent(new CustomEvent("parley:conv", { detail: { skills: d.skills_fijas || [] } }));
   window.cerrarPanelDocumentos?.(); chat.innerHTML = ""; d.historial.forEach(m => burbuja(m.autor, m.texto, m)); actualizarEncuestas();
   reiniciarTiempos(d.tiempos, d.historial);
   chat.scrollTop = chat.scrollHeight;
@@ -1856,8 +1979,11 @@ async function abrirConversacion(id) {
   }
 }
 async function reanudar(c) {
-  if (c.id === CONV) return cerrarHistorial(true);
-  try { await abrirConversacion(c.id); cerrarHistorial(true); }
+  if (c.id === CONV) { if (!historialEsLateral()) cerrarHistorial(true); return; }
+  try {
+    await abrirConversacion(c.id);
+    if (historialEsLateral()) { pintarHistorial(); texto.focus(); } else cerrarHistorial(true);
+  }
   catch (e) { alert("No se pudo reanudar: " + e.message); }
 }
 async function borrarConversacion(c) {
@@ -1865,10 +1991,12 @@ async function borrarConversacion(c) {
   try {
     await post("/borrar-conversacion", { id: c.id });
     if (c.id === CONV) { fijarConv(null); chat.innerHTML = ""; reiniciarTiempos(); pintarBienvenidaChat(); }
+    chatsSeleccionados.delete(c.id);
     CONVERSACIONES = CONVERSACIONES.filter(x => x.id !== c.id); pintarHistorial();
   } catch (e) { alert("No se pudo borrar: " + e.message); }
 }
-$("historial-btn").onclick = abrirHistorial;
+matchMedia("(min-width: 1000px)").addEventListener("change", actualizarInertDialogos);
+$("historial-btn").onclick = () => panelHist.hidden ? abrirHistorial() : cerrarHistorial();
 $("cerrar-historial").onclick = cerrarHistorial;
 $("hist-buscar").oninput = pintarHistorial;
 $("hist-proyecto").onchange = e => {
@@ -2211,6 +2339,9 @@ function aplicarGuardado(c, delServidor = true) {
     aistudio: c.aistudio_modelo || "", aistudio_esfuerzo: c.aistudio_esfuerzo || "",
     consentimiento: c.consentimiento_terceros === true,
   };
+  if (c && "skills_carpetas" in c) {
+    SKILLS_CARPETAS = (c.skills_carpetas && typeof c.skills_carpetas === "object" && !Array.isArray(c.skills_carpetas)) ? c.skills_carpetas : {};
+  }
   document.dispatchEvent(new CustomEvent("parley:config", { detail: c }));   // lo escuchan skills-fijas.js y apariencia.js
   $("mr-claude").textContent = resumen("claude", guardado);
   $("mr-gemini").textContent = resumen("gemini", guardado);
@@ -2548,7 +2679,10 @@ function refrescarEstado() {
 }
 
 // estado inicial (primero las skills, para marcar las /skill del historial)
-fetch("/skills", { headers: CLAVE }).then(r => r.json()).then(d => { SKILLS = d.skills || []; }).catch(() => {})
+fetch("/skills", { headers: CLAVE }).then(r => r.json()).then(d => {
+  SKILLS = d.skills || [];
+  document.dispatchEvent(new Event("parley:skills"));
+}).catch(() => {})
   .then(() => fetch("/estado", { headers: CLAVE })).then(r => r.json()).then(d => {
     pintarEstado(d);
     let omitirInstalador = false;

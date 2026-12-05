@@ -14,6 +14,7 @@ export default defineConfig({
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
     headless: true,
+    launchOptions: { args: ['--disable-gpu'] },
     acceptDownloads: true,
     trace: 'on-first-retry',
   },

@@ -28,6 +28,8 @@
     "panel-documentos.js",
     "quien-chips.js",
     "skills-fijas.js",
+    "skills-carpetas.js",
+    "microfono.js",
     "tema-inicial.js",
     "estilos.css",
     "estilos-basico.css",

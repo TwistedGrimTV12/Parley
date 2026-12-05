@@ -146,6 +146,10 @@
     "Cerrar historial": "Close history",
     "Ver solo un proyecto": "Show only one project",
     "⬇ Importar de claude.ai": "⬇ Import from claude.ai",
+    "⬇ Exportar todas": "⬇ Export all",
+    "Descarga todas las conversaciones en un solo archivo": "Download all conversations in a single file",
+    "Descargar todas como…": "Download all as…",
+    "Formato para exportar todas las conversaciones": "Format to export all conversations",
     // --- compositor
     "Conversación": "Conversation",
     "Enviar ahora": "Send now",
@@ -220,6 +224,49 @@
     "El reinicio está tardando más de lo normal. Recarga la página o vuelve a abrir Parley.":
       "Restart is taking longer than expected. Reload the page or reopen Parley.",
     "No se pudo actualizar: {motivo}": "Could not update: {motivo}",
+    // --- carpetas de skills
+    "Carpetas de skills": "Skill folders",
+    "Organiza tus skills por temas para encontrarlas rápido en el menú «/». No mueve archivos del disco.":
+      "Organise your skills by topic to find them quickly in the “/” menu. Does not move files on disk.",
+    "Nombre de la nueva carpeta de skills": "New skill folder name",
+    "Nueva carpeta… (ej. Diseño, Código)": "New folder… (e.g. Design, Code)",
+    "Crear": "Create",
+    "Todavía no has creado carpetas.": "You have not created any folders yet.",
+    "El nombre de la carpeta debe tener entre 1 y {max} caracteres.":
+      "Folder name must be between 1 and {max} characters.",
+    "El nombre de la carpeta contiene caracteres no válidos.": "The folder name contains invalid characters.",
+    "Ya existe una carpeta con ese nombre.": "A folder with that name already exists.",
+    "Puedes crear como máximo {max} carpetas.": "You can create at most {max} folders.",
+    "Nuevo nombre de la carpeta": "New folder name",
+    "Guardar nombre": "Save name",
+    "Cancelar": "Cancel",
+    "Renombrar carpeta {nombre}": "Rename folder {nombre}",
+    "Eliminar carpeta {nombre}": "Delete folder {nombre}",
+    "Añadir skill…": "Add skill…",
+    "Añadir skill a {nombre}": "Add skill to {nombre}",
+    // --- micrófono y dictado
+    "Dictar por micrófono": "Dictate with microphone",
+    "Detener dictado": "Stop dictation",
+    "Elegir micrófono": "Choose microphone",
+    "Selector de micrófono": "Microphone selector",
+    "Micrófono": "Microphone",
+    "Predeterminado del sistema": "System default",
+    "Micrófono {n}": "Microphone {n}",
+    "Tu navegador no permite listar micrófonos.": "Your browser does not allow listing microphones.",
+    "No se detectó ningún micrófono.": "No microphone detected.",
+    "Lista actualizada": "List updated",
+    "No se pudieron listar los micrófonos.": "Could not list microphones.",
+    "Micrófono guardado": "Microphone saved",
+    "Micrófono anterior no disponible; usando predeterminado.":
+      "Previous microphone unavailable; using default.",
+    "Permiso de micrófono denegado.": "Microphone permission denied.",
+    "No se encontró ningún micrófono disponible.": "No available microphone found.",
+    "No se detectó voz.": "No speech detected.",
+    "Error de red en el reconocimiento de voz.": "Speech recognition network error.",
+    "No se pudo iniciar el dictado.": "Could not start dictation.",
+    "Tu navegador no soporta dictado por voz (Web Speech API).":
+      "Your browser does not support voice dictation (Web Speech API).",
+    "Escuchando…": "Listening…",
   };
 
   const norm = s => s.replace(/\s+/g, " ").trim();

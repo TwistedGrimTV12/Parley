@@ -90,8 +90,12 @@ ESTADO = carpeta_estado()
 
 
 def _escribir_privado(ruta, texto, exclusivo=False):
-    banderas = os.O_WRONLY | os.O_CREAT | (os.O_EXCL if exclusivo else os.O_TRUNC)
+    banderas = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | (os.O_EXCL if exclusivo else os.O_TRUNC)
     fd = os.open(str(ruta), banderas, 0o600)
+    try:
+        os.fchmod(fd, 0o600)   # si ya existía con otros permisos, queda privado
+    except (AttributeError, OSError):
+        pass
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(texto)
         f.flush()
@@ -235,10 +239,13 @@ CONFIG_INICIAL = {
     "windows_permitir_shell": False,   # solo Windows: con acceso_pc, las IAs NO ejecutan comandos salvo que lo actives (no hay sandbox del sistema)
     "recursos": recursos.PERFIL_DEFECTO,   # ligero / normal / sin_limites: cuánto se cuida la RAM y la CPU (ver recursos.py)
     "skills_fijas": [],          # nombres de skills activas en todos los mensajes (global, no por conversación)
+    "skills_carpetas": {},       # carpetas virtuales {nombre_carpeta: [skill1, skill2]} para organizar el menú /
     "idioma_ias": "",            # "" = responden en el idioma en que les escribes; "en" = piden responder en inglés
     "consentimiento_terceros": False,   # True = aceptas enviar el texto de la conversación a proveedores externos (OpenRouter/Google vía OmniRoute). Permiso POR SESIÓN: no se guarda en config.json (ver CLAVES_PERMISOS)
 }
 MAX_SKILLS_FIJAS = 8             # más haría el prompt largo y las skills se pisarían entre sí
+MAX_CARPETAS_SKILLS = 30
+MAX_NOMBRE_CARPETA_SKILL = 40
 IDIOMAS_IAS = ("", "en")
 
 # Los permisos no se recuperan del disco, tampoco al reiniciar. Solo los ajustes
@@ -418,10 +425,11 @@ rondas = {}                  # id -> Ronda (la última de cada conversación)
 candado_rondas = threading.Lock()
 RE_ID_CONVERSACION = re.compile(r"^\d{10,15}$")
 _candado_indice = threading.Lock()
+_candado_actualizar = threading.Lock()
 _indice_carpeta = None
 _indice_convs = {}   # id -> ((mtime_ns, size), resumen | None)
 # Datos de una conversación que hay que conservar al guardarla (proyecto y de dónde se importó).
-EXTRA = ("proyecto", "importada_de", "titulo_fijo", "importada_huella")   # titulo_fijo: el nombre que tenía en claude.ai
+EXTRA = ("proyecto", "importada_de", "titulo_fijo", "importada_huella", "skills_fijas")   # titulo_fijo: el nombre que tenía en claude.ai
 _IDS = itertools.count(int(time.time() * 1000))
 
 
@@ -508,7 +516,7 @@ def _eliminar_indice_conv(carpeta, id_):
 
 
 def guardar(conv, tocar=True):
-    """Escribe la conversación en disco (con candado tomado). Un fallo de disco no debe romper el chat.
+    """Escribe la conversación en disco (con candado tomado). Un fallo de disco se comunica al llamador.
     tocar=False conserva la fecha de última actividad (p. ej. al moverla de proyecto)."""
     if not conv["mensajes"]:
         return
@@ -525,8 +533,8 @@ def guardar(conv, tocar=True):
         ruta = destino / f"{conv['id']}.json"
         _escribir_privado_atomico(ruta, json.dumps(datos, ensure_ascii=False))
         _actualizar_indice_conv(destino, conv["id"], ruta, datos)
-    except OSError:
-        pass
+    except OSError as e:
+        raise ErrorPeticion(500, f"No pude guardar la conversación: {e}") from e
 
 
 def exportar_conversacion(conv, formato):
@@ -549,6 +557,28 @@ def exportar_conversacion(conv, formato):
             lineas += ["", "Adjuntos: " + ", ".join(f"`{a}`" for a in adjuntos)]
         lineas.append("")
     return {"nombre": f"{base}.md", "contenido": "\n".join(lineas).rstrip() + "\n"}
+
+
+def exportar_todas(formato, ids):
+    """Une varias conversaciones en un solo archivo (md o json). `ids` ya viene validado y ordenado."""
+    convs = []
+    for id_ in ids:
+        try:
+            conv = obtener(id_)
+        except ConversacionDesconocida:
+            continue
+        if conv["mensajes"]:
+            convs.append({**conv, "mensajes": list(conv["mensajes"])})
+    if not convs:
+        raise ErrorPeticion(404, "No hay conversaciones con mensajes para exportar.")
+    sello = time.strftime("%Y%m%d")
+    if formato == "json":
+        datos = [json.loads(exportar_conversacion(c, "json")["contenido"]) for c in convs]
+        return {"nombre": f"parley-conversaciones-{sello}.json",
+                "contenido": json.dumps(datos, ensure_ascii=False, indent=2), "total": len(convs)}
+    partes = [exportar_conversacion(c, "md")["contenido"].rstrip() for c in convs]
+    return {"nombre": f"parley-conversaciones-{sello}.md",
+            "contenido": "\n\n---\n\n".join(partes) + "\n", "total": len(convs)}
 
 
 def contexto_para_llevar(conv, ia=""):
@@ -845,10 +875,22 @@ def refrescar_binarios():
 
 
 def leer_config():
-    config = {k: (list(x) if isinstance(x, list) else x) for k, x in CONFIG_INICIAL.items()}   # sin compartir listas
+    config = {
+        k: (list(x) if isinstance(x, list)
+            else ({c: list(v) for c, v in x.items()} if isinstance(x, dict) else x))
+        for k, x in CONFIG_INICIAL.items()
+    }   # sin compartir listas ni diccionarios
     try:
         datos = json.loads(ARCHIVO_CONFIG.read_text(encoding="utf-8"))
         if isinstance(datos, dict):
+            if isinstance(datos.get("skills_carpetas"), dict) and all(
+                isinstance(v, list) and all(isinstance(s, str) for s in v)
+                for v in datos["skills_carpetas"].values()
+            ):
+                datos["skills_carpetas"] = {
+                    c: [s for s in v if s in SKILLS]
+                    for c, v in datos["skills_carpetas"].items()
+                }
             config.update({k: v for k, v in datos.items()
                            if k in CONFIG_INICIAL and k not in CLAVES_PERMISOS
                            and validar_config({k: v}) is None})
@@ -915,6 +957,31 @@ def validar_config(nueva):
             desconocidas = [x for x in valor if x not in SKILLS]
             if desconocidas:
                 return f"Skill desconocida: {desconocidas[0]!r}."
+            continue
+        if clave == "skills_carpetas":
+            if not isinstance(valor, dict):
+                return "«skills_carpetas» tiene que ser un objeto JSON."
+            if len(valor) > MAX_CARPETAS_SKILLS:
+                return f"Puedes crear como máximo {MAX_CARPETAS_SKILLS} carpetas de skills."
+            nombres_vistos = set()
+            skills_vistas = set()
+            for nombre, lista in valor.items():
+                if not isinstance(nombre, str) or nombre != nombre.strip() or not (1 <= len(nombre) <= MAX_NOMBRE_CARPETA_SKILL):
+                    return f"El nombre de la carpeta debe tener entre 1 y {MAX_NOMBRE_CARPETA_SKILL} caracteres sin espacios extremos."
+                if any(ord(ch) < 32 for ch in nombre):
+                    return "El nombre de la carpeta contiene caracteres no válidos."
+                clave_nombre = nombre.casefold()
+                if clave_nombre in nombres_vistos:
+                    return f"Ya existe una carpeta llamada «{nombre}»."
+                nombres_vistos.add(clave_nombre)
+                if not isinstance(lista, list) or not all(isinstance(x, str) for x in lista):
+                    return f"La carpeta «{nombre}» tiene que contener una lista de nombres de skills."
+                for skill in lista:
+                    if skill not in SKILLS:
+                        return f"Skill desconocida en «{nombre}»: {skill!r}."
+                    if skill in skills_vistas:
+                        return f"La skill «{skill}» no puede repetirse en las carpetas."
+                    skills_vistas.add(skill)
             continue
         if isinstance(CONFIG_INICIAL[clave], bool):
             if not isinstance(valor, bool):
@@ -2566,6 +2633,9 @@ def correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, conti
             en_marcha[id_] = marcha
         try:
             config = leer_config()
+            propias = conv.get("skills_fijas") or []   # skills fijas de esta conversación: se suman a las globales
+            if propias:
+                config["skills_fijas"] = list(dict.fromkeys([*(config.get("skills_fijas") or []), *propias]))
             pedido = (config.get("aistudio_modelo") or MODELO_AISTUDIO) if quien == NOMBRE_AISTUDIO else \
                 config.get(f"{ia}_modelo") or (MODELO_DEEPSEEK if quien == NOMBRE_OPENROUTER else "por defecto")
             esfuerzo = ESFUERZOS.get(config.get(f"{ia}_esfuerzo", ""), "") if ia in ("claude", "codex") else ""
@@ -2882,6 +2952,7 @@ LOGOS_IA = {f"/iconos/ias/{n}.svg": f"{n}.svg" for n in ("claude", "gemini", "co
 SCRIPTS_PROPIOS = frozenset({
     "tema-inicial.js", "app.js", "panel-documentos.js",
     "avisos-uso.js", "apariencia.js", "skills-fijas.js", "quien-chips.js", "i18n.js",
+    "skills-carpetas.js", "microfono.js",
 })
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
@@ -3268,7 +3339,7 @@ class Manejador(BaseHTTPRequestHandler):
                 extension = re.sub(r"[^\w.]", "", original.suffix)[:12].lower()
                 if extension in EXT_IMAGEN:
                     extension += ".bin"
-            nombre = f"{int(time.time() * 1000)}_{base}{extension}"
+            nombre = f"{secrets.randbits(128)}_{base}{extension}"
             tmp.replace(ADJUNTOS / nombre)
         except OSError as e:
             raise ErrorPeticion(500, f"No pude guardar el archivo: {e}")
@@ -3282,34 +3353,66 @@ class Manejador(BaseHTTPRequestHandler):
             lista = datos.get("imagenes", [])
             if not isinstance(lista, list):
                 raise ErrorPeticion(400, "«imagenes» tiene que ser una lista.")
-            imagenes = [Path(str(n)).name for n in lista if (ADJUNTOS / Path(str(n)).name).is_file()]
+            imagenes = [Path(str(n)).name for n in lista if ruta_adjunto(Path(str(n)).name) is not None]
             otros = datos.get("archivos", [])
             if not isinstance(otros, list):
                 raise ErrorPeticion(400, "«archivos» tiene que ser una lista.")
-            archivos = [Path(str(n)).name for n in otros if (ADJUNTOS / Path(str(n)).name).is_file()]
+            archivos = [Path(str(n)).name for n in otros if ruta_adjunto(Path(str(n)).name) is not None]
             with candado:
                 # Sin conversación (ventana nueva o «Nueva conversación») se crea una con el primer mensaje.
                 conv = self._conversacion(datos, crear=bool(texto or imagenes or archivos))
                 if conv and (texto or imagenes or archivos):
-                    conv["mensajes"].append({"autor": "Tú", "texto": texto, "imagenes": imagenes,
-                                             "archivos": archivos, "chips": []})
-                    guardar(conv)
+                    mensajes = conv["mensajes"] + [{"autor": "Tú", "texto": texto, "imagenes": imagenes,
+                                                    "archivos": archivos, "chips": []}]
+                    guardar({**conv, "mensajes": mensajes})
+                    conv["mensajes"] = mensajes
             self._json({"ok": True, "conv": conv["id"] if conv else None})
         elif ruta == "/actualizar":
-            if respondiendo():
-                raise ErrorPeticion(409, "Hay una IA respondiendo: espera a que termine para actualizar.")
+            if not _candado_actualizar.acquire(blocking=False):
+                raise ErrorPeticion(409, "Ya hay una actualización en curso.")
+            reiniciando = False
             try:
-                r = actualizador.actualizar()
-            except actualizador.ErrorActualizacion as e:
-                raise ErrorPeticion(502, str(e))
-            self._json({"ok": True, **r})
-            self.wfile.flush()
-            threading.Thread(target=lambda: (time.sleep(0.5), reiniciar_servidor()), daemon=True).start()
+                if respondiendo():
+                    raise ErrorPeticion(409, "Hay una IA respondiendo: espera a que termine para actualizar.")
+                try:
+                    r = actualizador.actualizar()
+                except actualizador.ErrorActualizacion as e:
+                    raise ErrorPeticion(502, str(e))
+                self._json({"ok": True, **r})
+                self.wfile.flush()
+                reiniciando = True
+                def _reiniciar_tras_actualizar():
+                    try:
+                        time.sleep(0.5)
+                        reiniciar_servidor()
+                    finally:
+                        _candado_actualizar.release()
+                threading.Thread(target=_reiniciar_tras_actualizar, daemon=True).start()
+            finally:
+                if not reiniciando:
+                    _candado_actualizar.release()
         elif ruta == "/config":
             problema = validar_config(datos)
             if problema:
                 raise ErrorPeticion(400, problema)
             self._json(guardar_config(datos))
+        elif ruta == "/skills-conversacion":
+            nombres = datos.get("skills")
+            if (not isinstance(nombres, list) or not all(isinstance(x, str) for x in nombres)
+                    or len(set(nombres)) != len(nombres) or len(nombres) > MAX_SKILLS_FIJAS):
+                raise ErrorPeticion(400, f"«skills» tiene que ser una lista de hasta {MAX_SKILLS_FIJAS} nombres sin repetir.")
+            desconocida = next((x for x in nombres if x not in SKILLS), None)
+            if desconocida:
+                raise ErrorPeticion(400, f"Skill desconocida: {desconocida!r}.")
+            with candado:
+                try:
+                    conv = obtener(datos.get("conv", ""))
+                except ConversacionDesconocida:
+                    raise ErrorPeticion(404, "Esa conversación ya no existe.")
+                nueva = {**conv, "skills_fijas": list(nombres)}
+                guardar(nueva, tocar=False)
+                conv["skills_fijas"] = list(nombres)
+            self._json({"ok": True, "skills": list(nombres)})
         elif ruta == "/reiniciar":
             # La conversación nueva se crea con su primer mensaje; la de esta ventana queda guardada y,
             # si una IA sigue respondiendo en ella, su respuesta se guarda allí (no en la nueva).
@@ -3330,7 +3433,40 @@ class Manejador(BaseHTTPRequestHandler):
                 tiempos = tiempos_de(conv)
             self._json({"historial": copia, "titulo": conv.get("titulo_fijo") or titulo_de(copia), "conv": conv["id"],
                         "respondiendo": conv["id"] in respondiendo(), "proyecto": conv.get("proyecto", ""),
-                        "ronda": ronda_info, "tiempos": tiempos})
+                        "skills_fijas": list(conv.get("skills_fijas") or []), "ronda": ronda_info, "tiempos": tiempos})
+        elif ruta == "/combinar-conversaciones":
+            ids = datos.get("ids")
+            if (not isinstance(ids, list) or not 2 <= len(ids) <= 20
+                    or any(not isinstance(i, str) or not RE_ID_CONVERSACION.fullmatch(i) for i in ids)
+                    or len(set(ids)) != len(ids)):
+                raise ErrorPeticion(400, "Elige entre 2 y 20 conversaciones distintas.")
+            with candado:
+                try:
+                    origenes = [obtener(i) for i in ids]
+                except ConversacionDesconocida:
+                    raise ErrorPeticion(404, "Una conversación ya no existe.")
+                for origen in origenes:
+                    r = ronda_de(origen["id"])
+                    if (turnos.get(origen["id"]) and turnos[origen["id"]].locked()) or (r and not r.terminada):
+                        raise ErrorPeticion(409, "Espera a que terminen las conversaciones seleccionadas.")
+                    if not origen["mensajes"]:
+                        raise ErrorPeticion(400, "No se pueden combinar conversaciones vacías.")
+                nueva = nueva_conversacion()
+                try:
+                    nueva["titulo_fijo"] = "Chats combinados"
+                    proyectos = {c.get("proyecto", "") for c in origenes}
+                    if len(proyectos) == 1:
+                        nueva["proyecto"] = proyectos.pop()
+                    for origen in origenes:
+                        titulo = origen.get("titulo_fijo") or titulo_de(origen["mensajes"])
+                        nueva["mensajes"].append({"autor": "Sistema", "texto": f"Conversación de origen: {titulo}"})
+                        # Copia independiente: regenerar o editar no altera los originales.
+                        nueva["mensajes"].extend(json.loads(json.dumps(origen["mensajes"])))
+                    guardar(nueva)
+                except Exception:
+                    conversaciones.pop(nueva["id"], None)
+                    raise
+            self._json({"ok": True, "conv": nueva["id"]})
         elif ruta == "/borrar-conversacion":
             id_ = str(datos.get("id", ""))
             if not RE_ID_CONVERSACION.match(id_):
@@ -3358,11 +3494,14 @@ class Manejador(BaseHTTPRequestHandler):
                     conv = obtener(datos.get("id", ""))
                 except ConversacionDesconocida:
                     raise ErrorPeticion(404, "Esa conversación ya no existe.")
+                nueva = dict(conv)
                 if proyecto:
-                    conv["proyecto"] = proyecto
+                    nueva["proyecto"] = proyecto
                 else:
-                    conv.pop("proyecto", None)
-                guardar(conv, tocar=False)
+                    nueva.pop("proyecto", None)
+                guardar(nueva, tocar=False)
+                conv.clear()
+                conv.update(nueva)
             self._json({"ok": True, "proyecto": proyecto})
         elif ruta == "/renombrar-conversacion":
             titulo = " ".join(str(datos.get("titulo") or "").split())[:120]   # sin saltos de línea
@@ -3371,11 +3510,14 @@ class Manejador(BaseHTTPRequestHandler):
                     conv = obtener(datos.get("id", ""))
                 except ConversacionDesconocida:
                     raise ErrorPeticion(404, "Esa conversación ya no existe.")
+                nueva = dict(conv)
                 if titulo:
-                    conv["titulo_fijo"] = titulo
+                    nueva["titulo_fijo"] = titulo
                 else:                       # título vacío = volver al automático (el primer mensaje)
-                    conv.pop("titulo_fijo", None)
-                guardar(conv, tocar=False)
+                    nueva.pop("titulo_fijo", None)
+                guardar(nueva, tocar=False)
+                conv.clear()
+                conv.update(nueva)
                 final = conv.get("titulo_fijo") or titulo_de(conv["mensajes"])
             self._json({"ok": True, "titulo": final})
         elif ruta == "/exportar-conversacion":
@@ -3391,6 +3533,14 @@ class Manejador(BaseHTTPRequestHandler):
                     raise ErrorPeticion(404, "Esa conversación está vacía.")
                 copia = {**conv, "mensajes": list(conv["mensajes"])}
             self._json(exportar_conversacion(copia, formato))
+        elif ruta == "/exportar-todas":
+            formato = str(datos.get("formato") or "md")
+            if formato not in ("md", "json"):
+                raise ErrorPeticion(400, "El formato tiene que ser md o json.")
+            ids = [c["id"] for c in listar_conversaciones()]
+            with candado:
+                resultado = exportar_todas(formato, ids)
+            self._json(resultado)
         elif ruta == "/llevar-contexto":
             with candado:
                 try:
@@ -3426,6 +3576,8 @@ class Manejador(BaseHTTPRequestHandler):
                 raise ErrorPeticion(400, "«nombres» tiene que ser una lista.")
             archivos = [ADJUNTOS / Path(str(n)).name for n in nombres]
             try:
+                if any(a.is_symlink() for a in archivos):
+                    raise ErrorPeticion(400, "No acepto enlaces simbólicos.")
                 if not archivos or not all(a.is_file() for a in archivos):
                     raise ErrorPeticion(404, "No encuentro el archivo subido.")
                 with candado:
@@ -3473,7 +3625,10 @@ class Manejador(BaseHTTPRequestHandler):
 
         def enviar(evento):
             self._escribir_evento(evento)
-        correr_turno(conv, ia, enviar, rol=rol)
+        try:
+            correr_turno(conv, ia, enviar, rol=rol)
+        except ErrorPeticion as e:
+            enviar({"t": "error", "v": str(e)})
 
     def _ndjson_cabeceras(self):
         self.send_response(200)
@@ -3503,9 +3658,13 @@ class Manejador(BaseHTTPRequestHandler):
         if reintentar:      # ↻: repite el turno fallido de una IA, sustituyendo su mensaje de error
             with candado:
                 ultimo = conv["mensajes"][-1] if conv["mensajes"] else None
+            regenerar = bool(datos.get("regenerar"))   # ↻ sobre una respuesta correcta (no solo un error)
             if len(ias) != 1 or not ultimo or ultimo.get("autor") != NOMBRES_IA[ias[0]] \
-                    or not str(ultimo.get("texto", "")).startswith("⚠️"):
+                    or (not regenerar and not str(ultimo.get("texto", "")).startswith("⚠️")):
                 raise ErrorPeticion(400, "Solo se puede reintentar si el último mensaje es un error de esa IA.")
+            if regenerar and ultimo.get("rol"):
+                raise ErrorPeticion(400, "Solo se regenera una respuesta normal; las de rondas con rol (ejecutar o "
+                                         "revisar) pueden haber cambiado archivos. Inicia una ronda nueva.")
         modo = datos.get("modo") or "libre"
         if modo not in MODOS:
             raise ErrorPeticion(400, "«modo» tiene que ser " + ", ".join(MODOS) + ".")
@@ -3535,8 +3694,13 @@ class Manejador(BaseHTTPRequestHandler):
         if reintentar:
             with candado:
                 if conv["mensajes"] and conv["mensajes"][-1] is ultimo:
-                    conv["mensajes"].pop()
-                    guardar(conv)
+                    mensajes = conv["mensajes"][:-1]
+                    try:
+                        guardar({**conv, "mensajes": mensajes})
+                    except ErrorPeticion:
+                        ronda.terminar("error")
+                        raise
+                    conv["mensajes"] = mensajes
         threading.Thread(target=ejecutar_ronda, args=(ronda, conv), daemon=True).start()
         self._json({"ok": True, "conv": conv["id"], "ias": ias, "modo": modo})
 

@@ -127,7 +127,9 @@ def main():
     ya = set()
     for existente in DESTINO.glob("*.json") if DESTINO.is_dir() else []:
         try:
-            ya.add(json.loads(existente.read_text(encoding="utf-8")).get(MARCA))
+            d = json.loads(existente.read_text(encoding="utf-8"))
+            if isinstance(d, dict):
+                ya.add(d.get(MARCA))
         except (OSError, ValueError):
             pass
 

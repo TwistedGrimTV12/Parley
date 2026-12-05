@@ -363,7 +363,14 @@ def _archivo_json_vacio(dir_estado: Path) -> Path | None:
         if destino.is_symlink():
             return None
         if not destino.is_file() or destino.read_text(encoding="utf-8") != "{}\n":
-            fd = os.open(destino, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(destino, flags, 0o600)
+            try:
+                if hasattr(os, "fchmod"):
+                    os.fchmod(fd, 0o600)
+            except OSError:
+                os.close(fd)
+                raise
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write("{}\n")
         return destino
@@ -574,8 +581,8 @@ def envolver_comando(
         for nombre_interno in ("config.json", "uso.json"):
             _agregar_ro_si_existe(args, dir_programa / nombre_interno)
 
-        # Si la carpeta de trabajo vive dentro del programa, el --ro-bind anterior la dejaría sin escritura.
-        if not solo_lectura and dir_trabajo.is_dir() and _es_subruta(dir_trabajo, dir_programa):
+        # Si la carpeta de trabajo vive dentro del programa (subcarpeta estricta), el --ro-bind anterior la dejaría sin escritura.
+        if not solo_lectura and dir_trabajo.is_dir() and dir_trabajo != dir_programa and _es_subruta(dir_trabajo, dir_programa):
             args += ["--bind", str(dir_trabajo), str(dir_trabajo)]
 
     #    c) Configuraciones de permisos de las CLIs en solo lectura. Sin acceso_pc, las de otras CLIs
