@@ -328,7 +328,11 @@ function burbuja(autor, contenido = "", { modelo = "", chips = [], imagenes = []
   const ponerImagenes = lista => (lista || []).forEach(n => {
     const src = "/adjuntos/" + encodeURIComponent(n);
     const i = document.createElement("img"); i.src = src; i.title = "Abrir en grande";
-    i.onclick = () => window.open(src, "_blank");
+    i.alt = "Imagen adjunta: " + n.replace(/^\d+_/, ""); i.loading = "lazy";
+    i.tabIndex = 0; i.setAttribute("role", "button");
+    const abrir = () => window.open(src, "_blank", "noopener");
+    i.onclick = abrir;
+    i.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); abrir(); } };
     if (!esIA) return im.append(i);
     const f = document.createElement("figure"); f.className = "img-ia";
     const d = document.createElement("a"); d.className = "descargar"; d.href = src;
@@ -1394,7 +1398,7 @@ function pintarPrevia(adjunto, caja = null) {
   }
   caja.classList.remove("subiendo"); caja.innerHTML = ""; caja.title = "Clic para quitar";
   if (adjunto.imagen) {
-    const i = document.createElement("img"); i.src = "/adjuntos/" + encodeURIComponent(adjunto.nombre); caja.append(i);
+    const i = document.createElement("img"); i.src = "/adjuntos/" + encodeURIComponent(adjunto.nombre); i.alt = "Vista previa: " + nombreVisible(adjunto.nombre); i.loading = "lazy"; caja.append(i);
   } else {
     const etiqueta = document.createElement("span"); etiqueta.className = "archivo";
     const ico = document.createElement("span"); ico.className = "archivo-icono"; ico.textContent = iconoArchivo(adjunto.nombre);
