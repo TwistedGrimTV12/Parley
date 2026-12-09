@@ -13,6 +13,7 @@
   let filtroCarpeta = "todas";
   let filtroTexto = "";
   let guardando = false;
+  let pendientes = [];
 
   const listaSkills = () => (typeof SKILLS !== "undefined" && Array.isArray(SKILLS) ? SKILLS : []);
   const hayConv = () => typeof CONV !== "undefined" && Boolean(CONV);
@@ -117,7 +118,10 @@
   }
 
   function alternarSkill(nombre) {
-    if (guardando) return;
+    if (guardando) {
+      pendientes.push(nombre);
+      return;
+    }
     const esFija = fijas.includes(nombre);
     const esPropia = propias.includes(nombre);
     if (esPropia) {
@@ -241,7 +245,7 @@
       pastillaTxt.textContent = total > 0 ? `${t("Skills")} (${total})` : t("Skills");
     }
     const conteo = $("skills-conteo");
-    if (conteo) conteo.textContent = `${total} de ${MAXIMO}`;
+    if (conteo) conteo.textContent = `${hayConv() ? propias.length : fijas.length} de ${MAXIMO}`;
 
     const sub = $("skills-pop-sub");
     if (sub) {
@@ -282,6 +286,11 @@
     }
   }
 
+  function siguientePendiente() {
+    const n = pendientes.shift();
+    if (n !== undefined) alternarSkill(n);
+  }
+
   async function guardar(nueva) {
     if (guardando) return;
     guardando = true;
@@ -294,6 +303,7 @@
     } finally {
       guardando = false;
       dibujar();
+      siguientePendiente();
     }
   }
 
@@ -301,14 +311,16 @@
     if (guardando || !hayConv()) return;
     guardando = true;
     error("");
+    const conv = CONV;
     try {
-      const r = await post("/skills-conversacion", { conv: CONV, skills: nueva });
-      propias = Array.isArray(r.skills) ? r.skills : nueva;
+      const r = await post("/skills-conversacion", { conv, skills: nueva });
+      if (conv === CONV) propias = Array.isArray(r.skills) ? r.skills : nueva;
     } catch (e) {
       error(t("No se pudo guardar: {motivo}", { motivo: e.message }));
     } finally {
       guardando = false;
       dibujar();
+      siguientePendiente();
     }
   }
 
@@ -330,7 +342,7 @@
   function abrirPopover(abrir, devolverFoco = false) {
     if (!pop || !btn) return;
     const next = abrir ?? pop.hidden;
-    if (!next === pop.hidden) return;
+    if (next === !pop.hidden) return;
     pop.hidden = !next;
     btn.setAttribute("aria-expanded", String(next));
     if (next) {
@@ -408,6 +420,7 @@
 
   document.addEventListener("parley:conv", e => {
     propias = (e.detail && e.detail.skills) || [];
+    pendientes = [];
     dibujar();
   });
 

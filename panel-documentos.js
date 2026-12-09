@@ -473,9 +473,9 @@
     try {
       const hdrs = typeof CLAVE !== "undefined" ? CLAVE : {};
       const r = await fetch("/documento?" + q({ ruta: d.ruta, version: d.version, antes: d.antes }), { headers: hdrs });
-      const j = await r.json();
+      const j = await r.json().catch(() => null);
       if (mi !== peticion) return;
-      if (!r.ok) throw new Error(j.error || "No se pudo abrir.");
+      if (!r.ok || !j) throw new Error((j && j.error) || "No se pudo abrir.");
       datos = j;
       if (vista === "cambios" && (!j.diff || !j.diff.tiene_diff) && !cambioManualVista) {
         vista = "previa";
@@ -525,7 +525,8 @@
   // Redimensionar arrastrando el borde izquierdo.
   const asa = document.getElementById("doc-asa");
   const ANCHO_MIN = 340;
-  const guardado = parseInt(localStorage.getItem("ancho-doc") || "", 10);
+  let guardado = NaN;
+  try { guardado = parseInt(localStorage.getItem("ancho-doc") || "", 10); } catch {}
   const fijarAncho = px => document.documentElement.style.setProperty("--ancho-doc", Math.max(ANCHO_MIN, Math.min(px, window.innerWidth - 360)) + "px");
   if (guardado) fijarAncho(guardado);
   asa.addEventListener("pointerdown", e => {
