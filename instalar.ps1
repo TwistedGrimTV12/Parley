@@ -127,10 +127,9 @@ New-Item -ItemType Directory -Force -Path $MenuDir | Out-Null
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
 
 # Crear wrapper parley.cmd para uso desde PowerShell / Terminal
-@"
-@echo off
-"$PythonExe" "$ParleyPy" %*
-"@ | Set-Content -Path $WrapperCmd -Encoding ASCII
+# UTF-8 sin BOM + chcp 65001: una ruta con tildes no se corrompe (ASCII la rompía).
+$contenidoCmd = "@echo off`r`nchcp 65001 >nul`r`n`"$PythonExe`" `"$ParleyPy`" %*`r`n"
+[System.IO.File]::WriteAllText($WrapperCmd, $contenidoCmd, (New-Object System.Text.UTF8Encoding($false)))
 
 Add-ToUserPath -Dir $BinDir
 

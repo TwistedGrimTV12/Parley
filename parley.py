@@ -100,8 +100,9 @@ def _escribir_privado(ruta: Path, texto: str) -> None:
     if procesos.es_windows():
         ruta.write_text(texto, encoding="utf-8")
         return
-    fd = os.open(str(ruta), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd = os.open(str(ruta), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
+        os.fchmod(f.fileno(), 0o600)   # el archivo pudo existir antes con otro modo
         f.write(texto)
 
 

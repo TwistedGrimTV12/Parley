@@ -5,37 +5,42 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Parley</title>
 <meta name="chat-token" content="__CHAT_TOKEN__">
+<meta name="theme-color" content="#161925">
 <link rel="icon" href="/icono.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="/tokens.css">
 <link rel="stylesheet" href="/estilos.css">
 <script src="/tema-inicial.js"></script>
 </head>
 <body>
+<div class="barra-lateral-fondo" id="barra-lateral-fondo"></div>
+<div class="parley-shell">
+<nav id="barra-lateral" class="barra-lateral" aria-label="Conversaciones">
+  <div class="bl-cuerpo">
+    <div class="bl-cabecera">
+      <button id="bl-nuevo" class="bl-nuevo-chat" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg><span>Nuevo chat</span></button>
+      <button id="bl-cerrar" class="bl-btn-icono" type="button" title="Ocultar barra lateral" aria-label="Ocultar barra lateral"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg></button>
+    </div>
+    <div class="bl-seccion">
+      <div class="bl-titulo">Recientes</div>
+      <div id="bl-recientes"></div>
+      <button id="bl-historial" class="bl-item" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg><span class="bl-texto">Todo el historial</span></button>
+    </div>
+  </div>
+  <div class="bl-pie">
+    <button id="bl-uso" class="bl-item" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="cuotas"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="6" y1="20" x2="6" y2="11"/><line x1="12" y1="20" x2="12" y2="5"/><line x1="18" y1="20" x2="18" y2="14"/></svg><span class="bl-texto">Uso y límites</span></button>
+    <button id="bl-permisos" class="bl-item" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/></svg><span class="bl-texto">Permisos</span></button>
+    <button id="bl-ajustes" class="bl-item" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg><span class="bl-texto">Ajustes</span><i id="ajustes-insignia" class="ajustes-insignia" hidden aria-hidden="true"></i></button>
+  </div>
+</nav>
+<div class="espacio-principal">
 <header>
+  <button id="bl-abrir" class="bl-btn-icono" type="button" title="Mostrar barra lateral" aria-label="Mostrar barra lateral" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg></button>
   <div class="marca">
     <h1><span class="marca-icono" aria-hidden="true">⚡</span>Parley</h1>
-    <small id="subtitulo">Tú + Claude + Gemini</small>
+    <small id="subtitulo" hidden>Tú + Claude + Gemini</small>
   </div>
-  <span class="estado" id="estado">Comprobando…</span>
-  <div class="usos" id="usos" role="button" tabindex="0" aria-haspopup="dialog" aria-expanded="false" aria-controls="cuotas" title="Ver límites de uso del plan">
-    <div class="uso claude" id="uso-claude" title="Claude: sin datos todavía"><span class="uso-n"><span class="uso-punto"></span>Claude</span><span class="uso-barra" hidden><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-claude" title="Claude: tiempo acumulado en esta conversación">⏱ 0s</span></div>
-    <div class="uso gemini" id="uso-gemini" title="Gemini: sin datos todavía"><span class="uso-n"><span class="uso-punto"></span>Gemini</span><span class="uso-barra" hidden><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-gemini" title="Gemini: tiempo acumulado en esta conversación">⏱ 0s</span></div>
-    <div class="uso codex" id="uso-codex" title="Codex: sin datos todavía" hidden><span class="uso-n"><span class="uso-punto"></span>Codex</span><span class="uso-barra" hidden><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-codex" title="Codex: tiempo acumulado en esta conversación">⏱ 0s</span></div>
-    <div class="uso deepseek uso-tokens" id="uso-deepseek" title="OpenRouter free: sin datos todavía" hidden><span class="uso-n"><span class="uso-punto"></span>OpenRouter</span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-deepseek" title="OpenRouter free: tiempo acumulado en esta conversación">⏱ 0s</span></div>
-    <div class="uso aistudio uso-tokens" id="uso-aistudio" title="Gemini AI Studio: sin datos todavía" hidden><span class="uso-n"><span class="uso-punto"></span>AI Studio</span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-aistudio" title="Gemini AI Studio: tiempo acumulado en esta conversación">⏱ 0s</span></div>
-  </div>
-  <div class="header-acciones">
-    <div class="tema-selector" id="tema-selector" role="group" aria-label="Tema de color">
-      <button type="button" data-tema-opcion="auto" title="Tema automático (según el sistema)" aria-label="Tema automático" aria-pressed="true">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/></svg>
-      </button>
-      <button type="button" data-tema-opcion="claro" title="Tema claro" aria-label="Tema claro" aria-pressed="false">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-      </button>
-      <button type="button" data-tema-opcion="oscuro" title="Tema oscuro" aria-label="Tema oscuro" aria-pressed="false">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>
-      </button>
-    </div>
+  <div class="header-acciones" hidden>
     <button id="historial-btn" type="button" title="Ver y reanudar conversaciones anteriores (/resume)">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
       <span>Historial</span>
@@ -46,21 +51,47 @@
     </button>
     <button id="ajustes" type="button" title="Ajustes" aria-label="Ajustes">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-      <i id="ajustes-insignia" class="ajustes-insignia" hidden aria-hidden="true"></i>
     </button>
   </div>
 </header>
-<div class="cuotas" id="cuotas" role="dialog" aria-label="Límites de uso" hidden>
+<div class="cuotas" id="cuotas" role="dialog" aria-label="Uso y límites" hidden>
   <div class="cuotas-cab">
-    <b>Límites de uso</b>
-    <div class="cuotas-modo" id="cuotas-modo" role="group" aria-label="Modo de porcentaje">
-      <button type="button" data-modo-cuotas="restante" aria-pressed="true">% restante</button>
-      <button type="button" data-modo-cuotas="usado" aria-pressed="false">% usado</button>
+    <div class="cuotas-cab-izq">
+      <button type="button" id="cuotas-volver" class="cuotas-volver"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg><span>Volver al chat</span></button>
+      <h2 class="cuotas-titulo">Uso y límites</h2>
     </div>
-    <span class="cuotas-act" id="cuotas-act"></span>
-    <button type="button" id="cuotas-refrescar" title="Actualizar" aria-label="Actualizar">↻</button>
+    <div class="cuotas-cab-der">
+      <div class="cuotas-modo" id="cuotas-modo" role="group" aria-label="Modo de porcentaje">
+        <button type="button" data-modo-cuotas="restante" aria-pressed="true">% restante</button>
+        <button type="button" data-modo-cuotas="usado" aria-pressed="false">% usado</button>
+      </div>
+      <button type="button" id="cuotas-refrescar" class="cuotas-refrescar" title="Actualizar" aria-label="Actualizar"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg><span>Actualizar</span></button>
+    </div>
   </div>
-  <div class="cuotas-cuerpo" id="cuotas-cuerpo"></div>
+  <div class="cuotas-scroll">
+    <div class="cuotas-contenedor">
+      <section class="cuotas-resumen" id="cuotas-resumen" aria-label="Resumen de actividad"></section>
+      <div class="cuotas-subcab">
+        <h3>Cuotas por IA</h3>
+        <span class="cuotas-act" id="cuotas-act"></span>
+      </div>
+      <div class="cuotas-cuerpo" id="cuotas-cuerpo"></div>
+      <div class="cuotas-sesion">
+        <div class="cuotas-sesion-cab">
+          <strong>Sesión actual y estado de conexión</strong>
+        </div>
+        <div class="usos" id="usos" aria-label="Uso de esta conversación">
+          <div class="uso claude" id="uso-claude" title="Claude: sin datos todavía"><span class="uso-n"><span class="uso-punto"></span>Claude</span><span class="uso-barra" hidden><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-claude" title="Claude: tiempo acumulado en esta conversación">⏱ 0s</span></div>
+          <div class="uso gemini" id="uso-gemini" title="Gemini: sin datos todavía"><span class="uso-n"><span class="uso-punto"></span>Gemini</span><span class="uso-barra" hidden><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-gemini" title="Gemini: tiempo acumulado en esta conversación">⏱ 0s</span></div>
+          <div class="uso codex" id="uso-codex" title="Codex: sin datos todavía" hidden><span class="uso-n"><span class="uso-punto"></span>Codex</span><span class="uso-barra" hidden><i></i></span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-codex" title="Codex: tiempo acumulado en esta conversación">⏱ 0s</span></div>
+          <div class="uso deepseek uso-tokens" id="uso-deepseek" title="OpenRouter free: sin datos todavía" hidden><span class="uso-n"><span class="uso-punto"></span>OpenRouter</span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-deepseek" title="OpenRouter free: tiempo acumulado en esta conversación">⏱ 0s</span></div>
+          <div class="uso aistudio uso-tokens" id="uso-aistudio" title="Gemini AI Studio: sin datos todavía" hidden><span class="uso-n"><span class="uso-punto"></span>AI Studio</span><span class="uso-t">—</span><span class="uso-tiempo cero" id="tiempo-aistudio" title="Gemini AI Studio: tiempo acumulado en esta conversación">⏱ 0s</span></div>
+        </div>
+        <span class="estado" id="estado">Comprobando…</span>
+      </div>
+      <p class="cuotas-nota">Las cuotas y los tiempos se calculan en local a partir de tus sesiones activas; Parley no envía estadísticas de uso a servidores externos.</p>
+    </div>
+  </div>
 </div>
 <div id="banner-actualizacion" class="banner-act" role="region" aria-label="Actualización disponible" hidden>
   <div class="banner-act-fila">
@@ -83,81 +114,99 @@
 
 <div id="panel-ajustes" hidden role="dialog" aria-modal="true" aria-labelledby="aj-titulo">
   <div class="aj-cabecera">
-    <h2 id="aj-titulo">Ajustes</h2>
-    <span class="aj-cargando" id="aj-cargando" hidden>Consultando modelos disponibles…</span>
-    <button id="cerrar-ajustes" class="aj-cerrar" type="button" title="Cerrar sin guardar" aria-label="Cerrar ajustes">✕</button>
+    <div class="aj-cab-izq">
+      <button id="cerrar-ajustes" class="cuotas-volver aj-volver" type="button" title="Volver al chat sin guardar" aria-label="Cerrar ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg><span>Volver al chat</span></button>
+      <h2 id="aj-titulo">Ajustes</h2>
+      <span class="aj-cargando" id="aj-cargando" hidden>Consultando modelos disponibles…</span>
+    </div>
+    <span class="aj-nota-cab">Apariencia se aplica al instante · el resto, al pulsar Guardar</span>
   </div>
 
-  <div class="aj-columnas">
-    <section class="aj-ia claude">
-      <h3><span class="aj-logo"><img src="/iconos/ias/claude.svg" alt="" width="20" height="20"></span> Claude</h3>
-      <p class="aj-paso">1. Elige el modelo</p>
-      <div class="tarjetas" id="claude-tarjetas"></div>
-      <details class="aj-mas"><summary>Versiones anteriores</summary><div class="tarjetas" id="claude-antiguos"></div></details>
-      <div id="claude-esfuerzo-bloque">
-        <p class="aj-paso">2. Elige el esfuerzo <span class="aj-ayuda">más esfuerzo = piensa más y responde mejor en tareas difíciles, pero tarda más y gasta más</span></p>
-        <div class="segmentos" id="claude-esfuerzo"></div>
-        <p class="aj-aviso" id="aj-reiniciar" hidden>⚠️ El servidor abierto es la versión anterior y no guardará el esfuerzo.
-          Usa «Detener Parley» en el menú de aplicaciones y vuelve a abrir «Parley».</p>
-      </div>
-      <input id="claude_modelo_otro" class="aj-otro" aria-label="ID de otro modelo de Claude" placeholder="¿Otro modelo? Escribe su ID (ej. claude-opus-5-5)">
+  <div class="aj-rejilla">
+    <section class="aj-tarjeta aj-apariencia" aria-labelledby="aj-t-apariencia">
+      <h3 id="aj-t-apariencia"><svg class="aj-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="13.5" cy="6.5" r="1.5"/><circle cx="17.5" cy="10.5" r="1.5"/><circle cx="8.5" cy="7.5" r="1.5"/><circle cx="6.5" cy="12.5" r="1.5"/><path d="M12 2a10 10 0 0 0 0 20c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16a6 6 0 0 0 6-6c0-4.4-4.5-8.6-10-8.6z"/></svg> Apariencia</h3>
+        <div class="aj-fila">
+          <div class="aj-fila-txt"><span class="aj-fila-titulo">Tema de interfaz</span><span class="aj-fila-desc">Se recuerda en este navegador</span></div>
+          <div class="segmentos" id="tema-ajustes" role="group" aria-label="Tema de la interfaz">
+            <button type="button" data-tema-opcion="oscuro" aria-pressed="false">Oscuro</button>
+            <button type="button" data-tema-opcion="claro" aria-pressed="false">Claro</button>
+            <button type="button" data-tema-opcion="auto" aria-pressed="true">Sistema</button>
+          </div>
+        </div>
+        <div class="aj-fila">
+          <div class="aj-fila-txt"><span class="aj-fila-titulo">Ancho del chat</span><span class="aj-fila-desc">Cuánto ocupa el hilo en pantallas grandes</span></div>
+          <div class="segmentos" id="ancho-ajustes" role="group" aria-label="Ancho del chat">
+            <button type="button" data-valor="estrecho" aria-pressed="false">Estrecho</button>
+            <button type="button" data-valor="normal" aria-pressed="true">Normal</button>
+            <button type="button" data-valor="ancho" aria-pressed="false">Ancho</button>
+            <button type="button" data-valor="completo" aria-pressed="false">Completo</button>
+          </div>
+        </div>
+        <div class="aj-fila">
+          <div class="aj-fila-txt"><span class="aj-fila-titulo">Fuente</span><span class="aj-fila-desc">Tipografía de los mensajes</span></div>
+          <div class="segmentos" id="fuente-ajustes" role="group" aria-label="Fuente">
+            <button type="button" data-valor="inter" aria-pressed="true">Inter</button>
+            <button type="button" data-valor="sistema" aria-pressed="false">Sistema</button>
+            <button type="button" data-valor="serif" aria-pressed="false">Serif</button>
+            <button type="button" data-valor="mono" aria-pressed="false">Mono</button>
+          </div>
+        </div>
+        <div class="aj-fila">
+          <div class="aj-fila-txt"><span class="aj-fila-titulo">Idioma de la interfaz</span><span class="aj-fila-desc">Menús, botones y avisos</span></div>
+          <div class="segmentos" id="idioma-ajustes" role="group" aria-label="Idioma de la interfaz">
+            <button type="button" data-valor="es" aria-pressed="true">Español</button>
+            <button type="button" data-valor="en" aria-pressed="false">English</button>
+          </div>
+        </div>
+        <div class="aj-fila">
+          <div class="aj-fila-txt"><span class="aj-fila-titulo">Las IAs responden en</span><span class="aj-fila-desc">Por defecto, en el idioma en que les escribes</span></div>
+          <div class="segmentos" id="idioma-ias-ajustes" role="group" aria-label="Las IAs responden en">
+            <button type="button" data-valor="" aria-pressed="true">Como les escribo</button>
+            <button type="button" data-valor="en" aria-pressed="false">English</button>
+          </div>
+        </div>
     </section>
 
-    <section class="aj-ia gemini">
-      <h3><span class="aj-logo"><img src="/iconos/ias/gemini.svg" alt="" width="20" height="20"></span> Gemini <small>(Antigravity)</small></h3>
-      <p class="aj-paso">1. Elige el modelo</p>
-      <div class="tarjetas" id="gemini-tarjetas"></div>
-      <div id="gemini-nivel-bloque">
-        <p class="aj-paso">2. Elige el nivel <span class="aj-ayuda">igual que en Claude: más alto = más razonamiento, más lento</span></p>
-        <div class="segmentos" id="gemini-nivel"></div>
-      </div>
-      <input id="gemini_modelo_otro" class="aj-otro" aria-label="ID de otro modelo de Gemini" placeholder="¿Otro modelo? Escribe el ID que muestra «agy models»">
+    <section class="aj-tarjeta aj-recursos" aria-labelledby="aj-t-recursos">
+      <h3 id="aj-t-recursos"><svg class="aj-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v4M15 1v4M9 19v4M15 19v4M1 9h4M1 15h4M19 9h4M19 15h4"/></svg> Recursos del equipo</h3>
+        <div class="aj-fila">
+          <div class="aj-fila-txt"><span class="aj-fila-titulo">Perfil de recursos</span><span class="aj-fila-desc">Cuánto cuida Parley tu RAM y tu CPU cuando las IAs trabajan</span></div>
+          <div class="segmentos" id="recursos-perfil" role="group" aria-label="Perfil de recursos"></div>
+        </div>
+      <p class="aj-ayuda" id="recursos-detalle" aria-live="polite"></p>
     </section>
 
-    <section class="aj-ia codex">
-      <h3><span class="aj-logo"><img src="/iconos/ias/codex.svg" alt="" width="20" height="20"></span> Codex <small>(ChatGPT)</small></h3>
-      <p class="aj-aviso" id="codex-sin-bin" hidden>No encuentro <code>codex</code> en el equipo. Instala Codex CLI y ejecuta <code>codex login</code> para usarlo aquí.</p>
-      <p class="aj-paso">1. Elige el modelo</p>
-      <div class="tarjetas" id="codex-tarjetas"></div>
-      <div id="codex-esfuerzo-bloque">
-        <p class="aj-paso">2. Elige el esfuerzo <span class="aj-ayuda">igual que en Claude: más esfuerzo = razona más en tareas difíciles, pero tarda más</span></p>
-        <div class="segmentos" id="codex-esfuerzo"></div>
-      </div>
-      <input id="codex_modelo_otro" class="aj-otro" aria-label="ID de otro modelo de Codex" placeholder="¿Otro modelo? Escribe su ID (ej. gpt-6.2-sol)">
+    <section class="aj-tarjeta aj-privacidad" aria-labelledby="aj-t-privacidad">
+      <h3 id="aj-t-privacidad"><svg class="aj-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> Privacidad</h3>
+      <label class="interruptor"><input type="checkbox" id="consentimiento_terceros"><span></span> <em class="aj-int-txt"><b>Enviar conversaciones a proveedores externos</b><small>OpenRouter free y Gemini AI Studio, vía OmniRoute</small></em></label>
+      <p class="aj-ayuda">Solo se envía el texto (sin adjuntos). Se ocultan patrones conocidos de claves, pero no todo lo sensible. El permiso dura esta sesión: al reiniciar Parley se vuelve a desactivar.</p>
     </section>
 
-    <section class="aj-ia deepseek">
-      <h3><span class="aj-logo"><img src="/iconos/ias/openrouter.svg" alt="" width="20" height="20"></span> OpenRouter free <small>(vía OmniRoute · solo texto)</small></h3>
-      <p class="aj-aviso aj-info-ds">Solo texto: opina y razona, pero no lee ni edita archivos. Tu conversación viaja a OpenRouter a través de OmniRoute; evítalo con código privado.</p>
-      <p class="aj-aviso" id="ds-sin-clave" hidden>OmniRoute no responde en <code>http://127.0.0.1:20128</code>. Arranca OmniRoute para usar OpenRouter free en el chat.</p>
-      <div id="deepseek-esfuerzo-bloque">
-        <p class="aj-paso">1. Razonamiento <span class="aj-ayuda">piensa paso a paso antes de responder (puedes bajarlo o desactivarlo)</span></p>
-        <div class="segmentos" id="deepseek-esfuerzo"></div>
+    <section class="aj-tarjeta aj-actualizacion" aria-labelledby="aj-t-asistente">
+      <h3 id="aj-t-asistente"><svg class="aj-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg> Asistente y actualizaciones</h3>
+      <div class="aj-subtarjeta aj-asistente-fila">
+        <div class="aj-fila-txt"><span class="aj-fila-titulo">CLIs y proveedores</span><span class="aj-fila-desc">Instala, conecta o diagnostica Claude, Gemini, Codex y OmniRoute</span></div>
+        <a id="aj-asistente" class="aj-asistente-link" href="/app/">Abrir asistente</a>
       </div>
+      <div class="aj-subtarjeta aj-act-caja">
+        <div class="aj-fila-txt"><span class="aj-fila-titulo">Actualizaciones de Parley</span><span class="aj-fila-desc" id="act-ajustes-estado" aria-live="polite">Comprueba si hay una versión nueva de Parley.</span></div>
+        <div class="aj-act-acciones">
+          <button id="act-buscar" class="aj-act-sec" type="button">Comprobar ahora</button>
+          <button id="act-ajustes-actualizar" class="aj-act-pri" type="button" hidden>Actualizar ahora</button>
+          <button id="act-ajustes-recargar" class="aj-act-pri" type="button" hidden>Recargar página</button>
+        </div>
+      </div>
+      <div id="act-ajustes-notas" class="aj-act-notas" hidden></div>
+      <p class="aj-act-error" id="act-ajustes-error" role="alert" hidden></p>
     </section>
 
-    <section class="aj-ia aistudio">
-      <h3><span class="aj-logo"><img src="/iconos/ias/aistudio.svg" alt="" width="20" height="20"></span> Gemini AI Studio <small>(vía OmniRoute · solo texto)</small></h3>
-      <p class="aj-aviso aj-info-ds">Solo texto: opina y razona, pero no lee ni edita archivos. Usa cuota gratuita de Google AI Studio vía OmniRoute.</p>
-      <p class="aj-aviso" id="aistudio-sin-clave" hidden>Falta la API key gratuita de Google AI Studio en OmniRoute (<code>omniroute providers add gemini --credential-stdin</code>).</p>
-      <p class="aj-paso">1. Elige el modelo</p>
-      <div class="tarjetas" id="aistudio-tarjetas"></div>
-      <div id="aistudio-esfuerzo-bloque">
-        <p class="aj-paso">2. Razonamiento <span class="aj-ayuda">opcional: por defecto no se envía; si eliges uno, limita el pensamiento en modelos compatibles</span></p>
-        <div class="segmentos" id="aistudio-esfuerzo"></div>
-      </div>
-      <input id="aistudio_modelo_otro" class="aj-otro" aria-label="ID de otro modelo de Gemini AI Studio" placeholder="¿Otro modelo? Escribe su ID (ej. gemini/gemini-2.5-flash)">
-    </section>
-  </div>
-
-  <div class="aj-extras">
-    <section class="aj-permisos">
-      <h3>Permisos</h3>
+    <section class="aj-tarjeta aj-ancha aj-permisos" aria-labelledby="aj-t-permisos">
+      <h3 id="aj-t-permisos"><svg class="aj-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg> Permisos</h3>
       <p class="aj-ayuda">Se aplican durante esta sesión. Al reiniciar Parley vuelven a los valores iniciales: Claude y Codex pueden editar; Gemini usa el modo plan, sin acceso ampliado ni modo sin restricciones.</p>
       <label class="interruptor"><input type="checkbox" id="claude_puede_editar"><span></span> Claude puede crear y editar archivos sin preguntarme</label>
-      <label class="interruptor peligro"><input type="checkbox" id="gemini_puede_editar"><span></span> ⚠️ Gemini puede editar archivos y ejecutar comandos sin sandbox</label>
       <label class="interruptor"><input type="checkbox" id="codex_puede_editar"><span></span> Codex puede crear y editar archivos sin preguntarme</label>
       <label class="interruptor"><input type="checkbox" id="acceso_pc"><span></span> Las IAs con herramientas ven toda mi carpeta de usuario</label>
+      <label class="interruptor peligro"><input type="checkbox" id="gemini_puede_editar"><span></span> ⚠️ Gemini puede editar archivos y ejecutar comandos sin sandbox</label>
       <label class="interruptor peligro"><input type="checkbox" id="sin_permisos"><span></span> ⚠️ Sin restricciones: pueden ejecutar cualquier comando en mi PC</label>
       <label class="interruptor peligro" id="fila-windows-shell" hidden title="En Windows no hay sandbox del sistema. Si activas esto, las IAs podrán ejecutar comandos en tu equipo sin aislamiento (también desbloquea la edición de Gemini)."><input type="checkbox" id="windows_permitir_shell"><span></span> ⚠️ Windows sin sandbox: permitir ejecutar comandos (acceso al PC o edición de Gemini)</label>
       <p class="aj-ayuda" id="aviso-gemini-plan" role="status" aria-live="polite" hidden></p>
@@ -171,58 +220,8 @@
       </div>
     </section>
 
-    <section class="aj-privacidad">
-      <h3>Privacidad</h3>
-      <p class="aj-ayuda">OpenRouter free y Gemini AI Studio envían el texto de la conversación (sin adjuntos) a un proveedor externo a través de OmniRoute. Se ocultan patrones conocidos de claves, pero no todo lo sensible. El permiso dura esta sesión: al reiniciar Parley se vuelve a desactivar.</p>
-      <label class="interruptor"><input type="checkbox" id="consentimiento_terceros"><span></span> Permitir enviar conversaciones a proveedores externos</label>
-    </section>
-
-    <section class="aj-recursos">
-      <h3>Recursos del equipo</h3>
-      <p class="aj-ayuda">Cuánto cuida Parley tu RAM y tu CPU cuando las IAs trabajan.</p>
-      <div class="segmentos" id="recursos-perfil" role="group" aria-label="Perfil de recursos"></div>
-      <p class="aj-ayuda" id="recursos-detalle" aria-live="polite"></p>
-    </section>
-
-    <section class="aj-apariencia">
-      <h3>Apariencia</h3>
-      <p class="aj-ayuda">Se aplica al instante y se recuerda en este navegador.</p>
-      <div class="segmentos" id="tema-ajustes" role="group" aria-label="Tema de la interfaz">
-        <button type="button" data-tema-opcion="auto" aria-pressed="true">Auto</button>
-        <button type="button" data-tema-opcion="claro" aria-pressed="false">Claro</button>
-        <button type="button" data-tema-opcion="oscuro" aria-pressed="false">Oscuro</button>
-      </div>
-      <p class="aj-etiqueta">Ancho del chat</p>
-      <div class="segmentos" id="ancho-ajustes" role="group" aria-label="Ancho del chat">
-        <button type="button" data-valor="estrecho" aria-pressed="false">Estrecho</button>
-        <button type="button" data-valor="normal" aria-pressed="true">Normal</button>
-        <button type="button" data-valor="ancho" aria-pressed="false">Ancho</button>
-        <button type="button" data-valor="completo" aria-pressed="false">Completo</button>
-      </div>
-      <p class="aj-etiqueta">Fuente</p>
-      <div class="segmentos" id="fuente-ajustes" role="group" aria-label="Fuente">
-        <button type="button" data-valor="inter" aria-pressed="true">Inter</button>
-        <button type="button" data-valor="sistema" aria-pressed="false">Sistema</button>
-        <button type="button" data-valor="serif" aria-pressed="false">Serif</button>
-        <button type="button" data-valor="mono" aria-pressed="false">Monoespaciada</button>
-      </div>
-      <p class="aj-etiqueta">Idioma de la interfaz</p>
-      <div class="segmentos" id="idioma-ajustes" role="group" aria-label="Idioma de la interfaz">
-        <button type="button" data-valor="es" aria-pressed="true">Español</button>
-        <button type="button" data-valor="en" aria-pressed="false">English</button>
-      </div>
-      <p class="aj-etiqueta">Las IAs responden en</p>
-      <div class="segmentos" id="idioma-ias-ajustes" role="group" aria-label="Las IAs responden en">
-        <button type="button" data-valor="" aria-pressed="true">Como les escribo</button>
-        <button type="button" data-valor="en" aria-pressed="false">English</button>
-      </div>
-      <div class="aj-asistente-fila">
-        <a id="aj-asistente" class="aj-asistente-link" href="/app/">Asistente de instalación y diagnóstico →</a>
-      </div>
-    </section>
-
-    <section class="aj-skills">
-      <h3>Skills fijas</h3>
+    <section class="aj-tarjeta aj-skills" aria-labelledby="aj-t-skills">
+      <h3 id="aj-t-skills"><svg class="aj-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4z"/></svg> Skills fijas</h3>
       <p class="aj-ayuda">Se aplican a todos tus mensajes hasta que las quites. Máximo 8.</p>
       <div id="skills-fijas-lista" class="skills-fijas-lista"></div>
       <input id="skills-fijas-nueva" class="aj-otro" list="skills-fijas-opciones" autocomplete="off" aria-label="Añadir skill fija" placeholder="Añadir skill… (escribe para buscar)">
@@ -230,15 +229,89 @@
       <p class="aj-aviso" id="skills-fijas-error" hidden></p>
     </section>
 
-    <section class="aj-actualizacion">
-      <h3>Actualizaciones</h3>
-      <p class="aj-ayuda" id="act-ajustes-estado" aria-live="polite">Comprueba si hay una versión nueva de Parley.</p>
-      <div id="act-ajustes-notas" class="aj-act-notas" hidden></div>
-      <p class="aj-act-error" id="act-ajustes-error" role="alert" hidden></p>
-      <div class="aj-act-acciones">
-        <button id="act-buscar" class="aj-act-sec" type="button">Buscar actualizaciones</button>
-        <button id="act-ajustes-actualizar" class="aj-act-pri" type="button" hidden>Actualizar ahora</button>
-        <button id="act-ajustes-recargar" class="aj-act-pri" type="button" hidden>Recargar página</button>
+    <section class="aj-tarjeta aj-skills-carpetas" aria-labelledby="aj-t-carpetas">
+      <h3 id="aj-t-carpetas"><svg class="aj-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> Carpetas de skills</h3>
+      <p class="aj-ayuda">Organiza tus skills por temas para encontrarlas rápido en el menú «/». No mueve archivos del disco.</p>
+      <div class="skills-carpeta-crear">
+        <input id="skill-carpeta-nueva" class="aj-otro" maxlength="40" autocomplete="off" aria-label="Nombre de la nueva carpeta de skills" placeholder="Nueva carpeta… (ej. Diseño, Código)">
+        <button id="skill-carpeta-btn" type="button">Crear</button>
+      </div>
+      <div id="skills-carpetas-lista" class="skills-carpetas-lista"></div>
+      <datalist id="skills-carpetas-opciones"></datalist>
+      <p class="aj-aviso" id="skills-carpetas-error" hidden></p>
+    </section>
+
+    <section class="aj-tarjeta aj-ancha aj-mcp" aria-labelledby="mcp-titulo">
+      <h3 id="mcp-titulo"><svg class="aj-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/></svg> Servidores MCP permitidos</h3>
+      <p class="aj-ayuda">Esta selección se conserva al reiniciar. Máximo 10 servidores. Los roles de solo lectura no usan MCP. Codex no los admite en esta versión; Gemini requiere aislamiento bwrap.</p>
+      <p class="aj-ayuda">Al activar un MCP, la IA puede usar sus herramientas, modificar servicios externos y leer sus credenciales. Usa claves con permisos mínimos y revocables.</p>
+      <p class="aj-ayuda" id="mcp-estado" role="status" aria-live="polite"></p>
+      <div id="mcp-lista"></div>
+    </section>
+
+    <section class="aj-tarjeta aj-ancha aj-modelos" aria-labelledby="aj-t-modelos">
+      <h3 id="aj-t-modelos"><svg class="aj-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.4 4.9 5.4.8-3.9 3.8.9 5.4L12 14.4l-4.8 2.5.9-5.4-3.9-3.8 5.4-.8z"/></svg> Modelos por defecto</h3>
+      <p class="aj-ayuda">Lo mismo que el selector de cada IA en la barra del chat, más versiones anteriores y modelos por ID.</p>
+      <div class="aj-columnas">
+        <section class="aj-ia claude">
+          <h3><span class="aj-logo"><img src="/iconos/ias/claude.svg" alt="" width="20" height="20"></span> Claude</h3>
+          <p class="aj-paso">1. Elige el modelo</p>
+          <div class="tarjetas" id="claude-tarjetas"></div>
+          <details class="aj-mas"><summary>Versiones anteriores</summary><div class="tarjetas" id="claude-antiguos"></div></details>
+          <div id="claude-esfuerzo-bloque">
+            <p class="aj-paso">2. Elige el esfuerzo <span class="aj-ayuda">más esfuerzo = piensa más y responde mejor en tareas difíciles, pero tarda más y gasta más</span></p>
+            <div class="segmentos" id="claude-esfuerzo"></div>
+            <p class="aj-aviso" id="aj-reiniciar" hidden>⚠️ El servidor abierto es la versión anterior y no guardará el esfuerzo.
+              Usa «Detener Parley» en el menú de aplicaciones y vuelve a abrir «Parley».</p>
+          </div>
+          <input id="claude_modelo_otro" class="aj-otro" aria-label="ID de otro modelo de Claude" placeholder="¿Otro modelo? Escribe su ID (ej. claude-opus-5-5)">
+        </section>
+    
+        <section class="aj-ia gemini">
+          <h3><span class="aj-logo"><img src="/iconos/ias/gemini.svg" alt="" width="20" height="20"></span> Gemini <small>(Antigravity)</small></h3>
+          <p class="aj-paso">1. Elige el modelo</p>
+          <div class="tarjetas" id="gemini-tarjetas"></div>
+          <div id="gemini-nivel-bloque">
+            <p class="aj-paso">2. Elige el nivel <span class="aj-ayuda">igual que en Claude: más alto = más razonamiento, más lento</span></p>
+            <div class="segmentos" id="gemini-nivel"></div>
+          </div>
+          <input id="gemini_modelo_otro" class="aj-otro" aria-label="ID de otro modelo de Gemini" placeholder="¿Otro modelo? Escribe el ID que muestra «agy models»">
+        </section>
+    
+        <section class="aj-ia codex">
+          <h3><span class="aj-logo"><img src="/iconos/ias/codex.svg" alt="" width="20" height="20"></span> Codex <small>(ChatGPT)</small></h3>
+          <p class="aj-aviso" id="codex-sin-bin" hidden>No encuentro <code>codex</code> en el equipo. Instala Codex CLI y ejecuta <code>codex login</code> para usarlo aquí.</p>
+          <p class="aj-paso">1. Elige el modelo</p>
+          <div class="tarjetas" id="codex-tarjetas"></div>
+          <div id="codex-esfuerzo-bloque">
+            <p class="aj-paso">2. Elige el esfuerzo <span class="aj-ayuda">igual que en Claude: más esfuerzo = razona más en tareas difíciles, pero tarda más</span></p>
+            <div class="segmentos" id="codex-esfuerzo"></div>
+          </div>
+          <input id="codex_modelo_otro" class="aj-otro" aria-label="ID de otro modelo de Codex" placeholder="¿Otro modelo? Escribe su ID (ej. gpt-6.2-sol)">
+        </section>
+    
+        <section class="aj-ia deepseek">
+          <h3><span class="aj-logo"><img src="/iconos/ias/openrouter.svg" alt="" width="20" height="20"></span> OpenRouter free <small>(vía OmniRoute · solo texto)</small></h3>
+          <p class="aj-aviso aj-info-ds">Solo texto: opina y razona, pero no lee ni edita archivos. Tu conversación viaja a OpenRouter a través de OmniRoute; evítalo con código privado.</p>
+          <p class="aj-aviso" id="ds-sin-clave" hidden>OmniRoute no responde en <code>http://127.0.0.1:20128</code>. Arranca OmniRoute para usar OpenRouter free en el chat.</p>
+          <div id="deepseek-esfuerzo-bloque">
+            <p class="aj-paso">1. Razonamiento <span class="aj-ayuda">piensa paso a paso antes de responder (puedes bajarlo o desactivarlo)</span></p>
+            <div class="segmentos" id="deepseek-esfuerzo"></div>
+          </div>
+        </section>
+    
+        <section class="aj-ia aistudio">
+          <h3><span class="aj-logo"><img src="/iconos/ias/aistudio.svg" alt="" width="20" height="20"></span> Gemini AI Studio <small>(vía OmniRoute · solo texto)</small></h3>
+          <p class="aj-aviso aj-info-ds">Solo texto: opina y razona, pero no lee ni edita archivos. Usa cuota gratuita de Google AI Studio vía OmniRoute.</p>
+          <p class="aj-aviso" id="aistudio-sin-clave" hidden>Falta la API key gratuita de Google AI Studio en OmniRoute (<code>omniroute providers add gemini --credential-stdin</code>).</p>
+          <p class="aj-paso">1. Elige el modelo</p>
+          <div class="tarjetas" id="aistudio-tarjetas"></div>
+          <div id="aistudio-esfuerzo-bloque">
+            <p class="aj-paso">2. Razonamiento <span class="aj-ayuda">opcional: por defecto no se envía; si eliges uno, limita el pensamiento en modelos compatibles</span></p>
+            <div class="segmentos" id="aistudio-esfuerzo"></div>
+          </div>
+          <input id="aistudio_modelo_otro" class="aj-otro" aria-label="ID de otro modelo de Gemini AI Studio" placeholder="¿Otro modelo? Escribe su ID (ej. gemini/gemini-2.5-flash)">
+        </section>
       </div>
     </section>
 
@@ -269,7 +342,12 @@
   <div id="hist-barra">
     <select id="hist-proyecto" aria-label="Filtrar por proyecto" title="Ver solo un proyecto"></select>
     <button id="hist-importar" type="button" title="Elige el ZIP (o los ZIP conversations-000 y projects-000) de claude.ai → Ajustes → Privacidad → Exportar datos">⬇ Importar de claude.ai</button>
+    <button id="hist-exportar-todas" type="button" title="Descarga todas las conversaciones en un solo archivo">⬇ Exportar todas</button>
     <input type="file" id="hist-zip" accept=".zip,.json" multiple hidden>
+  </div>
+  <div class="hist-combinar-barra">
+    <button id="hist-combinar" type="button" disabled>Combinar seleccionados (0)</button>
+    <small>Se crea un chat nuevo en el orden de selección. Los originales se conservan.</small>
   </div>
   <div id="hist-lista"></div>
 </div>
@@ -300,7 +378,38 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
           </button>
           <input type="file" id="archivo" multiple hidden>
-          <select id="quien" aria-label="Quién responde" title="Quién responde">
+          <div class="dictar-grupo">
+            <button id="dictar" type="button" title="Dictar por micrófono" aria-label="Dictar por micrófono" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+            </button>
+            <button id="dictar-menu-btn" type="button" title="Elegir micrófono" aria-label="Elegir micrófono" aria-expanded="false" aria-controls="dictar-popover">▾</button>
+            <div id="dictar-popover" class="dictar-popover" role="dialog" aria-label="Selector de micrófono" hidden>
+              <label class="dictar-label" for="microfono-select">Micrófono</label>
+              <select id="microfono-select" aria-label="Micrófono"></select>
+              <div class="dictar-popover-pie">
+                <button id="microfono-refrescar" type="button">Actualizar</button>
+                <span id="dictar-estado" class="dictar-estado" aria-live="polite"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="compositor-der">
+          <button id="parar" type="button" title="Cortar a la IA que está respondiendo (y que no hable la siguiente)" hidden>⏹ Parar</button>
+          <button id="enviar" class="solo-icono" type="button" title="Enviar (Enter)" aria-label="Enviar"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg></button>
+        </div>
+      </div>
+    </div>
+    <div id="barra-modelos" class="compositor-barra">
+      <div class="compositor-controles-izq">
+        <div class="quien-menu">
+          <button id="quien-pastilla" class="pastilla-control pastilla-ias" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="quien-popover" title="Quién responde y cómo trabajan">
+            <span id="quien-logos" class="mini-logos" aria-hidden="true"></span>
+            <span id="quien-pastilla-txt">Elegir IAs</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <div id="quien-popover" class="quien-popover" role="dialog" aria-label="Quién responde y modo de trabajo" hidden>
+            <span class="quien-etiqueta">Quién responde</span>
+            <select id="quien" aria-label="Quién responde" title="Quién responde">
             <option value="" hidden selected>Ninguna IA elegida</option>
             <option value="todos" hidden>Responden los tres</option>
             <option value="ambos">Responden los dos</option>
@@ -310,47 +419,117 @@
             <option value="deepseek" hidden>Solo OpenRouter free</option>
             <option value="aistudio" hidden>Solo Gemini AI Studio</option>
             <option value="seleccion" hidden>Equipo elegido</option>
-          </select>
-          <div id="quien-chips" class="quien-chips" role="group" aria-label="Quién trabaja en esta ronda (pulsa para activar o quitar)"></div>
-          <select id="modo" aria-label="Modo de trabajo" title="Modo de trabajo: cómo se reparten el trabajo las IAs">
-            <option value="libre">Modo libre</option>
-            <option value="revisar">Ejecutar y revisar</option>
-            <option value="consejo">Consejo (nadie edita)</option>
-          </select>
-          <button id="debatir" type="button" title="Que cada uno opine sobre lo que dijo el otro">Que conversen entre ellos</button>
-          <p id="equipo-resumen" class="equipo-resumen" aria-live="polite"></p>
+            </select>
+            <div id="quien-chips" class="quien-chips" role="group" aria-label="Quién trabaja en esta ronda (pulsa para activar o quitar)"></div>
+            <label class="quien-etiqueta" for="modo">Modo de trabajo</label>
+            <select id="modo" aria-label="Modo de trabajo" title="Modo de trabajo: cómo se reparten el trabajo las IAs">
+              <option value="libre">Modo libre</option>
+              <option value="revisar">Ejecutar y revisar</option>
+              <option value="consejo">Consejo (nadie edita)</option>
+            </select>
+            <button id="debatir" type="button" title="Que cada uno opine sobre lo que dijo el otro">Que conversen entre ellos</button>
+            <p id="equipo-resumen" class="equipo-resumen" aria-live="polite"></p>
+          </div>
         </div>
-        <div class="compositor-der">
-          <button id="parar" type="button" title="Cortar a la IA que está respondiendo (y que no hable la siguiente)" hidden>⏹ Parar</button>
-          <button id="enviar" type="button">Enviar</button>
+      <button class="modelo-rapido pastilla-control" type="button" data-ia="claude" title="Cambiar el modelo de Claude"><img src="/iconos/ias/claude.svg" alt="" width="14" height="14"><span id="mr-claude">por defecto</span> <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>
+      <button class="modelo-rapido pastilla-control" type="button" data-ia="gemini" title="Cambiar el modelo de Gemini"><img src="/iconos/ias/gemini.svg" alt="" width="14" height="14"><span id="mr-gemini">por defecto</span><span id="mr-gemini-plan" hidden> 🔒</span> <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>
+      <button class="modelo-rapido pastilla-control" type="button" data-ia="codex" title="Cambiar el modelo de Codex"><img src="/iconos/ias/codex.svg" alt="" width="14" height="14"><span id="mr-codex">Codex · por defecto</span> <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>
+      <button class="modelo-rapido pastilla-control" type="button" data-ia="deepseek" title="Ajustar razonamiento de OpenRouter free"><img src="/iconos/ias/openrouter.svg" alt="" width="14" height="14"><span id="mr-deepseek">OpenRouter free</span> <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>
+      <button class="modelo-rapido pastilla-control" type="button" data-ia="aistudio" title="Cambiar modelo de Gemini AI Studio"><img src="/iconos/ias/aistudio.svg" alt="" width="14" height="14"><span id="mr-aistudio">AI Studio</span> <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>
+      </div>
+      <div class="compositor-controles-der">
+        <div class="skills-menu">
+          <button id="skills-pastilla" class="pastilla-control pastilla-skills" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="skills-popover" title="Skills activas en esta conversación">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+            <span id="skills-pastilla-txt">Skills</span>
+          </button>
+          <section id="skills-popover" class="skills-popover" role="dialog" aria-label="Skills activas y carpetas" hidden>
+            <div class="sk-cab">
+              <div>
+                <h2>Skills</h2>
+                <p id="skills-pop-sub">Se aplican a cada mensaje de esta conversación</p>
+              </div>
+              <span id="skills-conteo" class="sk-conteo">0 de 8</span>
+            </div>
+            <div class="sk-buscar">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input id="skills-buscar" type="search" autocomplete="off" aria-label="Buscar skill o carpeta" placeholder="Buscar skill o carpeta…">
+            </div>
+            <div id="skills-fijas-barra" class="skills-fijas-barra" aria-label="Skills activas (clic para quitar)" hidden></div>
+            <div id="skills-carpetas-tabs" class="sk-carpetas" role="group" aria-label="Filtrar por carpeta" hidden></div>
+            <div id="skills-lista" class="sk-lista"></div>
+            <p id="skills-pop-error" class="sk-error" role="alert" hidden></p>
+            <div class="sk-pie">
+              <span>Escribe <kbd>/</kbd> en el chat para invocar al vuelo</span>
+              <button id="skills-ir-carpetas" type="button">Carpetas →</button>
+            </div>
+          </section>
+        </div>
+        <div class="permisos-menu">
+          <button id="permisos-pastilla" class="pastilla-control pastilla-permisos" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="permisos-popover" title="Permisos de esta sesión">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/></svg>
+            <span>Permisos</span>
+          </button>
+          <section id="permisos-popover" class="permisos-popover" role="dialog" aria-labelledby="pp-titulo" hidden>
+            <div class="pp-cab">
+              <div>
+                <h2 id="pp-titulo">Permisos de esta sesión</h2>
+                <p>Al reiniciar Parley vuelven a los valores seguros</p>
+              </div>
+              <span id="pp-nivel" class="pp-nivel">Estándar</span>
+            </div>
+            <div class="pp-grupo" id="pp-normales"></div>
+            <div class="pp-grupo pp-peligro">
+              <span class="pp-grupo-titulo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>Acciones sin aislamiento</span>
+              <div id="pp-peligrosos"></div>
+            </div>
+            <p id="pp-aviso" class="pp-aviso" role="status" aria-live="polite" hidden></p>
+            <div class="pp-resumen" id="pp-resumen-bloque" hidden>
+              <span class="pp-grupo-titulo">Qué puede hacer cada IA ahora</span>
+              <div id="pp-resumen" class="pp-resumen-lista"></div>
+            </div>
+            <button id="pp-ir-ajustes" class="pp-mas" type="button">Detalle y aislamiento en Ajustes →</button>
+          </section>
         </div>
       </div>
     </div>
-    <div id="barra-modelos">
-      <button class="modelo-rapido" type="button" data-ia="claude" title="Cambiar el modelo de Claude"><span class="mr-punto claude"></span>Claude · <span id="mr-claude">por defecto</span> ▾</button>
-      <button class="modelo-rapido" type="button" data-ia="gemini" title="Cambiar el modelo de Gemini"><span class="mr-punto gemini"></span>Gemini · <span id="mr-gemini">por defecto</span><span id="mr-gemini-plan" hidden> 🔒</span> ▾</button>
-      <button class="modelo-rapido" type="button" data-ia="codex" title="Cambiar el modelo de Codex"><span class="mr-punto codex"></span><span id="mr-codex">Codex · por defecto</span> ▾</button>
-      <button class="modelo-rapido" type="button" data-ia="deepseek" title="Ajustar razonamiento de OpenRouter free"><span class="mr-punto deepseek"></span><span id="mr-deepseek">OpenRouter free</span> ▾</button>
-      <button class="modelo-rapido" type="button" data-ia="aistudio" title="Cambiar modelo de Gemini AI Studio"><span class="mr-punto aistudio"></span><span id="mr-aistudio">AI Studio</span> ▾</button>
-      <span id="skills-fijas-barra" class="skills-fijas-barra" aria-label="Skills fijas (clic para quitar)" hidden></span>
-      <span class="pista"><kbd>/</kbd> skills y acciones</span>
-    </div>
   </div>
 </footer>
+</div>
+</div>
 
 <aside id="panel-doc" hidden aria-label="Documento">
-  <div id="doc-asa" title="Arrastra para cambiar el ancho"></div>
+  <div id="doc-asa" aria-hidden="true" title="Arrastra para cambiar el ancho"></div>
   <div class="doc-cab">
-    <div class="doc-titulos"><strong id="doc-titulo"></strong><span id="doc-estado"></span></div>
-    <a id="doc-descargar" class="doc-btn" title="Descargar">⬇</a>
-    <button id="doc-cerrar" class="doc-btn" type="button" title="Cerrar (Esc)">✕</button>
+    <div class="doc-cab-izq">
+      <span id="doc-icono" class="doc-ico" aria-hidden="true"></span>
+      <div class="doc-titulos">
+        <strong id="doc-titulo"></strong>
+        <span id="doc-estado"></span>
+      </div>
+    </div>
+    <div class="doc-acciones">
+      <button id="doc-copiar" class="doc-btn" type="button" title="Copiar contenido" aria-label="Copiar contenido" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+      <a id="doc-descargar" class="doc-btn" title="Descargar" aria-label="Descargar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></a>
+      <button id="doc-cerrar" class="doc-btn" type="button" title="Cerrar (Esc)" aria-label="Cerrar panel de documento"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+    </div>
   </div>
-  <div class="doc-pestanas">
-    <button type="button" data-doc-vista="previa" class="activa">Vista previa</button>
-    <button type="button" data-doc-vista="texto">Texto</button>
-    <button type="button" data-doc-vista="cambios">Cambios</button>
+  <div class="doc-barra-vistas">
+    <div class="doc-pestanas" role="tablist" aria-label="Modo del documento">
+      <button type="button" role="tab" aria-selected="true" data-doc-vista="previa" class="activa">Vista previa</button>
+      <button type="button" role="tab" aria-selected="false" data-doc-vista="texto">Texto</button>
+      <button type="button" role="tab" aria-selected="false" data-doc-vista="cambios">Cambios</button>
+    </div>
+    <div id="doc-deltas" class="doc-deltas" hidden></div>
   </div>
   <div id="doc-cuerpo"></div>
+  <div id="doc-pie" class="doc-pie">
+    <span id="doc-pie-meta" class="doc-pie-meta"></span>
+    <div class="doc-pie-acciones">
+      <button id="doc-pie-copiar" class="doc-pie-sec" type="button" hidden>Copiar</button>
+      <a id="doc-pie-descargar" class="doc-pie-pri">Descargar</a>
+    </div>
+  </div>
 </aside>
 <script src="/panel-documentos.js"></script>
 <script src="/i18n.js"></script>
@@ -359,5 +538,8 @@
 <script src="/apariencia.js"></script>
 <script src="/skills-fijas.js"></script>
 <script src="/quien-chips.js"></script>
+<script src="/skills-carpetas.js"></script>
+<script src="/microfono.js"></script>
+<script src="/pwa.js" defer></script>
 </body>
 </html>

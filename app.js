@@ -35,7 +35,9 @@ const chat = $("chat"), texto = $("texto");
 // y la manda en cada petición; se recuerda en sessionStorage (por ventana) para que recargar no la pierda.
 let CONV = null;
 function fijarConv(id) {
+  const cambio = CONV !== (id || null);
   CONV = id || null;
+  if (cambio) document.dispatchEvent(new CustomEvent("parley:conv", { detail: { skills: [] } }));
   try { CONV ? sessionStorage.setItem("conv", CONV) : sessionStorage.removeItem("conv"); } catch {}
 }
 let pendientes = [];   // adjuntos subidos que aún no se enviaron: [{nombre, imagen}]
@@ -123,6 +125,10 @@ function mostrarToast(mensaje, tipo = "aviso", duracion = 4500, accion = null) {
   return cerrar;
 }
 let SKILLS = [];       // [{nombre, descripcion}] que manda el servidor
+let SKILLS_CARPETAS = {};
+document.addEventListener("parley:skills-carpetas", e => {
+  SKILLS_CARPETAS = (e.detail && typeof e.detail === "object" && !Array.isArray(e.detail)) ? e.detail : {};
+});
 
 // ---------- markdown sencillo (escapa el HTML antes de formatear) ----------
 const esc = s => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -259,12 +265,15 @@ function burbuja(autor, contenido = "", { modelo = "", chips = [], imagenes = []
     dur.title = txt ? `Duración de esta respuesta: ${txt}` : "";
   };
   ponerDuracion(segundos);
-  let raw = contenido;
+  let raw = contenido, acciones = null;
   if (esIA) {
+    acciones = document.createElement("div"); acciones.className = "msg-acciones";
     const copiar = document.createElement("button");
-    copiar.className = "copiar"; copiar.title = "Copiar mensaje"; copiar.textContent = "Copiar";
+    copiar.className = "msg-accion-btn copiar-msg"; copiar.type = "button";
+    copiar.title = copiar.dataset.titulo = "Copiar mensaje"; copiar.setAttribute("aria-label", "Copiar mensaje");
+    copiar.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>';
     copiar.onclick = () => copiarTexto(raw, copiar);
-    cab.append(copiar);
+    acciones.append(copiar);
   }
   const ch = document.createElement("div"); ch.className = "chips";
   let rz = null, rzCuerpo = null, rzMeta = null, rawRazon = "", razonPensando = false;
@@ -279,7 +288,7 @@ function burbuja(autor, contenido = "", { modelo = "", chips = [], imagenes = []
   const c = document.createElement("div"); c.className = "contenido" + (esIA ? " md" : "");
   const im = document.createElement("div"); im.className = "imagenes";
   const docs = document.createElement("div"); docs.className = "documentos"; docs.hidden = true;
-  div.append(cab, ch, ...(rz ? [rz] : []), c, im, docs);
+  div.append(cab, ch, ...(rz ? [rz] : []), c, im, docs, ...(acciones ? [acciones] : []));
   let rafId = null, sucioTexto = false, sucioRazon = false;
   const pintarRazon = () => {
     if (!rz) return;
@@ -575,12 +584,13 @@ document.addEventListener("keydown", e => {
   const b = abierta && abierta.querySelectorAll(".enc-opciones .opcion:not(.otra):not(.omitir)")[+e.key - 1];
   if (b) { e.preventDefault(); b.click(); }
 });
-const hayDialogo = () => !panelHist.hidden || !panel.hidden || !paleta.hidden || !$("cuotas").hidden;
+const hayDialogo = () => (!panelHist.hidden && !historialEsLateral()) || !panel.hidden || !paleta.hidden || !$("cuotas").hidden;
 
 async function copiarTexto(t, boton) {
   try { await navigator.clipboard.writeText(t); } catch { return; }
-  const antes = boton.textContent; boton.textContent = "✓ Copiado"; boton.classList.add("hecho");
-  setTimeout(() => { boton.textContent = antes; boton.classList.remove("hecho"); }, 1400);
+  const antes = boton.innerHTML; boton.classList.add("hecho");
+  if (boton.querySelector("svg")) boton.title = "✓ Copiado"; else boton.textContent = "✓ Copiado";
+  setTimeout(() => { boton.innerHTML = antes; boton.title = boton.dataset.titulo || boton.title; boton.classList.remove("hecho"); }, 1400);
 }
 chat.addEventListener("click", e => {
   const b = e.target.closest(".copiar-codigo");
@@ -686,6 +696,9 @@ function pintarTiempos() {
       : `${NOMBRES_IA[ia]}: tiempo acumulado respondiendo en esta conversación (${fmtSeg(total)})`;
   }
   actualizarVisibilidadUsosExtras();
+  if (typeof cuotasPanel !== "undefined" && cuotasPanel && !cuotasPanel.hidden) {
+    pintarResumenCuotas(ULTIMAS_CUOTAS || {});
+  }
 }
 
 function reiniciarTiempos(obj = null, historial = null) {
@@ -735,7 +748,7 @@ function pintarBarraRonda({ ias = [], actual = -1, hechos = new Set(), inicioTur
   est.title = estadoTip || "";
 }
 
-// Botón ↻: solo aparece en la última burbuja de IA si empieza por ⚠️ y no hay una ronda en marcha.
+// Botón ↻: reintenta errores o regenera la última respuesta normal si no hay ronda en marcha.
 function actualizarReintentos() {
   chat.querySelectorAll(".msg .reintentar").forEach(b => b.remove());
   if ($("enviar").disabled || !CONV) return;
@@ -743,29 +756,33 @@ function actualizarReintentos() {
   const ultima = msgs[msgs.length - 1];
   if (!ultima || ultima.classList.contains("escribiendo")) return;
   const ia = ultima.dataset.ia;
-  if (!ia || ultima.dataset.esError !== "1") return;
+  if (!ia) return;
+  const esError = ultima.dataset.esError === "1";
+  if (!esError && ultima.querySelector(".avatar")?.dataset.rol) return;   // regenerar: solo respuestas normales
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "reintentar";
-  btn.textContent = "↻ " + (window.t ? window.t("Reintentar (puede consumir cuota)") : "Reintentar (puede consumir cuota)");
-  btn.title = window.t ? window.t("Hace una llamada nueva que puede consumir tokens o cuota. Sustituye este error.")
-    : "Hace una llamada nueva que puede consumir tokens o cuota. Sustituye este error.";
-  btn.onclick = () => reintentarUltimo(ultima, ia);
-  const cab = ultima.querySelector(".cabecera-msg");
+  const etiqueta = esError ? "Reintentar (puede consumir cuota)" : "Regenerar (puede consumir cuota)";
+  btn.textContent = "↻ " + (window.t ? window.t(etiqueta) : etiqueta);
+  const aviso = esError ? "Hace una llamada nueva que puede consumir tokens o cuota. Sustituye este error."
+    : "Hace una llamada nueva que puede consumir tokens o cuota. Sustituye esta respuesta.";
+  btn.title = window.t ? window.t(aviso) : aviso;
+  btn.onclick = () => reintentarUltimo(ultima, ia, !esError);
+  const cab = ultima.querySelector(".msg-acciones") || ultima.querySelector(".cabecera-msg");
   (cab || ultima).append(btn);
 }
 
-async function reintentarUltimo(div, ia) {
+async function reintentarUltimo(div, ia, regenerar = false) {
   if ($("enviar").disabled || !CONV) return;
   const convId = CONV;
   bloquear(true);
   try {
     try {
-      if (!await postRondaConConsentimiento({ ias: [ia], conv: convId, reintentar: true })) return;
+      if (!await postRondaConConsentimiento({ ias: [ia], conv: convId, reintentar: true, regenerar })) return;
     } catch (e) {
       burbuja("Sistema", "⚠️ " + (e.status === 409
         ? "Ya hay una ronda en marcha en esta conversación. Espera a que termine o pulsa ⏹ Parar."
-        : "No se pudo reintentar: " + e.message));
+        : (regenerar ? "No se pudo regenerar: " : "No se pudo reintentar: ") + e.message));
       return;
     }
     const seg = Number(div.dataset.segundos);
@@ -1498,13 +1515,33 @@ function tokenEnCursor() {
   return m ? { inicio: fin - m[2].length - 1, fin, q: m[2].toLowerCase() } : null;
 }
 
+function carpetaDeSkill(nombre) {
+  for (const [carpeta, lista] of Object.entries(SKILLS_CARPETAS || {})) {
+    if (Array.isArray(lista) && lista.includes(nombre)) return carpeta;
+  }
+  return "";
+}
+
 function filtrarPaleta() {
   token = tokenEnCursor();
   if (!token) return cerrarPaleta();
   const q = token.q, tiene = s => (s || "").toLowerCase().includes(q);
   const empieza = s => s.toLowerCase().split(":").pop().startsWith(q);
   const porNombre = SKILLS.filter(s => tiene(s.nombre)).sort((a, b) => empieza(b.nombre) - empieza(a.nombre));
-  const porDesc = q ? SKILLS.filter(s => !tiene(s.nombre) && tiene(s.descripcion)) : [];
+  const porCarpeta = q ? SKILLS.filter(s => !tiene(s.nombre) && tiene(carpetaDeSkill(s.nombre))) : [];
+  const porDesc = q ? SKILLS.filter(s => !tiene(s.nombre) && !tiene(carpetaDeSkill(s.nombre)) && tiene(s.descripcion)) : [];
+  let skillsCoincidentes = [...porNombre, ...porCarpeta, ...porDesc].map(s => ({
+    tipo: "skill", icono: "🧩", nombre: s.nombre, desc: s.descripcion, origen: s.origen, carpeta: carpetaDeSkill(s.nombre),
+  }));
+  if (skillsCoincidentes.some(s => s.carpeta)) {
+    const ordenCarpetas = Object.keys(SKILLS_CARPETAS || {});
+    const ordenadas = [];
+    for (const c of ordenCarpetas) {
+      ordenadas.push(...skillsCoincidentes.filter(s => s.carpeta === c));
+    }
+    ordenadas.push(...skillsCoincidentes.filter(s => !s.carpeta));
+    skillsCoincidentes = ordenadas;
+  }
   // Las acciones solo tienen sentido si el "/" está al inicio del mensaje.
   const acciones = texto.value.slice(0, token.inicio).trim() ? []
     : ACCIONES
@@ -1512,7 +1549,7 @@ function filtrarPaleta() {
       .map(a => ({ ...a, nombre: typeof a.nombre === "function" ? a.nombre() : a.nombre, desc: typeof a.desc === "function" ? a.desc() : a.desc }))
       .filter(a => tiene(a.nombre));
   opciones = [
-    ...[...porNombre, ...porDesc].map(s => ({ tipo: "skill", icono: "🧩", nombre: s.nombre, desc: s.descripcion, origen: s.origen })),
+    ...skillsCoincidentes,
     ...acciones.map(a => ({ ...a, tipo: "accion" })),
   ];
   sel = 0; pintarPaleta();
@@ -1523,11 +1560,21 @@ function pintarPaleta() {
   if (!opciones.length) { paleta.innerHTML = '<div class="vacio">Ninguna skill coincide</div>'; info.hidden = true; return; }
   let grupo = "";
   const conHerramientas = codexActivo ? "Claude, Gemini y Codex" : "Claude y Gemini";
+  const hayCarpetas = opciones.some(x => x.tipo === "skill" && x.carpeta);
   opciones.forEach((o, i) => {
-    if (o.tipo !== grupo) {
-      grupo = o.tipo;
+    const clave = o.tipo === "accion" ? "accion" : (o.carpeta ? "carpeta:" + o.carpeta : "skill");
+    if (clave !== grupo) {
+      grupo = clave;
       const t = document.createElement("div"); t.className = "grupo";
-      t.textContent = grupo === "accion" ? "Acciones" : `Skills · ${conHerramientas} (${opciones.filter(x => x.tipo === "skill").length})`;
+      if (clave === "accion") {
+        t.textContent = "Acciones";
+      } else if (o.carpeta) {
+        const total = opciones.filter(x => x.tipo === "skill" && x.carpeta === o.carpeta).length;
+        t.textContent = `📁 ${o.carpeta} (${total})`;
+      } else {
+        const total = opciones.filter(x => x.tipo === "skill" && !x.carpeta).length;
+        t.textContent = hayCarpetas ? `Sin carpeta · ${conHerramientas} (${total})` : `Skills · ${conHerramientas} (${total})`;
+      }
       paleta.append(t);
     }
     const d = document.createElement("div");
@@ -1550,7 +1597,7 @@ function mostrarInfo() {
   info.append(p);
   if (o.tipo === "skill") {
     const pie = document.createElement("div"); pie.className = "pie-info";
-    pie.textContent = `${codexActivo ? "Claude · Gemini · Codex" : "Claude · Gemini"}  —  skill ${o.origen === "plugin" ? "de plugin" : "personal"}`;
+    pie.textContent = `${codexActivo ? "Claude · Gemini · Codex" : "Claude · Gemini"}  —  skill ${o.origen === "plugin" ? "de plugin" : "personal"}${o.carpeta ? ` · 📁 ${o.carpeta}` : ""}`;
     info.append(pie);
   }
   info.hidden = false;
@@ -1662,6 +1709,25 @@ $("reiniciar").onclick = () => {
 // ---------- historial de conversaciones (/resume) ----------
 const panelHist = $("panel-historial");
 let CONVERSACIONES = [];
+const chatsSeleccionados = new Set();
+const historialEsLateral = () => matchMedia("(min-width: 1000px)").matches;
+function actualizarSeleccionChats() {
+  const b = $("hist-combinar");
+  b.disabled = chatsSeleccionados.size < 2;
+  b.textContent = `Combinar seleccionados (${chatsSeleccionados.size})`;
+}
+$("hist-combinar").onclick = async () => {
+  const b = $("hist-combinar"); b.disabled = true;
+  try {
+    const d = await post("/combinar-conversaciones", { ids: [...chatsSeleccionados] });
+    chatsSeleccionados.clear();
+    await abrirConversacion(d.conv);
+    await abrirHistorial();
+    if (!historialEsLateral()) cerrarHistorial(true);
+    mostrarToast("Chat combinado creado. Los originales se conservan.", "info", 5000);
+  } catch (e) { alert("No se pudo combinar: " + e.message); }
+  finally { actualizarSeleccionChats(); }
+};
 function cuando(ts) {
   const d = new Date(ts * 1000), hoy = new Date();
   const hora = d.toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
@@ -1734,6 +1800,47 @@ async function exportarConversacion(c, formato) {
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   } catch (e) { alert("No se pudo exportar: " + e.message); }
 }
+async function exportarTodas(formato) {
+  const btn = $("hist-exportar-todas");
+  if (btn) btn.disabled = true;
+  try {
+    const d = await post("/exportar-todas", { formato });
+    const url = URL.createObjectURL(new Blob([d.contenido], { type: formato === "json" ? "application/json" : "text/markdown" }));
+    const a = document.createElement("a"); a.href = url; a.download = d.nombre;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    mostrarToast(`Exportadas ${d.total} conversaciones.`, "info", 4000);
+  } catch (e) { alert("No se pudo exportar: " + e.message); }
+  finally { if (btn) btn.disabled = false; }
+}
+function elegirFormatoTodas() {
+  const btn = $("hist-exportar-todas");
+  if (!btn || btn.disabled) return;
+  const sel = document.createElement("select");
+  sel.id = "hist-exportar-todas-formato";
+  sel.className = "hist-elegir";
+  sel.setAttribute("aria-label", "Formato para exportar todas las conversaciones");
+  [["\u0000", "Descargar todas como…"], ["md", "Markdown (.md)"], ["json", "JSON (.json)"]].forEach(([v, t]) => {
+    const o = document.createElement("option"); o.value = v; o.textContent = t; sel.append(o);
+  });
+  let hecho = false;
+  const restaurar = (enfocar = false) => {
+    if (hecho) return;
+    hecho = true;
+    if (sel.isConnected) sel.replaceWith(btn);
+    if (enfocar) btn.focus();
+  };
+  sel.onkeydown = e => { if (e.key === "Escape") { e.stopPropagation(); restaurar(true); } };
+  sel.onchange = async () => {
+    const formato = sel.value;
+    restaurar(false);
+    if (formato !== "\u0000") await exportarTodas(formato);
+  };
+  sel.onblur = () => setTimeout(() => restaurar(false), 150);
+  btn.replaceWith(sel);
+  sel.focus();
+}
+$("hist-exportar-todas")?.addEventListener("click", elegirFormatoTodas);
 function elegirFormato(c, fila) {
   const sel = document.createElement("select"); sel.className = "hist-elegir";
   [["\u0000", "Descargar como…"], ["md", "Markdown (.md)"], ["json", "JSON (.json)"]].forEach(([v, t]) => {
@@ -1780,6 +1887,7 @@ function pintarHistorial() {
   const q = $("hist-buscar").value.trim().toLowerCase(), lista = $("hist-lista");
   const vistas = CONVERSACIONES.filter(c => c.titulo.toLowerCase().includes(q) &&
     (!FILTRO || (FILTRO === SIN ? !c.proyecto : c.proyecto === FILTRO)));
+  actualizarSeleccionChats();
   lista.innerHTML = "";
   if (!vistas.length) {
     lista.innerHTML = `<div class="hist-vacio">${CONVERSACIONES.length ? "Ninguna coincide." : "Aún no hay conversaciones guardadas. Se guardan solas desde tu próximo mensaje."}</div>`;
@@ -1791,6 +1899,16 @@ function pintarHistorial() {
     f.innerHTML = '<div class="hist-info"><div class="hist-titulo"></div><div class="hist-meta"></div></div>' +
       '<button class="hist-renombrar" title="Cambiar el nombre">✏️</button><button class="hist-exportar" title="Descargar esta conversación">⬇</button>' +
       '<button class="hist-llevar" title="Llevar este contexto a otra IA (chat nuevo)">↪</button><button class="hist-mover" title="Mover a un proyecto">📁</button><button class="hist-borrar" title="Borrar esta conversación">🗑</button>';
+    const elegir = document.createElement("input");
+    elegir.type = "checkbox"; elegir.className = "hist-seleccionar";
+    elegir.setAttribute("aria-label", `Seleccionar ${c.titulo} para combinar`);
+    elegir.checked = chatsSeleccionados.has(c.id);
+    elegir.disabled = !!c.respondiendo;
+    elegir.onchange = () => {
+      if (elegir.checked) chatsSeleccionados.add(c.id); else chatsSeleccionados.delete(c.id);
+      actualizarSeleccionChats();
+    };
+    f.prepend(elegir);
     f.querySelector(".hist-titulo").textContent = c.titulo;
     if (c.proyecto && !FILTRO) {
       const etiqueta = document.createElement("span"); etiqueta.className = "hist-etiqueta"; etiqueta.textContent = c.proyecto;
@@ -1801,15 +1919,25 @@ function pintarHistorial() {
     f.querySelector(".hist-exportar").onclick = e => { e.stopPropagation(); elegirFormato(c, f); };
     f.querySelector(".hist-llevar").onclick = e => { e.stopPropagation(); elegirIADestino(c, f); };
     f.querySelector(".hist-meta").textContent = `${cuando(c.actualizada)} · ${c.mensajes} mensaje${c.mensajes === 1 ? "" : "s"}` + (actual ? " · en esta ventana" : "") + (c.respondiendo ? " · respondiendo…" : "");
-    f.querySelector(".hist-info").onclick = () => reanudar(c);
+    const info = f.querySelector(".hist-info");
+    info.tabIndex = 0; info.setAttribute("role", "button");
+    info.onclick = () => reanudar(c);
+    info.onkeydown = e => {
+      if (e.target === info && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); reanudar(c); }
+    };
     f.querySelector(".hist-borrar").onclick = e => { e.stopPropagation(); borrarConversacion(c); };
     lista.append(f);
   });
 }
 let focoAntesDialogo = null;
 function actualizarInertDialogos() {
-  const modalAbierto = !panelHist.hidden || !panel.hidden;
-  [document.querySelector("header"), $("banner-actualizacion"), chat, $("barra-ronda"), document.querySelector("footer"), $("panel-doc"), $("cuotas")]
+  const lateral = historialEsLateral();
+  const modalAbierto = (!panelHist.hidden && !lateral) || !panel.hidden;
+  document.body.classList.toggle("historial-lateral", !panelHist.hidden && lateral);
+  panelHist.setAttribute("role", lateral ? "complementary" : "dialog");
+  if (lateral) panelHist.removeAttribute("aria-modal"); else panelHist.setAttribute("aria-modal", "true");
+  panelHist.inert = !panel.hidden;
+  [$("barra-lateral"), document.querySelector("header"), $("banner-actualizacion"), chat, $("barra-ronda"), document.querySelector("footer"), $("panel-doc"), $("cuotas")]
     .forEach(el => { if (el) el.inert = modalAbierto; });
 }
 function devolverFocoDialogo(forzarTexto = false) {
@@ -1819,6 +1947,7 @@ function devolverFocoDialogo(forzarTexto = false) {
   else texto.focus();
 }
 async function abrirHistorial() {
+  if (typeof cuotasPanel !== "undefined" && cuotasPanel && !cuotasPanel.hidden && !historialEsLateral()) alternarCuotas(false);
   if (panelHist.hidden && panel.hidden) focoAntesDialogo = document.activeElement;
   panel.hidden = true;
   cerrarPaleta();
@@ -1829,6 +1958,7 @@ async function abrirHistorial() {
   $("hist-lista").innerHTML = '<div class="hist-vacio">Cargando…</div>';
   try {
     CONVERSACIONES = (await (await fetch("/conversaciones", { headers: CLAVE })).json()).conversaciones || [];
+    for (const id of chatsSeleccionados) if (!CONVERSACIONES.some(c => c.id === id)) chatsSeleccionados.delete(id);
     pintarFiltro(); pintarHistorial();
     if (!panelHist.hidden) $("hist-buscar").focus();
   } catch (e) { $("hist-lista").innerHTML = '<div class="hist-vacio">No pude leer el historial. ¿Reiniciaste el servidor?</div>'; }
@@ -1844,6 +1974,7 @@ async function abrirConversacion(id) {
   const d = await post("/reanudar", { id });
   if (rondaCtrl) rondaCtrl.abort();
   fijarConv(d.conv);
+  document.dispatchEvent(new CustomEvent("parley:conv", { detail: { skills: d.skills_fijas || [] } }));
   window.cerrarPanelDocumentos?.(); chat.innerHTML = ""; d.historial.forEach(m => burbuja(m.autor, m.texto, m)); actualizarEncuestas();
   reiniciarTiempos(d.tiempos, d.historial);
   chat.scrollTop = chat.scrollHeight;
@@ -1860,8 +1991,12 @@ async function abrirConversacion(id) {
   }
 }
 async function reanudar(c) {
-  if (c.id === CONV) return cerrarHistorial(true);
-  try { await abrirConversacion(c.id); cerrarHistorial(true); }
+  if (typeof cuotasPanel !== "undefined" && cuotasPanel && !cuotasPanel.hidden) alternarCuotas(false);
+  if (c.id === CONV) { if (!historialEsLateral()) cerrarHistorial(true); return; }
+  try {
+    await abrirConversacion(c.id);
+    if (historialEsLateral()) { pintarHistorial(); texto.focus(); } else cerrarHistorial(true);
+  }
   catch (e) { alert("No se pudo reanudar: " + e.message); }
 }
 async function borrarConversacion(c) {
@@ -1869,10 +2004,69 @@ async function borrarConversacion(c) {
   try {
     await post("/borrar-conversacion", { id: c.id });
     if (c.id === CONV) { fijarConv(null); chat.innerHTML = ""; reiniciarTiempos(); pintarBienvenidaChat(); }
+    chatsSeleccionados.delete(c.id);
     CONVERSACIONES = CONVERSACIONES.filter(x => x.id !== c.id); pintarHistorial();
   } catch (e) { alert("No se pudo borrar: " + e.message); }
 }
-$("historial-btn").onclick = abrirHistorial;
+matchMedia("(min-width: 1000px)").addEventListener("change", actualizarInertDialogos);
+// ---------- barra lateral (pantalla 01): atajos que reutilizan los botones y el historial existentes ----------
+const barraLateral = $("barra-lateral"), fondoBarra = $("barra-lateral-fondo");
+const barraEsCajon = () => matchMedia("(max-width: 900px)").matches;
+function ponerBarra(abierta, recordar = true) {
+  barraLateral.classList.toggle("colapsada", !abierta);
+  fondoBarra.classList.toggle("abierta", abierta && barraEsCajon());
+  $("bl-abrir").hidden = abierta;
+  if (recordar && !barraEsCajon()) try { localStorage.setItem("barra-lateral", abierta ? "1" : "0"); } catch {}
+}
+function pintarRecientes() {
+  const caja = $("bl-recientes"); caja.innerHTML = "";
+  CONVERSACIONES.slice(0, 8).forEach(c => {
+    const b = document.createElement("button"); b.type = "button"; b.className = "bl-item bl-item-conv";
+    const actual = c.id === CONV; if (actual) b.classList.add("activo");
+    if (actual) { const i = document.createElement("span"); i.className = "bl-indicador"; b.append(i); }
+    const t = document.createElement("span"); t.className = "bl-texto"; t.textContent = c.titulo; t.title = c.titulo;
+    b.append(t);
+    b.onclick = async () => {
+      if (typeof cuotasPanel !== "undefined" && cuotasPanel && !cuotasPanel.hidden) alternarCuotas(false);
+      await reanudar(c);
+      pintarRecientes();
+      if (barraEsCajon()) ponerBarra(false);
+    };
+    caja.append(b);
+  });
+}
+async function cargarRecientes() {
+  try { CONVERSACIONES = (await (await fetch("/conversaciones", { headers: CLAVE })).json()).conversaciones || []; pintarRecientes(); } catch {}
+}
+$("bl-nuevo").onclick = async () => {
+  if (typeof cuotasPanel !== "undefined" && cuotasPanel && !cuotasPanel.hidden) alternarCuotas(false);
+  $("reiniciar").click();
+  setTimeout(cargarRecientes, 600);
+  if (barraEsCajon()) ponerBarra(false);
+};
+$("bl-historial").onclick = () => { if (barraEsCajon()) ponerBarra(false, false); $("historial-btn").click(); };
+$("bl-permisos").onclick = () => {
+  if (barraEsCajon()) ponerBarra(false);
+  if (!panel.hidden) cerrarAjustes();
+  if (typeof cuotasPanel !== "undefined" && cuotasPanel && !cuotasPanel.hidden) alternarCuotas(false);
+  abrirPermisosPopover(true);
+};
+$("bl-uso").addEventListener("click", () => { if (barraEsCajon()) ponerBarra(false); });
+$("bl-ajustes").onclick = () => { $("ajustes").click(); if (barraEsCajon()) ponerBarra(false); };
+$("bl-cerrar").onclick = () => ponerBarra(false);
+$("bl-abrir").onclick = () => ponerBarra(true);
+fondoBarra.onclick = () => ponerBarra(false);
+{
+  let guardado = null; try { guardado = localStorage.getItem("barra-lateral"); } catch {}
+  ponerBarra(barraEsCajon() ? false : guardado !== "0", false);
+  cargarRecientes();
+}
+// Al cruzar los 900 px sin recargar: cajón cerrado en estrecho; en ancho se recupera la preferencia guardada.
+matchMedia("(max-width: 900px)").addEventListener("change", () => {
+  let guardado = null; try { guardado = localStorage.getItem("barra-lateral"); } catch {}
+  ponerBarra(barraEsCajon() ? false : guardado !== "0", false);
+});
+$("historial-btn").onclick = () => panelHist.hidden ? abrirHistorial() : cerrarHistorial();
 $("cerrar-historial").onclick = cerrarHistorial;
 $("hist-buscar").oninput = pintarHistorial;
 $("hist-proyecto").onchange = e => {
@@ -1920,17 +2114,71 @@ document.addEventListener("drop", e => {
 // ajustes
 const CASILLAS = ["claude_puede_editar", "gemini_puede_editar", "codex_puede_editar", "acceso_pc", "sin_permisos", "windows_permitir_shell"];
 const panel = $("panel-ajustes");
+let mcpsGuardados = [];
+let mcpsElegidos = new Set();
+let mcpsCargados = false;
+let cargaMcps = 0;
+async function cargarMcps() {
+  const carga = ++cargaMcps;
+  mcpsCargados = false;
+  mcpsElegidos = new Set(mcpsGuardados);
+  const lista = $("mcp-lista"), estado = $("mcp-estado");
+  lista.replaceChildren();
+  estado.textContent = "Cargando servidores MCP…";
+  try {
+    const r = await fetch("/mcps", { headers: CLAVE });
+    if (!r.ok) throw new Error();
+    const d = await r.json();
+    if (!Array.isArray(d.servidores) || typeof d.bwrap !== "boolean") throw new Error();
+    if (carga !== cargaMcps) return;
+    const disponibles = new Map(d.servidores
+      .filter(m => m && typeof m.nombre === "string" && /^[A-Za-z0-9._-]{1,64}$/.test(m.nombre))
+      .map(m => [m.nombre, m]));
+    const nombres = [...new Set([...disponibles.keys(), ...mcpsElegidos])].sort();
+    for (const nombre of nombres) {
+      const m = disponibles.get(nombre);
+      const fila = document.createElement("label");
+      fila.className = "interruptor";
+      const casilla = document.createElement("input");
+      casilla.type = "checkbox";
+      casilla.checked = mcpsElegidos.has(nombre);
+      casilla.onchange = () => {
+        if (casilla.checked && mcpsElegidos.size >= 10) {
+          casilla.checked = false;
+          estado.textContent = "Puedes permitir como máximo 10 servidores MCP.";
+          return;
+        }
+        if (casilla.checked) mcpsElegidos.add(nombre);
+        else mcpsElegidos.delete(nombre);
+        estado.textContent = "Cambios sin guardar — pulsa Guardar para aplicar.";
+      };
+      const clis = Array.isArray(m?.clis) ? m.clis.filter(c => ["claude", "gemini"].includes(c)).join(", ") : "";
+      const detalle = m ? `${clis}${["http", "stdio"].includes(m.transporte) ? " · " + m.transporte : ""}` : "No disponible; puedes desactivarlo";
+      fila.append(casilla, document.createElement("span"), document.createTextNode(`${nombre} — ${detalle}`));
+      lista.append(fila);
+    }
+    mcpsCargados = true;
+    estado.textContent = (nombres.length ? "Solo se muestran nombres y tipos de conexión." : "No hay servidores MCP configurados en tu cuenta.")
+      + (d.bwrap ? "" : " Sin bwrap ninguna IA usa MCP.");
+  } catch {
+    if (carga !== cargaMcps) return;
+    estado.textContent = "No se pudo cargar la lista MCP. El servidor puede no admitirla todavía. Tu selección guardada se conserva.";
+  }
+}
 function abrirAjustes(ia) {   // `ia`: si viene de un botón de modelo, resalta la columna de esa IA
+  if (typeof cuotasPanel !== "undefined" && cuotasPanel && !cuotasPanel.hidden) alternarCuotas(false);
   if (panel.hidden && panelHist.hidden) focoAntesDialogo = document.activeElement;
   panelHist.hidden = true;
   cerrarPaleta();
   elegido = structuredClone(guardado);
+  cargarMcps();
   if (PERMISOS_GUARDADOS) {
     CASILLAS.forEach(id => { if ($(id)) $(id).checked = !!PERMISOS_GUARDADOS[id]; });
     pintarAvisosPermisos();
   }
   $("consentimiento_terceros").checked = !!guardado.consentimiento;
   panel.hidden = false;
+  $("bl-ajustes")?.classList.add("activo");
   actualizarInertDialogos();
   pintarModelos(); pintarRecursos(); cargarModelos(true); refrescarEstado(); pintarActualizacion();
   $("cerrar-ajustes").focus();
@@ -1947,12 +2195,163 @@ function resaltarIA(ia) {
 function cerrarAjustes() {
   if (panel.hidden) return;
   panel.hidden = true;
+  $("bl-ajustes")?.classList.remove("activo");
   actualizarInertDialogos();
   devolverFocoDialogo();
 }
 $("ajustes").onclick = () => panel.hidden ? abrirAjustes() : cerrarAjustes();
 $("cerrar-ajustes").onclick = cerrarAjustes;
-document.querySelectorAll(".modelo-rapido").forEach(b => b.onclick = () => abrirAjustes(b.dataset.ia));
+// ---- Selector rápido de modelo (pantalla 03): popover anclado a la pastilla; guarda al momento ----
+const NOMBRE_IA_MODELO = { claude: "Claude", gemini: "Gemini", codex: "Codex", deepseek: "OpenRouter free", aistudio: "Gemini AI Studio" };
+const SUB_IA_MODELO = { claude: "Claude Code · CLI local", gemini: "Antigravity · CLI local", codex: "Codex CLI · local",
+  deepseek: "Vía OmniRoute · modelo fijo", aistudio: "Vía OmniRoute · API gratuita" };
+const AYUDA_ESFUERZO = {
+  "": "Lo decide la propia herramienta según la tarea.",
+  none: "Responde directo, sin pensar antes.", minimal: "Piensa lo mínimo antes de responder.",
+  low: "Piensa poco: más rápido y con menos consumo.", medium: "Piensa lo necesario sin alargar la espera ni el consumo.",
+  high: "Piensa más a fondo: mejor en tareas difíciles, tarda más.", xhigh: "Razona muy a fondo; tarda y gasta bastante más.",
+  max: "Lo máximo posible: para los problemas más duros.", ultra: "El nivel más alto de Codex; el más lento.",
+};
+let mpBoton = null;
+const mpPop = document.createElement("div");
+mpPop.id = "modelo-popover"; mpPop.className = "modelo-popover"; mpPop.hidden = true;
+mpPop.setAttribute("role", "dialog");
+document.body.append(mpPop);
+
+// Opciones de modelo y de esfuerzo de una IA, a partir de lo que mandó /modelos y de lo guardado.
+function opcionesModelo(ia) {
+  const c = guardado;
+  if (ia === "claude") {
+    const alias = LISTA.claude.filter(m => !m.id.startsWith("claude-"));
+    const lista = [{ id: "", nombre: "Por defecto", desc: DESC_ES.default }, ...alias.filter(m => m.id !== "default").map(m => ({ id: m.id, nombre: m.nombre, desc: DESC_ES[m.id] || m.desc }))];
+    const info = claudeInfo(c.claude);
+    const niv = info && Array.isArray(info.niveles) && info.niveles.length ? info.niveles : ORDEN_NIVEL;
+    return { lista, actual: c.claude === "default" ? "" : c.claude, campo: "claude_modelo",
+      esfuerzos: [["", "Auto"], ...niv.map(n => [n, NIVELES[n] || n])], esfuerzo: c.esfuerzo, campoEsf: "claude_esfuerzo" };
+  }
+  if (ia === "gemini") {
+    const sel = separarGemini(c.gemini || "");
+    const lista = [{ id: "", nombre: "Por defecto", desc: "El que use Antigravity" },
+      ...familiasGemini().filter(f => f.base.startsWith("gemini-")).map(f => ({ id: f.base, nombre: f.nombre, desc: f.niveles.length > 1 ? `${f.niveles.length} niveles de razonamiento` : f.base, niveles: f.niveles }))];
+    const fam = lista.find(f => f.id && f.id === sel.base);
+    return { lista, actual: c.gemini ? sel.base : "", campo: "gemini_modelo",
+      esfuerzos: fam && fam.niveles.length ? fam.niveles.map(n => [n, NIVELES[n] || n]) : null, esfuerzo: sel.nivel, campoEsf: null };
+  }
+  if (ia === "codex") {
+    const info = codexInfo(c.codex);
+    const niv = info && Array.isArray(info.niveles) && info.niveles.length ? info.niveles : ORDEN_NIVEL_CODEX;
+    return { lista: [{ id: "", nombre: "Por defecto", desc: "El de tu cuenta (~/.codex/config.toml)" }, ...LISTA.codex.map(m => ({ id: m.id, nombre: m.nombre, desc: m.desc }))],
+      actual: c.codex, campo: "codex_modelo",
+      esfuerzos: [["", "Auto"], ...niv.map(n => [n, NIVELES[n] || n])], esfuerzo: c.codex_esfuerzo, campoEsf: "codex_esfuerzo" };
+  }
+  if (ia === "deepseek") {
+    return { lista: [], actual: "", campo: null, esfuerzos: ESFUERZOS_DS, esfuerzo: c.deepseek_esfuerzo || "high", campoEsf: "deepseek_esfuerzo" };
+  }
+  return { lista: [{ id: "", nombre: "Gemini 3.1 Flash-Lite", desc: "Por defecto · 500 al día gratis" }, ...LISTA.aistudio.map(m => ({ id: m.id, nombre: m.nombre, desc: m.desc }))],
+    actual: c.aistudio, campo: "aistudio_modelo", esfuerzos: ESFUERZOS_AS, esfuerzo: c.aistudio_esfuerzo, campoEsf: "aistudio_esfuerzo" };
+}
+
+async function guardarModeloRapido(cambios) {
+  try {
+    const c = await post("/config", cambios);
+    aplicarGuardado(c);
+    if (!panel.hidden) { elegido = structuredClone(guardado); pintarModelos(); }
+  } catch (err) {
+    burbuja("Sistema", "⚠️ No se guardó el modelo: " + err.message);
+  }
+  if (!mpPop.hidden && mpBoton) pintarModeloPopover(mpBoton.dataset.ia);
+}
+
+function pintarModeloPopover(ia) {
+  const o = opcionesModelo(ia);
+  mpPop.setAttribute("aria-label", `Modelo de ${NOMBRE_IA_MODELO[ia]}`);
+  mpPop.innerHTML = `<div class="mp-cab"><img src="" alt="" width="16" height="16"><div><strong></strong><span></span></div></div>
+    <div class="mp-lista" role="listbox"></div>
+    <div class="mp-esfuerzo" hidden><div class="mp-esf-cab"><span>Esfuerzo de razonamiento</span><b></b></div><div class="segmentos mp-segmentos"></div><p class="mp-esf-ayuda"></p></div>
+    <button type="button" class="mp-mas">Versiones anteriores o ID personalizado <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg></button>`;
+  mpPop.querySelector(".mp-cab img").src = mpBoton.querySelector("img")?.getAttribute("src") || "";
+  mpPop.querySelector(".mp-cab strong").textContent = `Modelo de ${NOMBRE_IA_MODELO[ia]}`;
+  mpPop.querySelector(".mp-cab span").textContent = SUB_IA_MODELO[ia];
+  const lista = mpPop.querySelector(".mp-lista");
+  const conocido = !o.actual || o.lista.some(m => m.id === o.actual);
+  if (!conocido) o.lista.push({ id: o.actual, nombre: o.actual, desc: "ID personalizado" });
+  lista.hidden = !o.lista.length;
+  o.lista.forEach(m => {
+    const b = document.createElement("button");
+    const activo = (m.id || "") === (o.actual || "");
+    b.type = "button"; b.className = "mp-opcion" + (activo ? " activa" : "");
+    b.setAttribute("role", "option"); b.setAttribute("aria-selected", String(activo));
+    b.dataset.modelo = m.id;
+    b.innerHTML = `<span class="mp-txt"><span class="mp-nombre"></span><span class="mp-desc"></span></span><svg class="mp-check" viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`;
+    b.querySelector(".mp-nombre").textContent = m.nombre;
+    b.querySelector(".mp-desc").textContent = m.desc || "";
+    b.onclick = () => {
+      if (activo) return;
+      if (ia === "gemini") {
+        const sel = separarGemini(guardado.gemini || "");
+        const n = !m.id ? "" : m.niveles.includes(sel.nivel) ? sel.nivel : m.niveles[Math.floor((m.niveles.length - 1) / 2)] || "";
+        guardarModeloRapido({ gemini_modelo: m.id && n ? `${m.id}-${n}` : m.id });
+      } else {
+        guardarModeloRapido({ [o.campo]: m.id });
+      }
+    };
+    lista.append(b);
+  });
+  const esf = mpPop.querySelector(".mp-esfuerzo");
+  if (o.esfuerzos) {
+    esf.hidden = false;
+    const nombre = (o.esfuerzos.find(([v]) => v === (o.esfuerzo || "")) || [, "Auto"])[1];
+    esf.querySelector(".mp-esf-cab b").textContent = nombre;
+    esf.querySelector(".mp-esf-ayuda").textContent = AYUDA_ESFUERZO[o.esfuerzo || ""] || "";
+    segmentos(esf.querySelector(".mp-segmentos"), o.esfuerzos, o.esfuerzo || "", v => {
+      if (v === (o.esfuerzo || "")) return;
+      if (ia === "gemini") guardarModeloRapido({ gemini_modelo: `${separarGemini(guardado.gemini).base}-${v}` });
+      else guardarModeloRapido({ [o.campoEsf]: v });
+    });
+  }
+  mpPop.querySelector(".mp-mas").onclick = () => { const i = ia; cerrarModeloPopover(false); abrirAjustes(i); };
+  colocarModeloPopover();
+}
+
+function colocarModeloPopover() {
+  if (mpPop.hidden || !mpBoton) return;
+  const r = mpBoton.getBoundingClientRect();
+  const ancho = Math.min(380, window.innerWidth - 24);
+  mpPop.style.width = ancho + "px";
+  mpPop.style.left = Math.max(12, Math.min(r.left + r.width / 2 - ancho / 2, window.innerWidth - ancho - 12)) + "px";
+  mpPop.style.bottom = (window.innerHeight - r.top + 8) + "px";
+  mpPop.style.maxHeight = Math.max(200, r.top - 20) + "px";
+}
+
+function abrirModeloPopover(b) {
+  if (mpBoton === b && !mpPop.hidden) { cerrarModeloPopover(true); return; }
+  cerrarModeloPopover(false);
+  mpBoton = b;
+  b.setAttribute("aria-expanded", "true");
+  mpPop.hidden = false;
+  pintarModeloPopover(b.dataset.ia);
+  (mpPop.querySelector(".mp-opcion.activa") || mpPop.querySelector("button"))?.focus({ preventScroll: true });
+  if (!LISTA.claude.length && !LISTA.gemini.length) cargarModelos();
+}
+function cerrarModeloPopover(devolverFoco) {
+  if (mpPop.hidden) return;
+  mpPop.hidden = true;
+  mpBoton?.setAttribute("aria-expanded", "false");
+  if (devolverFoco) mpBoton?.focus({ preventScroll: true });
+  mpBoton = null;
+}
+document.querySelectorAll(".modelo-rapido").forEach(b => {
+  b.setAttribute("aria-haspopup", "dialog"); b.setAttribute("aria-expanded", "false");
+  // Si la IA no está instalada o conectada, se abre Ajustes como antes (allí está el aviso y cómo arreglarlo).
+  b.onclick = () => b.classList.contains("inactivo") ? abrirAjustes(b.dataset.ia) : abrirModeloPopover(b);
+});
+document.addEventListener("click", e => {
+  if (!mpPop.hidden && !e.composedPath().some(n => n === mpPop || n === mpBoton)) cerrarModeloPopover(false);
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !mpPop.hidden) { e.stopPropagation(); cerrarModeloPopover(true); }
+}, true);
+window.addEventListener("resize", colocarModeloPopover);
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !panel.hidden) cerrarAjustes(); });
 
 // ---------- modelos: tarjetas + esfuerzo/nivel ----------
@@ -2206,6 +2605,7 @@ function resumen(ia, c) {
 }
 
 function aplicarGuardado(c, delServidor = true) {
+  if (delServidor && Array.isArray(c.mcp_permitidos)) mcpsGuardados = [...c.mcp_permitidos];
   if (delServidor) servidorNuevo = "claude_esfuerzo" in c;
   guardado = {
     claude: c.claude_modelo || "", esfuerzo: c.claude_esfuerzo || "", gemini: c.gemini_modelo || "",
@@ -2215,6 +2615,9 @@ function aplicarGuardado(c, delServidor = true) {
     aistudio: c.aistudio_modelo || "", aistudio_esfuerzo: c.aistudio_esfuerzo || "",
     consentimiento: c.consentimiento_terceros === true,
   };
+  if (c && "skills_carpetas" in c) {
+    SKILLS_CARPETAS = (c.skills_carpetas && typeof c.skills_carpetas === "object" && !Array.isArray(c.skills_carpetas)) ? c.skills_carpetas : {};
+  }
   document.dispatchEvent(new CustomEvent("parley:config", { detail: c }));   // lo escuchan skills-fijas.js y apariencia.js
   $("mr-claude").textContent = resumen("claude", guardado);
   $("mr-gemini").textContent = resumen("gemini", guardado);
@@ -2234,6 +2637,7 @@ $("guardar-ajustes").onclick = async () => {
       deepseek_modelo: e.deepseek, deepseek_esfuerzo: e.deepseek_esfuerzo, recursos: elegido.recursos,
       aistudio_modelo: e.aistudio, aistudio_esfuerzo: e.aistudio_esfuerzo,
       consentimiento_terceros: $("consentimiento_terceros").checked,
+      ...(mcpsCargados ? { mcp_permitidos: [...mcpsElegidos] } : {}),
       ...Object.fromEntries(CASILLAS.map(id => [id, $(id).checked])),
     });
   } catch (err) {
@@ -2263,6 +2667,7 @@ function cargarModelos(refrescar = false) {
       consentimiento_terceros: guardado.consentimiento,
     }, false);
     if (!panel.hidden) pintarModelos();
+    if (!mpPop.hidden && mpBoton) pintarModeloPopover(mpBoton.dataset.ia);
   }).catch(() => {}).finally(() => { cargandoModelos = false; $("aj-cargando").hidden = true; });
 }
 cargarModelos();
@@ -2283,6 +2688,7 @@ function leerModoCuotas() {
 }
 let modoCuotas = leerModoCuotas();
 let ULTIMAS_CUOTAS = null;
+let ULTIMO_ESTADO = null;
 const trCuota = (es, vars) => (window.t ? window.t(es, vars) : es);
 function valorCuota(usado, modo = modoCuotas) {
   const u = Math.max(0, Math.min(100, Number(usado) || 0));
@@ -2390,6 +2796,7 @@ function pintarUso(ia, u) {
 }
 
 function pintarEstado(d) {
+  ULTIMO_ESTADO = d;
   const ok = v => v ? '<b class="ok">✔</b>' : '<b class="no">✘</b>';
   const codexTip = d.codex ? "Codex CLI disponible" : "Codex CLI no encontrado";
   const dsTip = d.deepseek ? "OmniRoute disponible" : "OmniRoute no responde en http://127.0.0.1:20128";
@@ -2407,6 +2814,10 @@ function pintarEstado(d) {
   }
   pintarAvisosPermisos();
   pintarCapacidades();
+  if (typeof pintarPermisosPopover === "function" && !ppPop.hidden) pintarPermisosPopover();
+  if (typeof cuotasPanel !== "undefined" && cuotasPanel && !cuotasPanel.hidden) {
+    pintarResumenCuotas(ULTIMAS_CUOTAS || {});
+  }
 }
 // Avisos del panel de permisos: Gemini en modo plan no abre archivos, aislamiento del sistema y capacidades reales.
 let AISLAMIENTO = null;
@@ -2547,12 +2958,170 @@ function pintarCapacidades() {
   }
 }
 CASILLAS.forEach(id => $(id)?.addEventListener("change", pintarAvisosPermisos));
+
+// ---------- 05 · Permisos: popover en la barra del compositor ----------
+// Cada interruptor se guarda al momento con un POST /config parcial. Los de «Acciones sin aislamiento»
+// piden confirmación antes de activarse. Ajustes conserva la sección completa (avisos y detalle por IA).
+const PP_FILAS = [
+  { id: "claude_puede_editar", icono: "/iconos/ias/claude.svg", titulo: "Claude crea y edita archivos", desc: "Dentro de la carpeta de trabajo sin pedir confirmación" },
+  { id: "codex_puede_editar", icono: "/iconos/ias/codex.svg", titulo: "Codex crea y edita archivos", desc: "Dentro de la carpeta de trabajo en su sandbox" },
+  { id: "acceso_pc", svg: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>', titulo: "Ver toda la carpeta de usuario", desc: "Amplía la lectura fuera del proyecto actual (~/)" },
+  { id: "gemini_puede_editar", peligro: true, icono: "/iconos/ias/gemini.svg", titulo: "Gemini edita y ejecuta sin sandbox", desc: "Desactiva el modo plan de solo lectura en esta sesión",
+    confirmar: "¿Dejar que Gemini edite archivos y ejecute comandos sin sandbox durante esta sesión?" },
+  { id: "sin_permisos", peligro: true, svg: '<rect x="3" y="4" width="18" height="16" rx="2"/><polyline points="7 9 10 12 7 15"/><line x1="12" y1="15" x2="17" y2="15"/>', titulo: "Sin restricciones en el equipo", desc: "Permite ejecutar cualquier comando sin confirmación",
+    confirmar: "¿Quitar las restricciones? Las IAs podrán ejecutar cualquier comando en tu PC sin preguntar hasta que reinicies Parley." },
+  { id: "windows_permitir_shell", peligro: true, soloWindows: true, svg: '<rect x="3" y="4" width="18" height="16" rx="2"/><polyline points="7 9 10 12 7 15"/>', titulo: "Windows: permitir comandos", desc: "En Windows no hay sandbox del sistema",
+    confirmar: "En Windows no hay sandbox del sistema. ¿Permitir que las IAs ejecuten comandos en tu equipo?" },
+];
+const ppBoton = $("permisos-pastilla"), ppPop = $("permisos-popover");
+let ppGuardando = false;
+let ppPendiente = null;   // id del permiso peligroso que espera confirmación dentro del popover
+
+function filaPermiso(f) {
+  const b = document.createElement("button");
+  b.type = "button"; b.setAttribute("role", "switch");
+  b.className = "pp-fila" + (f.peligro ? " peligro" : "");
+  b.dataset.permiso = f.id;
+  const ico = f.icono
+    ? Object.assign(document.createElement("img"), { src: f.icono, alt: "", width: 14, height: 14 })
+    : Object.assign(document.createElement("span"), { className: "pp-ico" });
+  if (!f.icono) ico.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${f.svg}</svg>`;
+  const txt = document.createElement("span"); txt.className = "pp-txt";
+  const t = document.createElement("strong"); t.textContent = f.titulo;
+  const d = document.createElement("small"); d.textContent = f.desc;
+  txt.append(t, d);
+  const sw = document.createElement("span"); sw.className = "pp-sw"; sw.setAttribute("aria-hidden", "true");
+  b.append(ico, txt, sw);
+  b.onclick = () => {
+    const valor = b.getAttribute("aria-checked") !== "true";
+    if (valor && f.confirmar) { ppPendiente = ppPendiente === f.id ? null : f.id; pintarPermisosPopover(); ppConfirmar.scrollIntoView({ block: "nearest" }); ppConfirmar.querySelector(".pp-si")?.focus({ preventScroll: true }); return; }
+    cambiarPermisoRapido(f, valor);
+  };
+  return b;
+}
+// Franja de confirmación para los permisos peligrosos (sin confirm() nativo).
+const ppConfirmar = document.createElement("div");
+ppConfirmar.className = "pp-confirmar"; ppConfirmar.setAttribute("role", "alert"); ppConfirmar.hidden = true;
+ppConfirmar.innerHTML = '<p></p><div><button type="button" class="pp-no">Cancelar</button><button type="button" class="pp-si">Activar</button></div>';
+ppConfirmar.querySelector(".pp-no").onclick = () => {
+  const id = ppPendiente; ppPendiente = null; pintarPermisosPopover();
+  ppPop.querySelector(`[data-permiso="${id}"]`)?.focus({ preventScroll: true });
+};
+ppConfirmar.querySelector(".pp-si").onclick = () => {
+  const f = PP_FILAS.find(x => x.id === ppPendiente); ppPendiente = null;
+  if (f) cambiarPermisoRapido(f, true);
+};
+$("pp-normales").append(...PP_FILAS.filter(f => !f.peligro).map(filaPermiso));
+$("pp-peligrosos").append(...PP_FILAS.filter(f => f.peligro).map(filaPermiso));
+
+function etiquetaCapacidad(ia, cap) {
+  if (ia === "deepseek" || ia === "aistudio") return ["Solo texto", ""];
+  if (cap.ejecuta && !cap.aislado) return ["Sin sandbox", "peligro"];
+  if (cap.edita) return ["Edita", "ok"];
+  if (cap.lee) return ["Solo lectura", ""];
+  return ["Solo chat", ""];
+}
+function pintarPermisosPopover() {
+  if (!ppPop) return;
+  const p = PERMISOS_GUARDADOS || {};
+  const esWindows = Boolean(AISLAMIENTO && AISLAMIENTO.es_windows);
+  ppPop.querySelectorAll(".pp-fila").forEach(b => {
+    const f = PP_FILAS.find(x => x.id === b.dataset.permiso);
+    b.hidden = Boolean(f.soloWindows && !esWindows);
+    b.setAttribute("aria-checked", String(!!p[f.id]));
+    b.disabled = ppGuardando || !PERMISOS_GUARDADOS;
+  });
+  const pend = PP_FILAS.find(x => x.id === ppPendiente);
+  ppConfirmar.hidden = !pend;
+  if (pend) {
+    ppConfirmar.querySelector("p").textContent = pend.confirmar;
+    ppPop.querySelector(`[data-permiso="${pend.id}"]`).after(ppConfirmar);
+  }
+  const nivel = $("pp-nivel");
+  const [texto, clase] = p.sin_permisos ? ["Sin restricciones", "peligro"]
+    : (p.gemini_puede_editar || p.windows_permitir_shell) ? ["Ampliado", "peligro"]
+    : p.acceso_pc ? ["Ampliado", "aviso"] : ["Estándar", "ok"];
+  nivel.textContent = texto; nivel.className = "pp-nivel " + clase;
+  ppBoton.classList.toggle("peligro", clase === "peligro");
+  // Aviso: el de Gemini degradado (si lo hay) o la falta de aislamiento del sistema.
+  const avisoGem = $("aviso-gemini-plan"), avisoAisl = $("aviso-aislamiento");
+  let aviso = "";
+  if (avisoGem && !avisoGem.hidden && avisoGem.className === "aj-aviso") aviso = avisoGem.textContent;
+  else if (AISLAMIENTO && !AISLAMIENTO.activo && AISLAMIENTO.motor !== "desactivado" && avisoAisl) aviso = avisoAisl.textContent;
+  $("pp-aviso").hidden = !aviso; $("pp-aviso").textContent = aviso;
+  // Resumen por IA (solo las que están conectadas).
+  const lista = $("pp-resumen"); lista.replaceChildren();
+  for (const [ia, nombre] of IAS_CAPACIDADES) {
+    const cap = CAPACIDADES && CAPACIDADES[ia];
+    if (!cap || document.querySelector(`.modelo-rapido[data-ia="${ia}"]`)?.classList.contains("inactivo")) continue;
+    const [etq, cls] = etiquetaCapacidad(ia, cap);
+    const fila = document.createElement("span"); fila.className = "pp-cap"; fila.title = cap.motivo || "";
+    const img = Object.assign(document.createElement("img"), { src: `/iconos/ias/${ia === "deepseek" ? "openrouter" : ia}.svg`, alt: "", width: 14, height: 14 });
+    const n = document.createElement("strong"); n.textContent = nombre === "OpenRouter free" ? "OpenRouter" : nombre === "Gemini AI Studio" ? "AI Studio" : nombre;
+    const e = document.createElement("span"); e.className = "pp-cap-etq " + cls; e.textContent = "· " + etq;
+    fila.append(img, n, e); lista.append(fila);
+  }
+  $("pp-resumen-bloque").hidden = !lista.children.length;
+}
+async function cambiarPermisoRapido(f, valor) {
+  if (ppGuardando || !PERMISOS_GUARDADOS) return;
+  ppGuardando = true; pintarPermisosPopover();
+  try {
+    const c = await post("/config", { [f.id]: valor });
+    PERMISOS_GUARDADOS = Object.fromEntries(CASILLAS.map(id => [id, !!c[id]]));
+    if ($(f.id)) $(f.id).checked = !!c[f.id];   // en Ajustes solo se toca esta casilla (no pisa otros cambios sin guardar)
+    await refrescarEstado();
+  } catch (err) {
+    mostrarToast("⚠️ No se guardó el permiso: " + err.message, "aviso", 5000);
+  } finally {
+    ppGuardando = false;
+    pintarAvisosPermisos();
+    pintarPermisosPopover();
+    ppPop.querySelector(`[data-permiso="${f.id}"]`)?.focus({ preventScroll: true });
+  }
+}
+function colocarPermisosPopover() {
+  if (ppPop.hidden) return;
+  const r = ppBoton.getBoundingClientRect();
+  const ancho = Math.min(444, window.innerWidth - 24);
+  ppPop.style.width = ancho + "px";
+  ppPop.style.left = Math.max(12, Math.min(r.right - ancho, window.innerWidth - ancho - 12)) + "px";
+  ppPop.style.bottom = Math.max(12, window.innerHeight - r.top + 8) + "px";
+  ppPop.style.maxHeight = Math.max(240, r.top - 20) + "px";
+}
+function abrirPermisosPopover(abrir = ppPop.hidden, devolverFoco = false) {
+  if (abrir === !ppPop.hidden) return;
+  ppPop.hidden = !abrir;
+  ppPendiente = null;
+  ppBoton.setAttribute("aria-expanded", String(abrir));
+  if (abrir) {
+    pintarPermisosPopover();
+    colocarPermisosPopover();
+    ppPop.querySelector(".pp-fila:not([hidden])")?.focus({ preventScroll: true });
+  } else if (devolverFoco) ppBoton.focus({ preventScroll: true });
+}
+ppBoton.onclick = () => abrirPermisosPopover();
+$("pp-ir-ajustes").onclick = () => {
+  abrirPermisosPopover(false);
+  if (panel.hidden) abrirAjustes();
+  document.querySelector(".aj-permisos")?.scrollIntoView({ block: "start" });
+};
+document.addEventListener("click", e => {
+  if (!ppPop.hidden && !e.composedPath().some(n => n === ppPop || n === ppBoton || n === $("bl-permisos"))) abrirPermisosPopover(false);
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !ppPop.hidden) { e.stopPropagation(); abrirPermisosPopover(false, true); }
+}, true);
+window.addEventListener("resize", colocarPermisosPopover);
 function refrescarEstado() {
   return fetch("/estado", { headers: CLAVE }).then(r => r.json()).then(d => { pintarEstado(d); return d; }).catch(() => null);
 }
 
 // estado inicial (primero las skills, para marcar las /skill del historial)
-fetch("/skills", { headers: CLAVE }).then(r => r.json()).then(d => { SKILLS = d.skills || []; }).catch(() => {})
+fetch("/skills", { headers: CLAVE }).then(r => r.json()).then(d => {
+  SKILLS = d.skills || [];
+  document.dispatchEvent(new Event("parley:skills"));
+}).catch(() => {})
   .then(() => fetch("/estado", { headers: CLAVE })).then(r => r.json()).then(d => {
     pintarEstado(d);
     let omitirInstalador = false;
@@ -2592,51 +3161,176 @@ fetch("/skills", { headers: CLAVE }).then(r => r.json()).then(d => { SKILLS = d.
   });
 
 
-// ---- panel «Límites de uso»: todas las IAs unificadas en «% restante» por defecto (o «% usado» si el usuario lo cambia) ----
-const cuotasPanel = $("cuotas"), cuotasBoton = $("usos");
+// ---- panel «Uso y límites» (pantalla 06): vista completa en el espacio principal ----
+const cuotasPanel = $("cuotas"), cuotasBoton = $("bl-uso");
 const NOMBRES_AGY = { "Weekly Limit Remaining": "Límite semanal", "Five Hour Limit Remaining": "Sesión actual (5 h)" };
+const ICONOS_CUOTA = {
+  claude: "/iconos/ias/claude.svg",
+  gemini: "/iconos/ias/gemini.svg",
+  codex: "/iconos/ias/codex.svg",
+  deepseek: "/iconos/ias/openrouter.svg",
+  aistudio: "/iconos/ias/aistudio.svg",
+};
+
+function totalTiempoConversacion() {
+  let total = 0;
+  let activas = 0;
+  for (const ia of TODAS_IAS) {
+    const enVivo = turnoActivo && turnoActivo.ia === ia ? Math.max(0, (Date.now() - turnoActivo.inicio) / 1000) : 0;
+    const t = (tiemposSesion[ia] || 0) + enVivo;
+    if (t > 0) activas += 1;
+    total += t;
+  }
+  return { total, activas };
+}
+
+function pintarResumenCuotas(d = {}) {
+  const cont = $("cuotas-resumen");
+  if (!cont) return;
+  const { total, activas } = totalTiempoConversacion();
+  const tiempoTxt = total > 0 ? fmtSeg(total) : "0s";
+  const tiempoSub = activas > 0
+    ? `${activas} IA${activas === 1 ? "" : "s"} con actividad en este chat`
+    : "Sin turnos registrados en este chat";
+
+  let totTok = 0;
+  let totTurnos = 0;
+  for (const ia of TODAS_IAS) {
+    const u = ULTIMO_USO[ia];
+    if (!u) continue;
+    totTok += Number(u.tokens) || 0;
+    totTurnos += Number(u.turnos) || 0;
+  }
+  const tokTxt = totTok > 0 ? `${fmtTok(totTok)} tokens` : "0 tokens";
+  const tokSub = totTurnos > 0 ? `${totTurnos} respuesta${totTurnos === 1 ? "" : "s"} guardada${totTurnos === 1 ? "" : "s"}` : "Guardado en local entre reinicios";
+
+  const st = ULTIMO_ESTADO;
+  const disponibles = st
+    ? [st.claude, st.gemini, st.codex, st.deepseek, st.aistudio].filter(Boolean).length
+    : null;
+  const dispTxt = disponibles !== null ? `${disponibles} de 5` : "—";
+
+  let cuotasBajas = 0;
+  let proximoReinicio = null;
+  const considerar = (usado, reinicia) => {
+    if (Number(usado) >= 85) cuotasBajas += 1;
+    if (reinicia && (!proximoReinicio || reinicia < proximoReinicio)) proximoReinicio = reinicia;
+  };
+  if (d.claude && d.claude.ok && Array.isArray(d.claude.limites)) {
+    d.claude.limites.forEach(l => considerar(l.usado, l.reinicia));
+  }
+  if (d.gemini && d.gemini.ok && Array.isArray(d.gemini.grupos)) {
+    d.gemini.grupos.forEach(g => (g.limites || []).forEach(l => considerar(usadoAgy(l.restante), l.reinicia)));
+  }
+  if (d.codex && d.codex.ok && Array.isArray(d.codex.limites)) {
+    if (d.codex.agotado) cuotasBajas += 1;
+    d.codex.limites.forEach(l => considerar(l.usado, l.reinicia));
+  }
+
+  const badgeHtml = cuotasBajas > 0
+    ? `<span class="cuota-kpi-badge peligro">${cuotasBajas === 1 ? "1 cuota baja" : `${cuotasBajas} cuotas bajas`}</span>`
+    : (disponibles !== null ? `<span class="cuota-kpi-badge ok">Disponibles</span>` : "");
+  const dispSub = proximoReinicio
+    ? `Próximo reinicio en ${hasta(proximoReinicio)}`
+    : "Lectura local de las herramientas";
+
+  cont.innerHTML =
+    `<article class="cuota-kpi">` +
+      `<span class="cuota-kpi-etq">Tiempo en este chat</span>` +
+      `<div class="cuota-kpi-val"><strong>${esc(tiempoTxt)}</strong></div>` +
+      `<span class="cuota-kpi-sub">${esc(tiempoSub)}</span>` +
+    `</article>` +
+    `<article class="cuota-kpi">` +
+      `<span class="cuota-kpi-etq">Consumo acumulado</span>` +
+      `<div class="cuota-kpi-val"><strong>${esc(tokTxt)}</strong></div>` +
+      `<span class="cuota-kpi-sub">${esc(tokSub)}</span>` +
+    `</article>` +
+    `<article class="cuota-kpi">` +
+      `<span class="cuota-kpi-etq">Disponibilidad actual</span>` +
+      `<div class="cuota-kpi-val"><strong>${esc(dispTxt)}</strong>${badgeHtml}</div>` +
+      `<span class="cuota-kpi-sub">${esc(dispSub)}</span>` +
+    `</article>`;
+}
+
 function filaCuota(nombre, usado, reinicia) {
   const v = valorCuota(usado);
   const texto = `${v.pct}% ${v.etiqueta}`;
-  const clase = v.usado >= 90 ? " lleno" : v.usado >= 70 ? " alto" : "";
+  const clase = v.usado >= 85 ? " lleno" : v.usado >= 70 ? " alto" : "";
   const cuando = reinicia ? `Se restablece en ${hasta(reinicia)}` : "";
   return `<div class="cuota${clase}"><div class="cuota-fila"><span>${esc(nombre)}</span><span>${esc(texto)}</span></div>` +
     `<div class="cuota-barra"><i data-pct="${v.pct}"></i></div>` +
     (cuando ? `<div class="cuota-reinicio">${cuando}</div>` : "") + `</div>`;
 }
+
+function tarjetaCabecera(ia, nombre, subtitulo, estadoTxt, estadoClase) {
+  const ico = ICONOS_CUOTA[ia] || "";
+  return `<div class="cuota-card-cab">` +
+    `<div class="cuota-card-id">` +
+      `<img src="${esc(ico)}" alt="" width="18" height="18">` +
+      `<div class="cuota-card-titulos"><h3>${esc(nombre)}</h3><span class="cuota-sub">${esc(subtitulo)}</span></div>` +
+    `</div>` +
+    `<span class="cuota-badge ${esc(estadoClase)}">${esc(estadoTxt)}</span>` +
+  `</div>`;
+}
+
+function tarjetaPie(ia) {
+  const u = ULTIMO_USO[ia];
+  const seg = (tiemposSesion[ia] || 0) + (turnoActivo && turnoActivo.ia === ia ? Math.max(0, (Date.now() - turnoActivo.inicio) / 1000) : 0);
+  const izq = `En este chat: ${fmtSeg(seg)}`;
+  const der = u && u.turnos ? `${fmtTok(u.tokens)} tokens · ${u.turnos} resp.` : "Sin turnos acumulados";
+  return `<div class="cuota-card-pie"><span>${esc(izq)}</span><span>${esc(der)}</span></div>`;
+}
+
+function estadoCuotaIa(limites, agotado = false) {
+  if (agotado) return { txt: "Límite alcanzado", cls: "peligro" };
+  const maxUsado = (limites || []).reduce((m, l) => Math.max(m, Number(l.usado) || 0), 0);
+  if (maxUsado >= 85) return { txt: "Cuota baja", cls: "peligro" };
+  return { txt: "Disponible", cls: "ok" };
+}
+
 function renderizarCuotas(d) {
   const subModo = modoCuotas === "restante"
     ? trCuota("Límites del plan · porcentaje restante")
     : trCuota("Límites del plan · porcentaje usado");
   const sufijoModo = modoCuotas === "restante" ? trCuota("porcentaje restante") : trCuota("porcentaje usado");
   let h = "";
+
   const c = d.claude || {};
-  h += `<section class="cuotas-sec claude"><h3><i></i>Claude</h3>`;
+  const cEst = c.ok ? estadoCuotaIa(c.limites) : { txt: "Sin datos", cls: "neutro" };
+  h += `<section class="cuotas-sec claude">` +
+    tarjetaCabecera("claude", "Claude", `Suscripción local · ${resumen("claude", guardado)}`, cEst.txt, cEst.cls);
   if (c.ok) {
-    h += `<p class="sub">${esc(subModo)}</p>`;
-    h += c.limites.map(l => filaCuota(l.nombre, l.usado, l.reinicia)).join("");
+    h += `<p class="sub">${esc(subModo)}</p>` +
+      `<div class="cuota-lista">${c.limites.map(l => filaCuota(l.nombre, l.usado, l.reinicia)).join("")}</div>`;
   } else h += `<div class="cuotas-error">${esc(c.error || "Sin datos")}</div>`;
-  h += `</section>`;
+  h += tarjetaPie("claude") + `</section>`;
+
   const g = d.gemini || {};
-  h += `<section class="cuotas-sec gemini"><h3><i></i>Gemini (Antigravity)</h3>`;
+  const gLimites = g.ok ? (g.grupos || []).flatMap(gr => (gr.limites || []).map(l => ({ usado: usadoAgy(l.restante) }))) : [];
+  const gEst = g.ok ? estadoCuotaIa(gLimites) : { txt: "Sin datos", cls: "neutro" };
+  h += `<section class="cuotas-sec gemini">` +
+    tarjetaCabecera("gemini", "Gemini", `Antigravity local · ${resumen("gemini", guardado)}`, gEst.txt, gEst.cls);
   if (g.ok) {
-    h += `<p class="sub">${esc(subModo)}</p>`;
+    h += `<p class="sub">${esc(subModo)}</p><div class="cuota-lista">`;
     for (const grupo of g.grupos) {
       h += `<p class="sub grupo"><b>${esc(grupo.grupo)}</b></p>`;
       h += grupo.limites.map(l => filaCuota(NOMBRES_AGY[l.nombre] || l.nombre, usadoAgy(l.restante), l.reinicia)).join("");
     }
+    h += `</div>`;
   } else h += `<div class="cuotas-error">${esc(g.error || "Sin datos")}</div>`;
-  h += `</section>`;
+  h += tarjetaPie("gemini") + `</section>`;
+
   const x = d.codex || {};
-  h += `<section class="cuotas-sec codex"><h3><i></i>Codex</h3>`;
+  const xEst = x.ok ? estadoCuotaIa(x.limites, !!x.agotado) : { txt: "Sin datos", cls: "neutro" };
+  const xPlan = x.plan ? ` · Plan ${x.plan.charAt(0).toUpperCase() + x.plan.slice(1)}` : "";
+  h += `<section class="cuotas-sec codex">` +
+    tarjetaCabecera("codex", "Codex", `CLI local${xPlan} · ${resumen("codex", guardado)}`, xEst.txt, xEst.cls);
   if (x.ok) {
     h += `<p class="sub">Límites del plan${x.plan ? " " + esc(x.plan.charAt(0).toUpperCase() + x.plan.slice(1)) : ""} · ${esc(sufijoModo)}</p>`;
     if (x.agotado) h += `<div class="cuotas-error">Límite alcanzado: Codex no responderá hasta que se restablezca.</div>`;
-    h += x.limites.map(l => filaCuota(l.nombre, l.usado, l.reinicia)).join("");
+    h += `<div class="cuota-lista">${x.limites.map(l => filaCuota(l.nombre, l.usado, l.reinicia)).join("")}</div>`;
   } else h += `<div class="cuotas-error">${esc(x.error || "Sin datos")}</div>`;
-  const ux = ULTIMO_USO.codex;
-  if (ux && ux.turnos) h += `<p class="sub">En Parley: ${fmtTok(ux.tokens)} tokens en ${ux.turnos} respuesta(s)</p>`;
-  h += `</section>`;
+  h += tarjetaPie("codex") + `</section>`;
 
   const filasTokens = [];
   for (const [ia, nombre] of [["deepseek", "OpenRouter free"], ["aistudio", "Gemini AI Studio"]]) {
@@ -2644,18 +3338,26 @@ function renderizarCuotas(d) {
     const activo = ia === "deepseek" ? deepseekActivo : aistudioActivo;
     if (activo || (u && u.turnos)) {
       const val = u && u.turnos ? `${fmtTok(u.tokens)} tokens` : "0 tokens";
-      filasTokens.push(`<div class="cuota-tokens-fila"><span class="cuota-tokens-ia"><span class="uso-punto ${ia}"></span>${esc(nombre)}</span><span class="cuota-tokens-val">${esc(val)}</span></div>`);
+      const turnosTxt = u && u.turnos ? `${u.turnos} resp.` : "En espera";
+      filasTokens.push(
+        `<div class="cuota-tokens-fila">` +
+          `<span class="cuota-tokens-ia"><img src="${esc(ICONOS_CUOTA[ia])}" alt="" width="16" height="16"><span>${esc(nombre)}</span><span class="cuota-solo-txt">Solo texto</span></span>` +
+          `<span class="cuota-tokens-der"><span class="cuota-tokens-val">${esc(val)}</span><span class="cuota-tokens-turnos">${esc(turnosTxt)}</span></span>` +
+        `</div>`
+      );
     }
   }
   if (filasTokens.length) {
-    h += `<section class="cuotas-sec tokens"><h3>${esc(trCuota("Proveedores por tokens"))}</h3>` +
-      `<p class="sub">${esc(trCuota("Consumo acumulado en tokens (sin barra de %)"))}</p>` +
-      filasTokens.join("") + `</section>`;
+    h += `<section class="cuotas-sec tokens">` +
+      `<div class="cuota-card-cab"><div class="cuota-card-titulos"><h3>${esc(trCuota("Proveedores por tokens"))}</h3><span class="cuota-sub">${esc(trCuota("Consumo acumulado en tokens (sin barra de %)"))}</span></div><span class="cuota-badge ok">Vía OmniRoute</span></div>` +
+      `<div class="cuota-tokens-lista">${filasTokens.join("")}</div>` +
+      `</section>`;
   }
 
   $("cuotas-cuerpo").innerHTML = h;
   $("cuotas-cuerpo").querySelectorAll("i[data-pct]").forEach(i => { i.style.width = i.dataset.pct + "%"; });   // la CSP no admite style="" en el HTML
-  $("cuotas-act").textContent = d.actualizado ? "Actualizado " + new Date(d.actualizado * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+  $("cuotas-act").textContent = d.actualizado ? "Última lectura " + new Date(d.actualizado * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + " · Local" : "";
+  pintarResumenCuotas(d);
   actualizarBotonesModoCuotas();
 }
 function pintarCuotas(d) {
@@ -2676,6 +3378,7 @@ function alternarCuotas(abrir) {
   cuotasBoton.setAttribute("aria-expanded", String(abrir));
   if (abrir) {
     actualizarBotonesModoCuotas();
+    pintarResumenCuotas(ULTIMAS_CUOTAS || {});
     cargarCuotas(false);
   }
 }
@@ -2684,9 +3387,8 @@ $("cuotas-modo")?.querySelectorAll("button[data-modo-cuotas]").forEach(b => {
   b.addEventListener("click", () => fijarModoCuotas(b.dataset.modoCuotas));
 });
 cuotasBoton.addEventListener("click", () => alternarCuotas());
-cuotasBoton.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); alternarCuotas(); } });
+$("cuotas-volver")?.addEventListener("click", () => { alternarCuotas(false); cuotasBoton.focus(); });
 $("cuotas-refrescar").addEventListener("click", () => cargarCuotas(true));
-document.addEventListener("mousedown", e => { if (!cuotasPanel.hidden && !cuotasPanel.contains(e.target) && !cuotasBoton.contains(e.target)) alternarCuotas(false); });
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && !cuotasPanel.hidden) { e.stopPropagation(); alternarCuotas(false); cuotasBoton.focus(); }
 }, true);
@@ -2759,6 +3461,8 @@ function pintarActualizacion() {
       : trAct("Ajustes");
     ajustesBtn.title = etq;
     ajustesBtn.setAttribute("aria-label", etq);
+    const blAjustes = $("bl-ajustes");
+    if (blAjustes) { blAjustes.title = etq; blAjustes.setAttribute("aria-label", etq); }
   }
 
   const banner = $("banner-actualizacion");

@@ -1,4 +1,5 @@
 import { test, expect } from './servidor-aislado';
+import { abrirAjustes } from './ayudas';
 
 const RELEASE_NUEVO = {
   actual: '0.2.2',
@@ -55,7 +56,7 @@ test.describe('UI clásica: avisos de actualización y recarga segura', () => {
     await expect(page.locator('#ajustes-insignia')).toBeVisible();
     expect(peticiones).toBe(1);
 
-    await page.locator('#ajustes').click();
+    await abrirAjustes(page);
     await expect(page.locator('#act-ajustes-estado')).toContainText('Parley 0.3.0 disponible (tienes 0.2.2).');
     await expect(page.locator('#act-ajustes-actualizar')).toBeVisible();
   });
@@ -101,7 +102,7 @@ test.describe('UI clásica: avisos de actualización y recarga segura', () => {
     await expect(page.locator('#banner-actualizacion')).toBeHidden();
     await expect(page.locator('#ajustes-insignia')).toBeHidden();
 
-    await page.locator('#ajustes').click();
+    await abrirAjustes(page);
     await expect(page.locator('#act-ajustes-error')).toBeHidden();
     await page.locator('#act-buscar').click();
     await expect(page.locator('#act-ajustes-error')).toBeVisible();

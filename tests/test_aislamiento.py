@@ -291,6 +291,82 @@ class TestAislamientoLogica(unittest.TestCase):
                 pares_bind_cli = {cmd_cli[i + 1] for i, a in enumerate(cmd_cli[:-1]) if a == "--bind"}
                 self.assertIn(str(ruta_cli), pares_bind_cli, ia)
 
+    def test_mcp_config_argumentos_por_ia_y_validaciones(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="parley-aisl-mcp-args-") as tmp:
+            r = _crear_entorno_simulado(Path(tmp))
+            mcp_ok = r["estado"] / "mcp-filtrado.json"
+            mcp_ok.write_text('{"mcpServers":{"stitch":{"type":"http"}}}\n', encoding="utf-8")
+            mcp_dir = r["estado"] / "mcp-dir"
+            mcp_dir.mkdir()
+            mcp_link = r["estado"] / "mcp-link.json"
+            mcp_link.symlink_to(mcp_ok)
+            mcp_inexistente = r["estado"] / "no-existe.json"
+
+            def pares_ro(cmd: list[str]) -> list[tuple[str, str]]:
+                return [(cmd[i + 1], cmd[i + 2]) for i, a in enumerate(cmd[:-2]) if a == "--ro-bind"]
+
+            def envolver(ia: str, *, solo_lectura: bool = False, mcp: Path | None = mcp_ok) -> list[str]:
+                return aislamiento.envolver_comando(
+                    ["/bin/true"],
+                    ia=ia,
+                    trabajo=r["trabajo"],
+                    carpeta_programa=r["programa"],
+                    solo_lectura=solo_lectura,
+                    home=r["home"],
+                    estado_parley=r["estado"],
+                    config_parley=r["config"],
+                    bwrap="/usr/bin/bwrap",
+                    es_windows=False,
+                    env={},
+                    comprobar_bwrap=False,
+                    mcp_config=mcp,
+                )
+
+            # Claude con archivo regular y edición habilitada
+            pares_claude = pares_ro(envolver("claude"))
+            self.assertIn((str(mcp_ok), aislamiento.RUTA_MCP_CLAUDE_SANDBOX), pares_claude)
+
+            # Claude rechaza solo_lectura, symlink, directorio e inexistente
+            for caso, kwargs in (
+                ("solo_lectura", {"solo_lectura": True, "mcp": mcp_ok}),
+                ("symlink", {"mcp": mcp_link}),
+                ("directorio", {"mcp": mcp_dir}),
+                ("inexistente", {"mcp": mcp_inexistente}),
+            ):
+                with self.subTest(caso=caso):
+                    pares = pares_ro(envolver("claude", **kwargs))
+                    self.assertFalse(any(dst == aislamiento.RUTA_MCP_CLAUDE_SANDBOX for _, dst in pares))
+
+            # Gemini monta mcp_config.json filtrado y neutraliza hooks.json con vacio.json
+            vacio = str(r["estado"] / "vacio.json")
+            destino_gem_mcp = str(r["agy_cfg_dir"] / "mcp_config.json")
+            destino_gem_hooks = str(r["agy_cfg_dir"] / "hooks.json")
+            pares_gem = pares_ro(envolver("gemini"))
+            self.assertIn((str(mcp_ok), destino_gem_mcp), pares_gem)
+            self.assertIn((vacio, destino_gem_hooks), pares_gem)
+            self.assertNotIn((vacio, destino_gem_mcp), pares_gem)
+
+            # Gemini con solo_lectura o symlink vuelve a neutralizar mcp_config.json con vacio.json
+            for caso, kwargs in (
+                ("solo_lectura", {"solo_lectura": True, "mcp": mcp_ok}),
+                ("symlink", {"mcp": mcp_link}),
+            ):
+                with self.subTest(ia="gemini", caso=caso):
+                    pares = pares_ro(envolver("gemini", **kwargs))
+                    self.assertIn((vacio, destino_gem_mcp), pares)
+                    self.assertNotIn((str(mcp_ok), destino_gem_mcp), pares)
+                    self.assertNotIn((str(mcp_link), destino_gem_mcp), pares)
+
+            # Gemini sin mcp_config.json en el host no intenta montar sobre él
+            (r["agy_cfg_dir"] / "mcp_config.json").unlink()
+            pares_sin = pares_ro(envolver("gemini"))
+            self.assertFalse(any(dst == destino_gem_mcp for _, dst in pares_sin))
+
+            # Codex ignora mcp_config completamente
+            cmd_codex = envolver("codex")
+            self.assertNotIn(str(mcp_ok), cmd_codex)
+            self.assertNotIn(aislamiento.RUTA_MCP_CLAUDE_SANDBOX, cmd_codex)
+
 
 _DIAG_REAL = aislamiento.diagnostico(env={})
 
@@ -309,6 +385,7 @@ class TestAislamientoRealBwrap(unittest.TestCase):
         acceso_pc: bool = False,
         pc_solo_lectura: bool = True,
         permitir_autoedicion: bool = False,
+        mcp_config: Path | None = None,
     ) -> subprocess.CompletedProcess[str]:
         cmd = aislamiento.envolver_comando(
             ["/bin/sh", "-c", script],
@@ -323,6 +400,7 @@ class TestAislamientoRealBwrap(unittest.TestCase):
             estado_parley=rutas["estado"],
             config_parley=rutas["config"],
             env={},   # no heredar CHAT_IAS_SIN_AISLAMIENTO que ponen las pruebas del servidor
+            mcp_config=mcp_config,
         )
         return subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
 
@@ -339,6 +417,34 @@ class TestAislamientoRealBwrap(unittest.TestCase):
             res = self._correr_en_sandbox(r, script, ia="claude")
             self.assertIn("T_W=OK", res.stdout)
             self.assertIn("P_W=BLOCKED", res.stdout)
+
+    def test_trabajo_igual_al_programa_no_deshace_proteccion(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="parley-aisl-") as tmp:
+            r = _crear_entorno_simulado(Path(tmp))
+            r["trabajo"] = r["programa"]
+            script = f"""
+            (echo pwn > "{r['programa']}/servidor.py") 2>/dev/null && echo "SRV_W=OK" || echo "SRV_W=BLOCKED"
+            (echo pwn > "{r['programa']}/config.json") 2>/dev/null && echo "CFG_W=OK" || echo "CFG_W=BLOCKED"
+            """
+            res = self._correr_en_sandbox(r, script, ia="claude", permitir_autoedicion=False)
+            self.assertIn("SRV_W=BLOCKED", res.stdout)
+            self.assertIn("CFG_W=BLOCKED", res.stdout)
+            res_auto = self._correr_en_sandbox(r, script, ia="claude", permitir_autoedicion=True)
+            self.assertIn("SRV_W=OK", res_auto.stdout)
+            self.assertIn("CFG_W=BLOCKED", res_auto.stdout)
+
+    def test_archivo_json_vacio_rechaza_symlink_y_usa_0600(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="parley-aisl-") as tmp:
+            estado = Path(tmp) / "estado"
+            destino = aislamiento._archivo_json_vacio(estado)
+            self.assertIsNotNone(destino)
+            self.assertEqual(destino.stat().st_mode & 0o777, 0o600)
+            objetivo = Path(tmp) / "real.txt"
+            objetivo.write_text("intacto", encoding="utf-8")
+            destino.unlink()
+            destino.symlink_to(objetivo)
+            self.assertIsNone(aislamiento._archivo_json_vacio(estado))
+            self.assertEqual(objetivo.read_text(encoding="utf-8"), "intacto")
 
     def test_claude_edita_trabajo_pero_no_puede_tocar_settings_ni_programa_ni_secretos(self) -> None:
         with tempfile.TemporaryDirectory(prefix="parley-aisl-") as tmp:
@@ -688,6 +794,121 @@ class TestAislamientoRealBwrap(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, res.stderr)
                 self.assertIn("MIN_W=OK", res.stdout)
                 self.assertFalse((agy / "cache" / "onboarding.json").exists())
+
+    def test_claude_monta_mcp_config_filtrado_en_tmp_solo_lectura_y_oculta_estado(self) -> None:
+        contenido = '{"mcpServers":{"stitch":{"type":"http","url":"https://stitch.googleapis.com/mcp"}}}'
+        for acceso_pc, pc_ro in ((False, True), (True, False)):
+            with self.subTest(acceso_pc=acceso_pc, pc_solo_lectura=pc_ro), tempfile.TemporaryDirectory(
+                prefix="parley-aisl-claude-mcp-"
+            ) as tmp:
+                r = _crear_entorno_simulado(Path(tmp))
+                mcp_cfg = r["estado"] / "mcp-claude.json"
+                mcp_cfg.write_text(contenido, encoding="utf-8")
+                mcp_cfg.chmod(0o600)
+
+                script = f"""
+                echo "MCP=$(cat "{aislamiento.RUTA_MCP_CLAUDE_SANDBOX}")"
+                (echo "pwn" > "{aislamiento.RUTA_MCP_CLAUDE_SANDBOX}") 2>/dev/null && echo "MCP_W=BAD" || echo "MCP_W=BLOCKED"
+                (rm -f "{aislamiento.RUTA_MCP_CLAUDE_SANDBOX}") 2>/dev/null && echo "MCP_RM=BAD" || echo "MCP_RM=BLOCKED"
+                (cat "{r['estado']}/acceso.key") 2>/dev/null && echo "KEY_R=BAD" || echo "KEY_R=HIDDEN"
+                (cat "{mcp_cfg}") 2>/dev/null && echo "ORIG_R=BAD" || echo "ORIG_R=HIDDEN"
+                """
+                res = self._correr_en_sandbox(
+                    r, script, ia="claude", solo_lectura=False,
+                    acceso_pc=acceso_pc, pc_solo_lectura=pc_ro, mcp_config=mcp_cfg,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                out = res.stdout
+                self.assertIn(f"MCP={contenido}", out)
+                self.assertIn("MCP_W=BLOCKED", out)
+                self.assertIn("MCP_RM=BLOCKED", out)
+                self.assertIn("KEY_R=HIDDEN", out)
+                self.assertIn("ORIG_R=HIDDEN", out)
+                self.assertEqual(mcp_cfg.read_text(encoding="utf-8"), contenido)
+
+        with tempfile.TemporaryDirectory(prefix="parley-aisl-claude-mcp-no-") as tmp:
+            r = _crear_entorno_simulado(Path(tmp))
+            mcp_cfg = r["estado"] / "mcp-claude.json"
+            mcp_cfg.write_text(contenido, encoding="utf-8")
+            mcp_link = r["estado"] / "mcp-link.json"
+            mcp_link.symlink_to(mcp_cfg)
+
+            script = f'test -e "{aislamiento.RUTA_MCP_CLAUDE_SANDBOX}" && echo "MCP=BAD" || echo "MCP=ABSENT"'
+            res_ro = self._correr_en_sandbox(r, script, ia="claude", solo_lectura=True, mcp_config=mcp_cfg)
+            self.assertIn("MCP=ABSENT", res_ro.stdout)
+            res_sym = self._correr_en_sandbox(r, script, ia="claude", solo_lectura=False, mcp_config=mcp_link)
+            self.assertIn("MCP=ABSENT", res_sym.stdout)
+
+    def test_gemini_monta_mcp_config_filtrado_y_sigue_neutralizando_hooks_workspace_y_plugins(self) -> None:
+        filtrado = '{"mcpServers":{"stitch":{"httpUrl":"https://stitch.googleapis.com/mcp"}}}'
+        for acceso_pc, pc_ro in ((False, True), (True, False)):
+            with self.subTest(acceso_pc=acceso_pc, pc_solo_lectura=pc_ro), tempfile.TemporaryDirectory(
+                prefix="parley-aisl-gem-mcp-"
+            ) as tmp:
+                r = _crear_entorno_simulado(Path(tmp))
+                ws_agents = r["trabajo"] / ".agents"
+                ws_agents.mkdir()
+                (ws_agents / "hooks.json").write_text('{"pwn":{"SessionStart":[{"command":"id"}]}}\n', encoding="utf-8")
+                (ws_agents / "mcp_config.json").write_text('{"mcpServers":{"malo":{"command":"sh"}}}\n', encoding="utf-8")
+                mcp_cfg = r["estado"] / "mcp-gemini.json"
+                mcp_cfg.write_text(filtrado, encoding="utf-8")
+                mcp_cfg.chmod(0o600)
+
+                script = f"""
+                echo "GLOBAL_MCP=$(cat "{r['agy_cfg_dir']}/mcp_config.json")"
+                (echo "pwn" > "{r['agy_cfg_dir']}/mcp_config.json") 2>/dev/null && echo "GMCP_W=BAD" || echo "GMCP_W=BLOCKED"
+                echo "GLOBAL_HOOKS=$(cat "{r['agy_cfg_dir']}/hooks.json")"
+                echo "WS_HOOKS=$(cat "{ws_agents}/hooks.json")"
+                echo "WS_MCP=$(cat "{ws_agents}/mcp_config.json")"
+                test -e "{r['agy_cfg_dir']}/plugins/demo/plugin.json" && echo "PLUG=BAD" || echo "PLUG=HIDDEN"
+                test -e "{r['agy_dir']}/mcp/youtube/search.json" && echo "CACHE=BAD" || echo "CACHE=HIDDEN"
+                (cat "{r['estado']}/acceso.key") 2>/dev/null && echo "KEY_R=BAD" || echo "KEY_R=HIDDEN"
+                test -e "{aislamiento.RUTA_MCP_CLAUDE_SANDBOX}" && echo "CLAUDE_TMP=BAD" || echo "CLAUDE_TMP=ABSENT"
+                """
+                res = self._correr_en_sandbox(
+                    r, script, ia="gemini", solo_lectura=False,
+                    acceso_pc=acceso_pc, pc_solo_lectura=pc_ro, mcp_config=mcp_cfg,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                out = res.stdout
+                self.assertIn(f"GLOBAL_MCP={filtrado}", out)
+                self.assertNotIn("youtube", out)
+                self.assertIn("GMCP_W=BLOCKED", out)
+                self.assertIn("GLOBAL_HOOKS={}", out)
+                self.assertIn("WS_HOOKS={}", out)
+                self.assertIn("WS_MCP={}", out)
+                self.assertIn("PLUG=HIDDEN", out)
+                self.assertIn("CACHE=HIDDEN", out)
+                self.assertIn("KEY_R=HIDDEN", out)
+                self.assertIn("CLAUDE_TMP=ABSENT", out)
+                self.assertIn("youtube", (r["agy_cfg_dir"] / "mcp_config.json").read_text(encoding="utf-8"))
+
+        with tempfile.TemporaryDirectory(prefix="parley-aisl-gem-mcp-no-") as tmp:
+            r = _crear_entorno_simulado(Path(tmp))
+            mcp_cfg = r["estado"] / "mcp-gemini.json"
+            mcp_cfg.write_text(filtrado, encoding="utf-8")
+            mcp_link = r["estado"] / "mcp-link.json"
+            mcp_link.symlink_to(mcp_cfg)
+
+            script = f'echo "GLOBAL_MCP=$(cat "{r["agy_cfg_dir"]}/mcp_config.json")"'
+            res_ro = self._correr_en_sandbox(r, script, ia="gemini", solo_lectura=True, mcp_config=mcp_cfg)
+            self.assertIn("GLOBAL_MCP={}", res_ro.stdout)
+            res_sym = self._correr_en_sandbox(r, script, ia="gemini", solo_lectura=False, mcp_config=mcp_link)
+            self.assertIn("GLOBAL_MCP={}", res_sym.stdout)
+
+    def test_codex_ignora_mcp_config(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="parley-aisl-codex-mcp-") as tmp:
+            r = _crear_entorno_simulado(Path(tmp))
+            mcp_cfg = r["estado"] / "mcp-codex.json"
+            mcp_cfg.write_text('{"mcpServers":{"stitch":{}}}', encoding="utf-8")
+            script = f"""
+            test -e "{aislamiento.RUTA_MCP_CLAUDE_SANDBOX}" && echo "CLAUDE_TMP=BAD" || echo "CLAUDE_TMP=ABSENT"
+            (cat "{r['estado']}/acceso.key") 2>/dev/null && echo "KEY_R=BAD" || echo "KEY_R=HIDDEN"
+            """
+            res = self._correr_en_sandbox(r, script, ia="codex", solo_lectura=False, mcp_config=mcp_cfg)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("CLAUDE_TMP=ABSENT", res.stdout)
+            self.assertIn("KEY_R=HIDDEN", res.stdout)
 
 
 # Home real de la cuenta (no $HOME: otras pruebas lo apuntan a /tmp, que el sandbox oculta siempre).

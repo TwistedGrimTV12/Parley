@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from collections.abc import Iterable, Mapping
@@ -38,6 +39,7 @@ from pathlib import Path
 
 ENV_DESACTIVAR = "CHAT_IAS_SIN_AISLAMIENTO"
 ENV_AUTOEDICION = "CHAT_IAS_PERMITIR_AUTOEDICION"
+RUTA_MCP_CLAUDE_SANDBOX = "/tmp/.parley-mcp-claude.json"
 
 # Variables internas del servidor/lanzador que nunca deben heredarse en procesos de IA.
 VARS_INTERNAS_PROHIBIDAS = frozenset((
@@ -363,12 +365,33 @@ def _archivo_json_vacio(dir_estado: Path) -> Path | None:
         if destino.is_symlink():
             return None
         if not destino.is_file() or destino.read_text(encoding="utf-8") != "{}\n":
-            fd = os.open(destino, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(destino, flags, 0o600)
+            try:
+                if hasattr(os, "fchmod"):
+                    os.fchmod(fd, 0o600)
+            except OSError:
+                os.close(fd)
+                raise
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write("{}\n")
         return destino
     except OSError:
         return None
+
+
+def _validar_archivo_mcp(mcp_config: Path | None) -> Path | None:
+    """Devuelve la ruta absoluta de `mcp_config` solo si es un archivo regular (sin symlinks)."""
+    if mcp_config is None:
+        return None
+    ruta = Path(os.path.abspath(mcp_config))
+    try:
+        st = os.lstat(ruta)
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        return None
+    return ruta
 
 
 def _neutralizar_extensiones_gemini(
@@ -377,13 +400,18 @@ def _neutralizar_extensiones_gemini(
     base_home: Path,
     dir_trabajo: Path,
     dir_estado: Path,
+    mcp_config: Path | None = None,
 ) -> None:
     """Impide que `agy` herede servidores MCP, hooks o plugins globales o del workspace (M-5)."""
     archivos_json: list[Path] = []
     dir_gem_cfg = base_home / ".gemini" / "config"
     for nombre in _ARCHIVOS_AGY_NEUTRALIZAR:
         ruta = dir_gem_cfg / nombre
-        if ruta.is_file():
+        if not ruta.is_file():
+            continue
+        if nombre == "mcp_config.json" and mcp_config is not None:
+            args += ["--ro-bind", str(mcp_config), str(ruta)]
+        else:
             archivos_json.append(ruta)
     for sub in _DIRS_AGY_WORKSPACE:
         base_ws = dir_trabajo / sub
@@ -469,6 +497,7 @@ def envolver_comando(
     env: Mapping[str, str] | None = None,
     comprobar_bwrap: bool = True,
     lectura_extra: Iterable[Path] = (),
+    mcp_config: Path | None = None,
 ) -> list[str]:
     """Envuelve un comando de CLI dentro de bubblewrap en Linux.
 
@@ -481,6 +510,8 @@ def envolver_comando(
       la recomendación de A-2; con `pc_solo_lectura=False` permite editar `$HOME` manteniendo
       protegidos los secretos de Parley, el código del programa y las configs de las CLIs.
     - `lectura_extra`: rutas bajo `$HOME` que vuelven en solo lectura cuando `$HOME` va vacío.
+    - `mcp_config`: archivo JSON regular (sin symlinks) con los servidores MCP permitidos; se
+      ignora si `solo_lectura=True`, para `codex` o si la validación falla.
     - `permitir_autoedicion`: solo si es True (o `CHAT_IAS_PERMITIR_AUTOEDICION=1` en el entorno
       del lanzador) se deja editable `carpeta_programa`. Nunca se lee de `config.json`.
     """
@@ -574,8 +605,8 @@ def envolver_comando(
         for nombre_interno in ("config.json", "uso.json"):
             _agregar_ro_si_existe(args, dir_programa / nombre_interno)
 
-        # Si la carpeta de trabajo vive dentro del programa, el --ro-bind anterior la dejaría sin escritura.
-        if not solo_lectura and dir_trabajo.is_dir() and _es_subruta(dir_trabajo, dir_programa):
+        # Si la carpeta de trabajo vive dentro del programa (subcarpeta estricta), el --ro-bind anterior la dejaría sin escritura.
+        if not solo_lectura and dir_trabajo.is_dir() and dir_trabajo != dir_programa and _es_subruta(dir_trabajo, dir_programa):
             args += ["--bind", str(dir_trabajo), str(dir_trabajo)]
 
     #    c) Configuraciones de permisos de las CLIs en solo lectura. Sin acceso_pc, las de otras CLIs
@@ -589,6 +620,9 @@ def envolver_comando(
         _agregar_ro_si_existe(args, ruta)
 
     #    d) Aislamiento cruzado de credenciales entre CLIs y bloqueo de MCP/hooks de agy (M-5).
+    mcp_valido = None if solo_lectura else _validar_archivo_mcp(mcp_config)
+    if ia_norm == "claude" and mcp_valido is not None:
+        args += ["--ro-bind", str(mcp_valido), RUTA_MCP_CLAUDE_SANDBOX]
     if ia_norm != "claude":
         _agregar_ocultar_archivo(args, base_home / ".claude" / ".credentials.json")
     if ia_norm != "codex":
@@ -606,6 +640,7 @@ def envolver_comando(
             base_home=base_home,
             dir_trabajo=dir_trabajo,
             dir_estado=dir_estado,
+            mcp_config=mcp_valido,
         )
         if not estado_existia and dir_estado.is_dir():
             _agregar_tmpfs_si_dir(args, dir_estado, evitar_si_contiene=dir_trabajo)

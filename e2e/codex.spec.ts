@@ -1,4 +1,5 @@
 import { test, expect, Page } from './servidor-aislado';
+import { abrirAjustes, clicChip } from './ayudas';
 
 const MODELOS_PRUEBA = {
   claude: [
@@ -110,15 +111,59 @@ test.describe('Integración de Codex en Parley', () => {
     await expect(quien.locator('option[value="todos"]')).toHaveText('Responden los tres');
     await expect(quien.locator('option[value="codex"]')).toBeEnabled();
 
+    await clicChip(page, 'codex');
+    await page.keyboard.press('Escape');
     const btnRapido = page.locator('.modelo-rapido[data-ia="codex"]');
     await expect(btnRapido).toBeVisible();
     await expect(btnRapido).not.toHaveClass(/inactivo/);
     await expect(page.locator('#mr-codex')).toHaveText('Codex · por defecto');
-    await expect(page.locator('#uso-codex')).toBeVisible();
+    await expect(page.locator('#uso-codex')).not.toHaveAttribute('hidden', /.*/);
 
     await btnRapido.click();
+    await expect(page.locator('#modelo-popover')).toBeVisible();
+    await page.locator('#modelo-popover .mp-mas').click();
     await expect(page.locator('#panel-ajustes')).toBeVisible();
     await expect(page.locator('#codex-sin-bin')).toBeHidden();
+  });
+
+  test('el popover de modelo guarda al momento el modelo y el esfuerzo de Codex', async ({ page, servidor }) => {
+    const enviados: Record<string, unknown>[] = [];
+    await mockearBase(page, { codexDisponible: true });
+    await page.route('**/config', async (r) => {
+      const cuerpo = JSON.parse(r.request().postData() || '{}');
+      enviados.push(cuerpo);
+      await r.fulfill({ json: configBase(Object.assign({}, ...enviados)) });
+    });
+    await page.goto(`${servidor.url}/?chat=1`);
+    await clicChip(page, 'codex');
+    await page.keyboard.press('Escape');
+
+    const pastilla = page.locator('.modelo-rapido[data-ia="codex"]');
+    await pastilla.click();
+    const pop = page.locator('#modelo-popover');
+    await expect(pop).toBeVisible();
+    await expect(pastilla).toHaveAttribute('aria-expanded', 'true');
+    await expect(pop).toContainText('Modelo de Codex');
+    const opciones = pop.locator('.mp-opcion');
+    await expect(opciones).toHaveCount(3);
+    await expect(opciones.first()).toHaveClass(/activa/);
+
+    await opciones.filter({ hasText: 'GPT-5.4' }).click();
+    await expect.poll(() => enviados.length).toBe(1);
+    expect(enviados[0]).toEqual({ codex_modelo: 'gpt-5.4' });
+    await expect(pop.locator('.mp-opcion.activa')).toContainText('GPT-5.4');
+    await expect(pop.locator('.mp-segmentos button')).toHaveCount(6);
+
+    await pop.locator('.mp-segmentos button[data-nivel="high"]').click();
+    await expect.poll(() => enviados.length).toBe(2);
+    expect(enviados[1]).toEqual({ codex_esfuerzo: 'high' });
+    await expect(page.locator('#mr-codex')).toHaveText('Codex · GPT-5.4 · alto');
+    await expect(page.locator('#panel-ajustes')).toBeHidden();
+
+    await page.keyboard.press('Escape');
+    await expect(pop).toBeHidden();
+    await expect(pastilla).toBeFocused();
+    await expect(pastilla).toHaveAttribute('aria-expanded', 'false');
   });
 
   test('oculta Codex del selector y avisa si el CLI no está instalado', async ({ page, servidor }) => {
@@ -135,10 +180,11 @@ test.describe('Integración de Codex en Parley', () => {
 
     const btnRapido = page.locator('.modelo-rapido[data-ia="codex"]');
     await expect(btnRapido).toHaveClass(/inactivo/);
+    await expect(btnRapido).toBeHidden();
     await expect(page.locator('#mr-codex')).toHaveText('Codex · sin instalar');
-    await expect(page.locator('#uso-codex')).toBeHidden();
+    await expect(page.locator('#uso-codex')).toHaveAttribute('hidden', '');
 
-    await btnRapido.click();
+    await abrirAjustes(page);
     await expect(page.locator('#codex-sin-bin')).toBeVisible();
   });
 
@@ -155,7 +201,10 @@ test.describe('Integración de Codex en Parley', () => {
     });
 
     await page.goto(`${servidor.url}/?chat=1`);
+    await clicChip(page, 'codex');
+    await page.keyboard.press('Escape');
     await page.locator('#mr-codex').click();
+    await page.locator('#modelo-popover .mp-mas').click();
 
     const tarjetas = page.locator('#codex-tarjetas .tarjeta');
     await expect(tarjetas).toHaveCount(3);
@@ -187,6 +236,7 @@ test.describe('Integración de Codex en Parley', () => {
 
     // El campo manual «otro» prevalece sobre la tarjeta elegida
     await page.locator('#mr-codex').click();
+    await page.locator('#modelo-popover .mp-mas').click();
     await page.locator('#codex_modelo_otro').fill('gpt-6.2-sol');
     await expect(page.locator('#aj-resumen')).toContainText('Codex gpt-6.2-sol · muy alto');
 
@@ -263,7 +313,7 @@ test.describe('Integración de Codex en Parley', () => {
 
     await page.goto(`${servidor.url}/?chat=1`);
     // «Quién responde» empieza vacío: se elige solo Codex.
-    await page.locator('.quien-chip[data-valor="codex"]').click();
+    await clicChip(page, 'codex');
     await expect(page.locator('#quien')).toHaveValue('codex');
     await page.locator('#texto').fill('Ejecuta las pruebas');
     await page.locator('#enviar').click();
@@ -288,7 +338,7 @@ test.describe('Integración de Codex en Parley', () => {
 
     // Uso acumulado en tokens (sin barra de %) y tiempo en el encabezado
     await expect(page.locator('#uso-codex .uso-t')).toHaveText('12 k tokens');
-    await expect(page.locator('#uso-codex .uso-barra')).toBeHidden();
+    await expect(page.locator('#uso-codex .uso-barra')).toHaveAttribute('hidden', '');
     await expect(page.locator('#tiempo-codex')).toHaveText('⏱ 4s');
   });
 });

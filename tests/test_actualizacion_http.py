@@ -12,6 +12,34 @@ class ActualizacionHTTP(Base):
             self.assertEqual(estado, 502, cuerpo)
             reiniciar.assert_not_called()
 
+    def test_actualizacion_concurrente_devuelve_409(self):
+        import threading
+        en_curso = threading.Event()
+        soltar = threading.Event()
+        llamadas = []
+
+        def actualizar_lento():
+            llamadas.append(1)
+            en_curso.set()
+            soltar.wait(timeout=5)
+            raise a.ErrorActualizacion('Abortada')
+
+        resultado_1 = []
+        with mock.patch.object(a, 'actualizar', side_effect=actualizar_lento), \
+             mock.patch.object(servidor, 'reiniciar_servidor') as reiniciar:
+            hilo = threading.Thread(target=lambda: resultado_1.append(self.pedir('POST', '/actualizar', {}, self.propias())))
+            hilo.start()
+            self.assertTrue(en_curso.wait(timeout=5))
+            estado_2, cuerpo_2, _ = self.pedir('POST', '/actualizar', {}, self.propias())
+            soltar.set()
+            hilo.join(timeout=5)
+            self.assertEqual(estado_2, 409, cuerpo_2)
+            self.assertEqual(resultado_1[0][0], 502)
+            self.assertEqual(len(llamadas), 1)
+            reiniciar.assert_not_called()
+            # Tras fallar, el candado queda libre para un reintento.
+            self.assertFalse(servidor._candado_actualizar.locked())
+
     def test_error_version_no_repite_lectura(self):
         with mock.patch.object(a, 'version_actual', side_effect=a.ErrorActualizacion('VERSION ilegible')) as leer:
             estado, cuerpo, _ = self.pedir('GET', '/actualizacion', cabeceras=self.propias())

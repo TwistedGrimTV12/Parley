@@ -1,5 +1,6 @@
 /* ==========================================================================
    Parley — Tokens de diseño (fuente única de verdad)
+   Paleta Grafito Neutro + violeta (oscuro y claro) según diseno/stitch/.
    Los usa estilos.css hoy y las pantallas de Angular después: no dupliques estos valores.
    Tres bloques: oscuro (por defecto), claro automático y claro forzado.
    ========================================================================== */
@@ -9,103 +10,118 @@
 
   /* Tipografía (misma pila en la app actual y en Angular) */
   --fuente: 'Inter', 'Noto Sans', 'Liberation Sans', -apple-system, 'Segoe UI', Roboto, system-ui, sans-serif;
+  --fuente-titulos: 'Plus Jakarta Sans', var(--fuente);
   --fuente-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, monospace;
 
-  /* Superficies: marrón-grafito cálido, sin negro puro */
-  --fondo: #1a1712;
-  --cabecera-fondo: rgba(26, 23, 18, 0.88);
-  --superficie: #221e18;
-  --superficie-2: #2b261f;
-  --superficie-hover: #363026;
-  --superficie-sutil: rgba(255, 244, 224, 0.045);
-  --superficie-codigo: #171410;
-  --popover-fondo: rgba(34, 30, 24, 0.97);
+  /* Superficies: grafito neutro sin bordes (separación por tono) */
+  --fondo: #1f1f23;
+  --cabecera-fondo: rgba(31, 31, 35, 0.92);
+  --superficie-panel: #26262b;
+  --superficie: #2c2c32;
+  --superficie-activa: #35353c;
+  --superficie-2: #35353c;
+  --superficie-hover: #3f3f47;
+  --superficie-sutil: rgba(232, 232, 236, 0.045);
+  --superficie-codigo: #2c2c32;
+  --popover-fondo: rgba(44, 44, 50, 0.98);
 
-  /* Bordes */
-  --borde: rgba(255, 244, 224, 0.11);
-  --borde-suave: rgba(255, 244, 224, 0.065);
-  --borde-foco: rgba(255, 244, 224, 0.24);
-  --img-contorno: oklch(1 0 0 / 0.1);
+  /* Bordes (suaves para modales, tablas y controles heredados) */
+  --borde: rgba(232, 232, 236, 0.08);
+  --borde-suave: rgba(232, 232, 236, 0.05);
+  --borde-foco: rgba(124, 108, 246, 0.45);
+  --img-contorno: rgba(255, 255, 255, 0.08);
 
   /* Tipografía */
-  --texto: #efe9de;
-  --texto-fuerte: #fffaf0;
-  --suave: #a89f90;
-  --muy-suave: #978e80;
-  --enlace: #b3cf84;
-  --enlace-hover: #cfe3aa;
+  --texto: #e8e8ec;
+  --texto-fuerte: #ffffff;
+  --texto-codigo: #d6d6df;
+  --suave: #a9a9b4;
+  --muy-suave: #8b8b98;
+  --enlace: #9d90fa;
+  --enlace-hover: #b8affc;
 
-  /* Acento de la app (botones, foco): verde musgo. No es de ninguna IA. */
-  --acento: #587534;
-  --acento-hover: #4a6429;
-  --acento-suave: rgba(138, 170, 84, 0.18);
+  /* Acento de la app (chat activo, envío, foco): violeta */
+  --acento: #7c6cf6;
+  --acento-hover: #8f81f8;
+  --acento-suave: rgba(124, 108, 246, 0.16);
+  --acento-anillo: rgba(124, 108, 246, 0.4);
   --acento-texto: #ffffff;
-  --ia-acento-texto: #1a1712;
-  --acento-linea: #8fae58;
+  --ia-acento-texto: #1f1f23;
+  --acento-linea: #7c6cf6;
 
-  /* «Tú»: arena sobre tinta, neutro, no compite con ninguna IA */
-  --tu-fondo: #2e281e;
-  --tu-borde: rgba(222, 202, 162, 0.26);
-  --tu-texto: #f4ede0;
-  --tu-autor: #dccba6;
-  --tu: #d9c8a2;
-  --tu-suave: rgba(217, 200, 162, 0.14);
+  /* «Tú»: burbuja compacta alineada a la derecha */
+  --tu-fondo: #35353c;
+  --tu-borde: transparent;
+  --tu-texto: #e8e8ec;
+  --tu-autor: #a9a9b4;
+  --tu: #a9a9b4;
+  --tu-suave: rgba(232, 232, 236, 0.1);
 
-  /* Identidad de las IAs: cada una conserva el color de su marca */
+  /* Identidad de las IAs (para Ajustes, Ronda y Cuotas; en chat principal solo logo SVG) */
   --claude: #e58763;
   --claude-suave: rgba(229, 135, 99, 0.14);
-  --claude-borde: rgba(229, 135, 99, 0.36);
-  --gemini: #6ea8ff;
-  --gemini-suave: rgba(110, 168, 255, 0.14);
-  --gemini-borde: rgba(110, 168, 255, 0.36);
-  --codex: #4ad295;
-  --codex-suave: rgba(74, 210, 149, 0.14);
-  --codex-borde: rgba(74, 210, 149, 0.36);
-  --deepseek: #38d1bd;
-  --deepseek-suave: rgba(56, 209, 189, 0.13);
-  --deepseek-borde: rgba(56, 209, 189, 0.34);
-  --aistudio: #f5b942;
-  --aistudio-suave: rgba(245, 185, 66, 0.14);
-  --aistudio-borde: rgba(245, 185, 66, 0.36);
+  --claude-borde: rgba(229, 135, 99, 0.34);
+  --gemini: #6fa8dc;
+  --gemini-suave: rgba(111, 168, 220, 0.14);
+  --gemini-borde: rgba(111, 168, 220, 0.34);
+  --codex: #6fae8b;
+  --codex-suave: rgba(111, 174, 139, 0.14);
+  --codex-borde: rgba(111, 174, 139, 0.34);
+  --deepseek: #4dc4b5;
+  --deepseek-suave: rgba(77, 196, 181, 0.13);
+  --deepseek-borde: rgba(77, 196, 181, 0.34);
+  --aistudio: #d4a24c;
+  --aistudio-suave: rgba(212, 162, 76, 0.14);
+  --aistudio-borde: rgba(212, 162, 76, 0.34);
 
-  /* Tile del avatar: claro fijo en ambos temas para que los logos se vean tal cual */
-  --tile-fondo: #f6f1e6;
-  --tile-borde: rgba(255, 244, 224, 0.2);
+  /* Tile del avatar (para .aj-logo y .msg.Sistema .avatar) */
+  --tile-fondo: #f3f3f7;
+  --tile-borde: rgba(232, 232, 236, 0.14);
 
-  /* Estados semánticos */
-  --ok: #3ddc97;
-  --ok-suave: rgba(61, 220, 151, 0.11);
-  --ok-borde: rgba(61, 220, 151, 0.36);
-  --error: #f87171;
-  --error-suave: rgba(248, 113, 113, 0.11);
-  --error-borde: rgba(248, 113, 113, 0.38);
-  --error-texto: #fca5a5;
-  --pregunta: #fbbf24;
-  --pregunta-fondo: rgba(251, 191, 36, 0.09);
-  --pregunta-borde: rgba(251, 191, 36, 0.36);
-  --pregunta-texto: #fde68a;
-  --pregunta-elegida-texto: #1a1204;
-  --skill-color: #c084fc;
-  --skill-fondo: rgba(192, 132, 252, 0.14);
-  --skill-borde: rgba(192, 132, 252, 0.34);
-  --skill-texto: #e9d5ff;
+  /* Estados semánticos y permisos */
+  --permiso-normal: #6fae8b;
+  --permiso-normal-suave: rgba(111, 174, 139, 0.14);
+  --permiso-peligro: #c25b4e;
+  --permiso-peligro-suave: rgba(194, 91, 78, 0.14);
+  --ok: #6fae8b;
+  --ok-suave: rgba(111, 174, 139, 0.14);
+  --ok-borde: rgba(111, 174, 139, 0.36);
+  --error: #c25b4e;
+  --error-suave: rgba(194, 91, 78, 0.14);
+  --error-borde: rgba(194, 91, 78, 0.38);
+  --error-texto: #f09c91;
+  --pregunta: #d4a24c;
+  --pregunta-fondo: rgba(212, 162, 76, 0.1);
+  --pregunta-borde: rgba(212, 162, 76, 0.36);
+  --pregunta-texto: #eed08e;
+  --pregunta-elegida-texto: #1f1f23;
+  --skill-color: #a99cf8;
+  --skill-fondo: rgba(124, 108, 246, 0.16);
+  --skill-borde: rgba(124, 108, 246, 0.34);
+  --skill-texto: #d9d3ff;
 
-  /* Sombras y lectura */
-  --sombra-msg: 0 1px 2px rgba(0, 0, 0, 0.26), 0 4px 12px rgba(0, 0, 0, 0.18);
-  --sombra-compositor: 0 2px 8px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.24);
-  --sombra-panel: 0 12px 36px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.34);
-  --sombra-popover: 0 14px 36px rgba(0, 0, 0, 0.58), 0 2px 8px rgba(0, 0, 0, 0.32);
-  --scroll-thumb: rgba(255, 244, 224, 0.16);
-  --scroll-thumb-hover: rgba(255, 244, 224, 0.28);
-  --seleccion-fondo: rgba(143, 174, 88, 0.34);
+  /* Sombras, scroll y selección */
+  --sombra-tarjeta: none;
+  --sombra-msg: none;
+  --sombra-compositor: none;
+  --sombra-panel: 0 12px 36px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --sombra-popover: 0 14px 36px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --scroll-thumb: #2c2c32;
+  --scroll-thumb-hover: #35353c;
+  --seleccion-fondo: rgba(124, 108, 246, 0.32);
   --seleccion-texto: #ffffff;
 
   /* Geometría (igual en claro y oscuro) */
-  --ancho-col: 880px;
-  --radio-xs: 7px;
-  --radio-sm: 10px;
-  --radio-md: 14px;
-  --radio-lg: 18px;
+  --ancho-barra: 256px;
+  --ancho-col: 740px;
+  --ancho-burbuja-tu: 520px;
+  --radio-xs: 6px;
+  --radio-sm: 8px;
+  --radio-md: 12px;
+  --radio-lg: 16px;
+  --radio-full: 9999px;
+  --icono-msg: 16px;
+  --icono-pastilla: 14px;
   --avatar-tam: 28px;
   --anillo-sep: 2px;
 }
@@ -115,86 +131,95 @@
   :root:not([data-tema="oscuro"]) {
     color-scheme: light;
 
-    /* Superficies: crema cálido */
-    --fondo: #f6f1e7;
-    --cabecera-fondo: rgba(246, 241, 231, 0.9);
-    --superficie: #fffcf6;
-    --superficie-2: #efe8da;
-    --superficie-hover: #e6dccb;
-    --superficie-sutil: rgba(60, 40, 10, 0.035);
-    --superficie-codigo: #f1ebdd;
-    --popover-fondo: rgba(255, 252, 246, 0.98);
+    /* Superficies: blanco hielo + gris niebla */
+    --fondo: #f6f6f8;
+    --cabecera-fondo: rgba(246, 246, 248, 0.92);
+    --superficie-panel: #ededf1;
+    --superficie: #ffffff;
+    --superficie-activa: #e3e3ea;
+    --superficie-2: #ededf1;
+    --superficie-hover: #e3e3ea;
+    --superficie-sutil: rgba(28, 28, 34, 0.04);
+    --superficie-codigo: #ededf1;
+    --popover-fondo: rgba(255, 255, 255, 0.98);
 
-    --borde: rgba(60, 40, 10, 0.11);
-    --borde-suave: rgba(60, 40, 10, 0.065);
-    --borde-foco: rgba(60, 40, 10, 0.26);
-    --img-contorno: oklch(0 0 0 / 0.1);
+    --borde: rgba(28, 28, 34, 0.09);
+    --borde-suave: rgba(28, 28, 34, 0.06);
+    --borde-foco: rgba(106, 90, 224, 0.5);
+    --img-contorno: rgba(28, 28, 34, 0.1);
 
-    --texto: #26201a;
-    --texto-fuerte: #120e09;
-    --suave: #6a6154;
-    --muy-suave: #6f6556;
-    --enlace: #3f5d22;
-    --enlace-hover: #2f4719;
+    --texto: #1c1c22;
+    --texto-fuerte: #121218;
+    --texto-codigo: #2e2e38;
+    --suave: #5e5e6b;
+    --muy-suave: #686876;
+    --enlace: #5343c6;
+    --enlace-hover: #4132ad;
 
-    --acento: #4b6a2c;
-    --acento-hover: #3d5823;
-    --acento-suave: rgba(75, 106, 44, 0.11);
+    --acento: #6a5ae0;
+    --acento-hover: #5a4acf;
+    --acento-suave: rgba(106, 90, 224, 0.12);
+    --acento-anillo: rgba(106, 90, 224, 0.5);
     --acento-texto: #ffffff;
     --ia-acento-texto: #ffffff;
-    --acento-linea: #4b6a2c;
+    --acento-linea: #6a5ae0;
 
-    --tu-fondo: #ece3d0;
-    --tu-borde: rgba(90, 68, 30, 0.24);
-    --tu-texto: #231d14;
-    --tu-autor: #5b4c30;
-    --tu: #6b5a3a;
-    --tu-suave: rgba(107, 90, 58, 0.12);
+    --tu-fondo: #e3e3ea;
+    --tu-borde: transparent;
+    --tu-texto: #1c1c22;
+    --tu-autor: #5e5e6b;
+    --tu: #5e5e6b;
+    --tu-suave: rgba(28, 28, 34, 0.08);
 
     --claude: #b4522f;
     --claude-suave: rgba(180, 82, 47, 0.1);
-    --claude-borde: rgba(180, 82, 47, 0.3);
-    --gemini: #2457c9;
-    --gemini-suave: rgba(36, 87, 201, 0.09);
-    --gemini-borde: rgba(36, 87, 201, 0.28);
-    --codex: #107e55;
-    --codex-suave: rgba(16, 126, 85, 0.09);
-    --codex-borde: rgba(16, 126, 85, 0.3);
+    --claude-borde: rgba(180, 82, 47, 0.28);
+    --gemini: #2563be;
+    --gemini-suave: rgba(37, 99, 190, 0.1);
+    --gemini-borde: rgba(37, 99, 190, 0.28);
+    --codex: #2e7d5b;
+    --codex-suave: rgba(46, 125, 91, 0.1);
+    --codex-borde: rgba(46, 125, 91, 0.28);
     --deepseek: #0f766e;
-    --deepseek-suave: rgba(15, 118, 110, 0.09);
-    --deepseek-borde: rgba(15, 118, 110, 0.3);
-    --aistudio: #a65600;
-    --aistudio-suave: rgba(184, 98, 0, 0.1);
-    --aistudio-borde: rgba(184, 98, 0, 0.3);
+    --deepseek-suave: rgba(15, 118, 110, 0.1);
+    --deepseek-borde: rgba(15, 118, 110, 0.28);
+    --aistudio: #a66900;
+    --aistudio-suave: rgba(166, 105, 0, 0.1);
+    --aistudio-borde: rgba(166, 105, 0, 0.28);
 
-    --tile-fondo: #fffdf8;
-    --tile-borde: rgba(60, 40, 10, 0.16);
+    --tile-fondo: #ffffff;
+    --tile-borde: rgba(28, 28, 34, 0.12);
 
-    --ok: #11803f;
-    --ok-suave: rgba(17, 128, 63, 0.09);
-    --ok-borde: rgba(17, 128, 63, 0.3);
-    --error: #dc2626;
-    --error-suave: rgba(220, 38, 38, 0.08);
-    --error-borde: rgba(220, 38, 38, 0.3);
-    --error-texto: #b91c1c;
-    --pregunta: #b45309;
-    --pregunta-fondo: rgba(217, 119, 6, 0.075);
-    --pregunta-borde: rgba(180, 83, 9, 0.32);
-    --pregunta-texto: #92400e;
+    --permiso-normal: #2e7d5b;
+    --permiso-normal-suave: rgba(46, 125, 91, 0.1);
+    --permiso-peligro: #b84237;
+    --permiso-peligro-suave: rgba(184, 66, 55, 0.1);
+    --ok: #2e7d5b;
+    --ok-suave: rgba(46, 125, 91, 0.1);
+    --ok-borde: rgba(46, 125, 91, 0.3);
+    --error: #b84237;
+    --error-suave: rgba(184, 66, 55, 0.1);
+    --error-borde: rgba(184, 66, 55, 0.3);
+    --error-texto: #9b3329;
+    --pregunta: #a16a0d;
+    --pregunta-fondo: rgba(180, 125, 25, 0.08);
+    --pregunta-borde: rgba(161, 106, 13, 0.3);
+    --pregunta-texto: #855507;
     --pregunta-elegida-texto: #ffffff;
-    --skill-color: #7e22ce;
-    --skill-fondo: rgba(126, 34, 206, 0.09);
-    --skill-borde: rgba(126, 34, 206, 0.25);
-    --skill-texto: #6b21a8;
+    --skill-color: #6a5ae0;
+    --skill-fondo: rgba(106, 90, 224, 0.1);
+    --skill-borde: rgba(106, 90, 224, 0.26);
+    --skill-texto: #5343c6;
 
-    --sombra-msg: 0 1px 2px rgba(60, 40, 10, 0.05), 0 3px 10px rgba(60, 40, 10, 0.05);
-    --sombra-compositor: 0 1px 3px rgba(60, 40, 10, 0.06), 0 8px 24px rgba(60, 40, 10, 0.07);
-    --sombra-panel: 0 16px 40px rgba(60, 40, 10, 0.16), 0 2px 8px rgba(60, 40, 10, 0.07);
-    --sombra-popover: 0 14px 34px rgba(60, 40, 10, 0.16), 0 2px 8px rgba(60, 40, 10, 0.07);
-    --scroll-thumb: rgba(60, 40, 10, 0.18);
-    --scroll-thumb-hover: rgba(60, 40, 10, 0.32);
-    --seleccion-fondo: rgba(75, 106, 44, 0.22);
-    --seleccion-texto: #120e09;
+    --sombra-tarjeta: 0 1px 3px rgba(28, 28, 34, 0.06);
+    --sombra-msg: none;
+    --sombra-compositor: 0 1px 3px rgba(28, 28, 34, 0.06);
+    --sombra-panel: 0 16px 40px rgba(28, 28, 34, 0.14), 0 2px 8px rgba(28, 28, 34, 0.06);
+    --sombra-popover: 0 12px 32px rgba(28, 28, 34, 0.12);
+    --scroll-thumb: #e3e3ea;
+    --scroll-thumb-hover: #5e5e6b;
+    --seleccion-fondo: rgba(106, 90, 224, 0.2);
+    --seleccion-texto: #1c1c22;
   }
 }
 
@@ -202,93 +227,102 @@
 :root[data-tema="claro"] {
   color-scheme: light;
 
-  /* Superficies: crema cálido */
-  --fondo: #f6f1e7;
-  --cabecera-fondo: rgba(246, 241, 231, 0.9);
-  --superficie: #fffcf6;
-  --superficie-2: #efe8da;
-  --superficie-hover: #e6dccb;
-  --superficie-sutil: rgba(60, 40, 10, 0.035);
-  --superficie-codigo: #f1ebdd;
-  --popover-fondo: rgba(255, 252, 246, 0.98);
+  /* Superficies: blanco hielo + gris niebla */
+  --fondo: #f6f6f8;
+  --cabecera-fondo: rgba(246, 246, 248, 0.92);
+  --superficie-panel: #ededf1;
+  --superficie: #ffffff;
+  --superficie-activa: #e3e3ea;
+  --superficie-2: #ededf1;
+  --superficie-hover: #e3e3ea;
+  --superficie-sutil: rgba(28, 28, 34, 0.04);
+  --superficie-codigo: #ededf1;
+  --popover-fondo: rgba(255, 255, 255, 0.98);
 
-  --borde: rgba(60, 40, 10, 0.11);
-  --borde-suave: rgba(60, 40, 10, 0.065);
-  --borde-foco: rgba(60, 40, 10, 0.26);
-  --img-contorno: oklch(0 0 0 / 0.1);
+  --borde: rgba(28, 28, 34, 0.09);
+  --borde-suave: rgba(28, 28, 34, 0.06);
+  --borde-foco: rgba(106, 90, 224, 0.5);
+  --img-contorno: rgba(28, 28, 34, 0.1);
 
-  --texto: #26201a;
-  --texto-fuerte: #120e09;
-  --suave: #6a6154;
-  --muy-suave: #6f6556;
-  --enlace: #3f5d22;
-  --enlace-hover: #2f4719;
+  --texto: #1c1c22;
+  --texto-fuerte: #121218;
+  --texto-codigo: #2e2e38;
+  --suave: #5e5e6b;
+  --muy-suave: #686876;
+  --enlace: #5343c6;
+  --enlace-hover: #4132ad;
 
-  --acento: #4b6a2c;
-  --acento-hover: #3d5823;
-  --acento-suave: rgba(75, 106, 44, 0.11);
+  --acento: #6a5ae0;
+  --acento-hover: #5a4acf;
+  --acento-suave: rgba(106, 90, 224, 0.12);
+  --acento-anillo: rgba(106, 90, 224, 0.5);
   --acento-texto: #ffffff;
   --ia-acento-texto: #ffffff;
-  --acento-linea: #4b6a2c;
+  --acento-linea: #6a5ae0;
 
-  --tu-fondo: #ece3d0;
-  --tu-borde: rgba(90, 68, 30, 0.24);
-  --tu-texto: #231d14;
-  --tu-autor: #5b4c30;
-  --tu: #6b5a3a;
-  --tu-suave: rgba(107, 90, 58, 0.12);
+  --tu-fondo: #e3e3ea;
+  --tu-borde: transparent;
+  --tu-texto: #1c1c22;
+  --tu-autor: #5e5e6b;
+  --tu: #5e5e6b;
+  --tu-suave: rgba(28, 28, 34, 0.08);
 
   --claude: #b4522f;
   --claude-suave: rgba(180, 82, 47, 0.1);
-  --claude-borde: rgba(180, 82, 47, 0.3);
-  --gemini: #2457c9;
-  --gemini-suave: rgba(36, 87, 201, 0.09);
-  --gemini-borde: rgba(36, 87, 201, 0.28);
-  --codex: #107e55;
-  --codex-suave: rgba(16, 126, 85, 0.09);
-  --codex-borde: rgba(16, 126, 85, 0.3);
+  --claude-borde: rgba(180, 82, 47, 0.28);
+  --gemini: #2563be;
+  --gemini-suave: rgba(37, 99, 190, 0.1);
+  --gemini-borde: rgba(37, 99, 190, 0.28);
+  --codex: #2e7d5b;
+  --codex-suave: rgba(46, 125, 91, 0.1);
+  --codex-borde: rgba(46, 125, 91, 0.28);
   --deepseek: #0f766e;
-  --deepseek-suave: rgba(15, 118, 110, 0.09);
-  --deepseek-borde: rgba(15, 118, 110, 0.3);
-  --aistudio: #a65600;
-  --aistudio-suave: rgba(184, 98, 0, 0.1);
-  --aistudio-borde: rgba(184, 98, 0, 0.3);
+  --deepseek-suave: rgba(15, 118, 110, 0.1);
+  --deepseek-borde: rgba(15, 118, 110, 0.28);
+  --aistudio: #a66900;
+  --aistudio-suave: rgba(166, 105, 0, 0.1);
+  --aistudio-borde: rgba(166, 105, 0, 0.28);
 
-  --tile-fondo: #fffdf8;
-  --tile-borde: rgba(60, 40, 10, 0.16);
+  --tile-fondo: #ffffff;
+  --tile-borde: rgba(28, 28, 34, 0.12);
 
-  --ok: #11803f;
-  --ok-suave: rgba(17, 128, 63, 0.09);
-  --ok-borde: rgba(17, 128, 63, 0.3);
-  --error: #dc2626;
-  --error-suave: rgba(220, 38, 38, 0.08);
-  --error-borde: rgba(220, 38, 38, 0.3);
-  --error-texto: #b91c1c;
-  --pregunta: #b45309;
-  --pregunta-fondo: rgba(217, 119, 6, 0.075);
-  --pregunta-borde: rgba(180, 83, 9, 0.32);
-  --pregunta-texto: #92400e;
+  --permiso-normal: #2e7d5b;
+  --permiso-normal-suave: rgba(46, 125, 91, 0.1);
+  --permiso-peligro: #b84237;
+  --permiso-peligro-suave: rgba(184, 66, 55, 0.1);
+  --ok: #2e7d5b;
+  --ok-suave: rgba(46, 125, 91, 0.1);
+  --ok-borde: rgba(46, 125, 91, 0.3);
+  --error: #b84237;
+  --error-suave: rgba(184, 66, 55, 0.1);
+  --error-borde: rgba(184, 66, 55, 0.3);
+  --error-texto: #9b3329;
+  --pregunta: #a16a0d;
+  --pregunta-fondo: rgba(180, 125, 25, 0.08);
+  --pregunta-borde: rgba(161, 106, 13, 0.3);
+  --pregunta-texto: #855507;
   --pregunta-elegida-texto: #ffffff;
-  --skill-color: #7e22ce;
-  --skill-fondo: rgba(126, 34, 206, 0.09);
-  --skill-borde: rgba(126, 34, 206, 0.25);
-  --skill-texto: #6b21a8;
+  --skill-color: #6a5ae0;
+  --skill-fondo: rgba(106, 90, 224, 0.1);
+  --skill-borde: rgba(106, 90, 224, 0.26);
+  --skill-texto: #5343c6;
 
-  --sombra-msg: 0 1px 2px rgba(60, 40, 10, 0.05), 0 3px 10px rgba(60, 40, 10, 0.05);
-  --sombra-compositor: 0 1px 3px rgba(60, 40, 10, 0.06), 0 8px 24px rgba(60, 40, 10, 0.07);
-  --sombra-panel: 0 16px 40px rgba(60, 40, 10, 0.16), 0 2px 8px rgba(60, 40, 10, 0.07);
-  --sombra-popover: 0 14px 34px rgba(60, 40, 10, 0.16), 0 2px 8px rgba(60, 40, 10, 0.07);
-  --scroll-thumb: rgba(60, 40, 10, 0.18);
-  --scroll-thumb-hover: rgba(60, 40, 10, 0.32);
-  --seleccion-fondo: rgba(75, 106, 44, 0.22);
-  --seleccion-texto: #120e09;
+  --sombra-tarjeta: 0 1px 3px rgba(28, 28, 34, 0.06);
+  --sombra-msg: none;
+  --sombra-compositor: 0 1px 3px rgba(28, 28, 34, 0.06);
+  --sombra-panel: 0 16px 40px rgba(28, 28, 34, 0.14), 0 2px 8px rgba(28, 28, 34, 0.06);
+  --sombra-popover: 0 12px 32px rgba(28, 28, 34, 0.12);
+  --scroll-thumb: #e3e3ea;
+  --scroll-thumb-hover: #5e5e6b;
+  --seleccion-fondo: rgba(106, 90, 224, 0.2);
+  --seleccion-texto: #1c1c22;
 }
 
 
 /* Ajustes de apariencia elegidos por el usuario (ver apariencia.js y tema-inicial.js).
-   Sin atributo = valores por defecto de :root (ancho 880 px, fuente Inter). */
-:root[data-ancho="estrecho"] { --ancho-col: 720px; }
-:root[data-ancho="ancho"]    { --ancho-col: 1120px; }
+   Sin atributo = valores por defecto de :root (ancho 740 px, fuente Inter). */
+:root[data-ancho="estrecho"] { --ancho-col: 640px; }
+:root[data-ancho="ancho"]    { --ancho-col: 980px; }
 :root[data-ancho="completo"] { --ancho-col: 100%; }
 :root[data-fuente="sistema"] { --fuente: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
 :root[data-fuente="serif"]   { --fuente: Georgia, 'Iowan Old Style', 'Times New Roman', serif; }

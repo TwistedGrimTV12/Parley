@@ -1,0 +1,25 @@
+{
+  "name": "Parley",
+  "short_name": "Parley",
+  "description": "Chat grupal local con Claude, Gemini y Codex",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#161925",
+  "theme_color": "#161925",
+  "icons": [
+    {
+      "src": "/iconos/chat-ias-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/iconos/chat-ias-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

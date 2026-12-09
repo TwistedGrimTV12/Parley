@@ -1,4 +1,5 @@
 import { test, expect } from './servidor-aislado';
+import { clicChip, nuevoChat } from './ayudas';
 
 const CUOTAS = {
   claude: {
@@ -36,7 +37,7 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
     await expect(page.locator('#uso-claude .uso-t')).toHaveText('88 % restante');
     await expect(page.locator('#uso-gemini .uso-t')).toHaveText('80 % restante');
 
-    await page.locator('#usos').click();
+    await page.locator('#bl-uso').click();
     const cuerpo = page.locator('#cuotas-cuerpo');
     await expect(cuerpo).toContainText('88% restante');
     await expect(cuerpo).toContainText('36% restante');
@@ -63,7 +64,7 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
     await expect(page.locator('#uso-claude .uso-t')).toHaveText('12 % usado');
     await expect(page.locator('#uso-gemini .uso-t')).toHaveText('20 % usado');
 
-    await page.locator('#usos').click();
+    await page.locator('#bl-uso').click();
     await page.locator('#cuotas-modo button[data-modo-cuotas="restante"]').click();
     await expect(page.locator('#uso-claude .uso-t')).toHaveText('88 % restante');
     await expect(page.locator('#uso-gemini .uso-t')).toHaveText('80 % restante');
@@ -117,9 +118,9 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
     await page.goto(`${servidor.url}/?chat=1`);
     await expect(page.locator('#uso-claude .uso-t')).toHaveText('5 k tokens');
     await expect(page.locator('#uso-claude .uso-t')).not.toContainText('%');
-    await expect(page.locator('#uso-claude .uso-barra')).toBeHidden();
+    await expect(page.locator('#uso-claude .uso-barra')).toHaveAttribute('hidden', '');
     await expect(page.locator('#uso-gemini .uso-t')).toHaveText('—');
-    await expect(page.locator('#uso-gemini .uso-barra')).toBeHidden();
+    await expect(page.locator('#uso-gemini .uso-barra')).toHaveAttribute('hidden', '');
   });
 
   test('el panel tiene su propio apartado de Codex con sus límites reales en % restante', async ({ page, servidor }) => {
@@ -138,7 +139,7 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
     await page.route('**/cuotas*', (r) => r.fulfill({ json: conCodex }));
     await page.goto(`${servidor.url}/?chat=1`);
     await expect(page.locator('#uso-codex .uso-t')).toHaveText('0 % restante');
-    await page.locator('#usos').click();
+    await page.locator('#bl-uso').click();
     const codex = page.locator('#cuotas-cuerpo .cuotas-sec.codex');
     await expect(codex).toContainText('Codex');
     await expect(codex).toContainText('Plus');
@@ -161,7 +162,7 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
       r.fulfill({ contentType: 'application/x-ndjson', body: '{"t":"ronda_fin"}\n' }),
     );
     await page.goto(`${servidor.url}/?chat=1`);
-    await page.locator('.quien-chip[data-valor="claude"]').click();
+    await clicChip(page, 'claude');
 
     await page.evaluate(() => {
       // @ts-expect-error globales de app.js (script clásico)
@@ -202,7 +203,7 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
       r.fulfill({ contentType: 'application/x-ndjson', body: '{"t":"ronda_fin"}\n' }),
     );
     await page.goto(`${servidor.url}/?chat=1`);
-    await page.locator('.quien-chip[data-valor="claude"]').click();
+    await clicChip(page, 'claude');
     await page.evaluate(() => {
       // @ts-expect-error
       burbuja('Claude', '❓ ¿Qué rama?\n🔘 Rama A\n🔘 Rama B');
@@ -240,13 +241,14 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
     await expect(page.locator('#guardadas')).toBeVisible();
     await expect(page.locator('#guardadas-txt')).toContainText('elige al menos una IA para enviar');
 
-    await page.locator('.quien-chip[data-valor="claude"]').click();
+    await clicChip(page, 'claude');
     expect(enviados).toHaveLength(0);
     await expect(page.locator('#guardadas-txt')).toContainText('lista para enviar');
     await expect(page.locator('#guardadas-txt')).not.toContainText('enviando');
 
-    await page.locator('.quien-chip[data-valor="gemini"]').click();
+    await clicChip(page, 'gemini');
     expect(enviados).toHaveLength(0);
+    await page.keyboard.press('Escape');                              // el popover tapa «Enviar ahora»
 
     await page.locator('#guardadas-enviar').click();
     await expect.poll(() => enviados.length).toBe(1);
@@ -276,7 +278,7 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
         r.fulfill({ contentType: 'application/x-ndjson', body: '{"t":"ronda_fin"}\n' }),
       );
       await page.goto(`${servidor.url}/?chat=1`);
-      await page.locator('.quien-chip[data-valor="claude"]').click();
+      await clicChip(page, 'claude');
       await page.evaluate(() => {
         // @ts-expect-error
         burbuja('Claude', '❓ ¿Qué rama?\n🔘 Rama A\n🔘 Rama B');
@@ -322,7 +324,7 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
       // varias IAs seleccionadas: la respuesta no debe arrancar a todo el equipo. Se pulsan explícitamente
       // los botones de equipo (ninguna viene elegida por defecto) antes de seguir.
       for (const ia of ['claude', 'gemini']) {
-        await page.locator(`.quien-chip[data-valor="${ia}"]`).click();
+        await clicChip(page, ia);
         await expect(page.locator(`.quien-chip[data-valor="${ia}"]`)).toHaveAttribute('aria-checked', 'true');
       }
       await page.evaluate(
@@ -389,7 +391,7 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
     });
     await page.locator('.encuesta').first().getByRole('button', { name: /Rama A/ }).click();
     await expect(page.locator('#guardadas')).toBeVisible();
-    await page.locator('#reiniciar').click();
+    await nuevoChat(page);
     await expect(page.locator('#guardadas')).toBeHidden();
   });
 
@@ -410,7 +412,7 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
       burbuja('Gemini', '❓ ¿Qué estilo?\n🔘 Claro\n🔘 Oscuro');
     });
     const claude = page.locator('.msg').filter({ has: page.locator('.encuesta') }).nth(0);
-    await page.locator('.quien-chip[data-valor="claude"]').click();
+    await clicChip(page, 'claude');
     await claude.getByRole('button', { name: /Rama B/ }).click();
     await page.locator('#texto').fill('y además avísame al terminar');
     await page.locator('#enviar').click();
@@ -457,13 +459,13 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
     await expect(page.locator('#quien')).toHaveValue('');
     await expect(page.locator('#quien option[value="todos"]')).toHaveText('Responden los cuatro');
     await expect(page.locator('#quien option[value="aistudio"]')).toBeEnabled();
-    await expect(page.locator('#uso-aistudio')).toBeVisible();
+    await expect(page.locator('#uso-aistudio')).not.toHaveAttribute('hidden', /.*/);
     await expect(page.locator('#uso-aistudio .uso-t')).toHaveText('1 k tokens');
     await expect(page.locator('#uso-aistudio .uso-barra')).toHaveCount(0);
     await expect(page.locator('#uso-deepseek .uso-barra')).toHaveCount(0);
 
     await page.route('**/cuotas*', (r) => r.fulfill({ json: CUOTAS }));
-    await page.locator('#usos').click();
+    await page.locator('#bl-uso').click();
     const secTokens = page.locator('#cuotas-cuerpo .cuotas-sec.tokens');
     await expect(secTokens).toBeVisible();
     await expect(secTokens).toContainText('Gemini AI Studio');
@@ -481,7 +483,10 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
     await expect(msg.locator('.avatar img')).toHaveAttribute('src', '/iconos/ias/aistudio.svg');
 
     // Ajustes: elegir modelo y esfuerzo para AI Studio y guardar
+    await clicChip(page, 'aistudio');
+    await page.keyboard.press('Escape');
     await page.locator('.modelo-rapido[data-ia="aistudio"]').click();
+    await page.locator('#modelo-popover .mp-mas').click();
     await expect(page.locator('#panel-ajustes')).toBeVisible();
     await page.locator('#aistudio-tarjetas .tarjeta', { hasText: 'Gemini 2.5 Flash-Lite' }).click();
     await page.locator('#aistudio-esfuerzo button[data-nivel="low"]').click();

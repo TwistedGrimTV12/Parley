@@ -170,6 +170,18 @@ export const test = base.extend<{
       fs.writeFileSync(path.join(carpetaBin, nombre), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     }
 
+    // HOME propio con skills de prueba: así los tests no dependen de las skills reales del equipo
+    // (en CI no hay ninguna) ni leen credenciales del usuario.
+    const carpetaHome = path.join(baseTmp, 'home');
+    for (const [nombre, descripcion] of [
+      ['prueba-e2e', 'Skill de prueba para los tests e2e.'],
+      ['revisar-e2e', 'Otra skill de prueba para los tests e2e.'],
+    ]) {
+      const dir = path.join(carpetaHome, '.claude', 'skills', nombre);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: ${nombre}\ndescription: ${descripcion}\n---\n\n# ${nombre}\n`);
+    }
+
     const puerto = await puertoLibre();
     const url = `http://127.0.0.1:${puerto}`;
     const logs: string[] = [];
@@ -187,6 +199,8 @@ export const test = base.extend<{
       env: {
         ...process.env,
         PATH: `${carpetaBin}${path.delimiter}${process.env.PATH ?? ''}`,
+        HOME: carpetaHome,
+        USERPROFILE: carpetaHome,
         PYTHONUNBUFFERED: '1',
         CHAT_IAS_PUERTO: String(puerto),
         CHAT_IAS_ESTADO: carpetaEstado,
