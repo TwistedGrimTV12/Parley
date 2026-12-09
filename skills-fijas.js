@@ -130,12 +130,14 @@
       guardar(fijas.filter(n => n !== nombre));
     } else if (hayConv()) {
       if (propias.length >= MAXIMO) {
+        pendientes = [];   // el resto de clics encolados ya no tiene sentido
         error(t("Máximo {max} skills fijadas en este chat.", { max: MAXIMO }));
         return;
       }
       guardarPropias([...propias, nombre]);
     } else {
       if (fijas.length >= MAXIMO) {
+        pendientes = [];
         error(t("Máximo {max} skills fijas globales.", { max: MAXIMO }));
         return;
       }
@@ -299,6 +301,7 @@
       const c = await post("/config", { skills_fijas: nueva });
       fijas = Array.isArray(c.skills_fijas) ? c.skills_fijas : nueva;
     } catch (e) {
+      pendientes = [];   // que un reintento automático no borre el error
       error(t("No se pudo guardar: {motivo}", { motivo: e.message }));
     } finally {
       guardando = false;
@@ -316,7 +319,8 @@
       const r = await post("/skills-conversacion", { conv, skills: nueva });
       if (conv === CONV) propias = Array.isArray(r.skills) ? r.skills : nueva;
     } catch (e) {
-      error(t("No se pudo guardar: {motivo}", { motivo: e.message }));
+      pendientes = [];
+      if (conv === CONV) error(t("No se pudo guardar: {motivo}", { motivo: e.message }));   // si ya estás en otro chat, el error no es suyo
     } finally {
       guardando = false;
       dibujar();

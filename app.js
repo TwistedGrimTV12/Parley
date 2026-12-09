@@ -34,7 +34,9 @@ const chat = $("chat"), texto = $("texto");
 // Conversación de ESTA ventana (null = nueva: se crea con el primer mensaje). Cada ventana tiene la suya
 // y la manda en cada petición; se recuerda en sessionStorage (por ventana) para que recargar no la pierda.
 let CONV = null;
+let navegacion = 0;   // sube con cada navegación (abrir, nueva, borrar): una operación lenta la compara para saber si sigue vigente (también A → B → A)
 function fijarConv(id) {
+  navegacion++;
   const cambio = CONV !== (id || null);
   CONV = id || null;
   if (cambio) document.dispatchEvent(new CustomEvent("parley:conv", { detail: { skills: [] } }));
@@ -1050,19 +1052,21 @@ const TEXTO_CONSENTIMIENTO = () => {
 
 // POST /ronda con el manejo del 428 (M-2): pide permiso, lo concede en la sesión y reintenta UNA sola vez.
 // Devuelve true si la ronda se creó, false si el usuario no aceptó (ya se avisó); cualquier otro error se propaga.
-async function postRondaConConsentimiento(cuerpo) {
+async function postRondaConConsentimiento(cuerpo, vigente = () => true) {
   try {
     await post("/ronda", cuerpo);
     return true;
   } catch (e) {
     if (e.status !== 428 || e.codigo !== "consentimiento_terceros") throw e;
   }
+  if (!vigente()) return false;   // cambiaste de chat mientras tanto: ni aviso ni ronda aquí
   if (!confirm(TEXTO_CONSENTIMIENTO())) {
     burbuja("Sistema", (window.t || (x => x))("🔒 No se envió nada: no aceptaste enviar la conversación a un proveedor externo (OpenRouter free / Gemini AI Studio)."));
     return false;
   }
   await post("/config", { consentimiento_terceros: true });
   guardado.consentimiento = true;
+  if (!vigente()) return false;
   await post("/ronda", cuerpo);
   return true;
 }
@@ -1073,9 +1077,12 @@ async function turnos(lista, modo = $("modo").value) {
     burbuja("Sistema", "⚠️ Escribe un mensaje primero para iniciar la conversación.");
     return;
   }
+  const conv = CONV, nav = navegacion;
+  const vigente = () => navegacion === nav;
   try {
-    if (!await postRondaConConsentimiento({ ias: lista, conv: CONV, modo })) return;
+    if (!await postRondaConConsentimiento({ ias: lista, conv, modo }, vigente)) return;
   } catch (e) {
+    if (!vigente()) return;   // el aviso sería de otro chat
     if (e.status === 409) {
       burbuja("Sistema", "⚠️ Ya hay una ronda en marcha en esta conversación. Espera a que termine o pulsa ⏹ Parar.");
     } else {
@@ -1083,7 +1090,8 @@ async function turnos(lista, modo = $("modo").value) {
     }
     return;
   }
-  await leerRonda(CONV, 0, lista);
+  if (!vigente()) return;
+  await leerRonda(conv, 0, lista);
 }
 
 // ⏹ Parar: corta a la IA que está escribiendo y cancela el resto de la ronda en el servidor.
@@ -1386,17 +1394,17 @@ async function enviar(soloGuardadas = false) {   // soloGuardadas: salen solo la
   actualizarEncuestas();
   let guardado = false;
   const origen = CONV;
-  let propia = origen;   // conversación de esta ronda; si cambias de chat mientras se guarda, esta ronda ya no es de la conversación abierta
+  let nav = navegacion;   // si cambia (otro chat, nueva, borrar, A → B → A), esta ronda ya no es de la pantalla actual
   try {
     const r = await post("/mensaje", { texto: msg, imagenes, archivos, conv: origen });
     guardado = true;
-    if (CONV !== origen) return;
-    fijarConv(r.conv); propia = r.conv;
+    if (navegacion !== nav) return;
+    fijarConv(r.conv); nav = navegacion;
     if (!tras) await turnos(elegidas);
     else if (tras.ias.length) await turnos(tras.ias, tras.modo);
   } catch (e) {
-    if (CONV !== propia) return;   // ya estás en otro chat: no pintar errores ni devolver texto/adjuntos aquí
-    if (e.status === 404) fijarConv(null);   // se borró desde otra ventana: el próximo mensaje empieza una nueva
+    if (navegacion !== nav) return;   // ya estás en otro chat: no pintar errores ni devolver texto/adjuntos aquí
+    if (e.status === 404) { fijarConv(null); nav = navegacion; }   // se borró desde otra ventana: el próximo mensaje empieza una nueva
     if (!guardado) {   // no llegó al servidor: devolver lo escrito y los adjuntos para no perderlos
       if (nodo && nodo.div) {
         nodo.div.remove();
@@ -1411,7 +1419,7 @@ async function enviar(soloGuardadas = false) {   // soloGuardadas: salen solo la
         ? (msg ? " Tu texto y tus adjuntos siguen listos para reenviar." : " Tus adjuntos siguen listos para reenviar.")
         : " Tu texto sigue en el cuadro."));
   }
-  if (CONV === propia) { bloquear(false, guardado); texto.focus(); }
+  if (navegacion === nav) { bloquear(false, guardado); texto.focus(); }
 }
 
 // Sube un archivo tal cual al servidor. Devuelve {nombre, imagen, tamano}.
@@ -1699,17 +1707,18 @@ $("debatir").onclick = async () => {
     mostrarToast("Elige al menos dos IAs para que conversen entre ellas.", "aviso");
     return;
   }
-  const origen = CONV;
+  const nav = navegacion;
   bloquear(true);
   try {
     await turnos(elegidas, $("modo").value);
   } finally {
-    if (CONV === origen) { bloquear(false); texto.focus(); }
+    if (navegacion === nav) { bloquear(false); texto.focus(); }
   }
 };
 // Nueva conversación: solo en esta ventana. La anterior queda guardada (🕘 Historial) y se crea la nueva
 // con el primer mensaje. Las otras ventanas siguen con la suya.
 $("reiniciar").onclick = () => {
+  aperturaConv++;   // una apertura lenta en vuelo ya no debe pisar la pantalla nueva
   if (rondaCtrl) rondaCtrl.abort();
   fijarConv(null);
   quienTocado = false;
@@ -1989,10 +1998,11 @@ const cerrarHistorial = (forzarTexto = false) => {
 };
 // Pinta una conversación guardada en esta ventana (al elegirla en el historial o al recargar).
 let aperturaConv = 0;
+// Devuelve false si la apertura quedó descartada (pulsaste otro chat, nueva o borraste): quien llama no debe tocar la pantalla.
 async function abrirConversacion(id) {
   const turno = ++aperturaConv;
   const d = await post("/reanudar", { id });
-  if (turno !== aperturaConv) return;   // pulsaste otro chat mientras cargaba este: gana el último
+  if (turno !== aperturaConv) return false;   // pulsaste otro chat mientras cargaba este: gana el último
   if (rondaCtrl) rondaCtrl.abort();
   fijarConv(d.conv);
   document.dispatchEvent(new CustomEvent("parley:conv", { detail: { skills: d.skills_fijas || [] } }));
@@ -2010,21 +2020,23 @@ async function abrirConversacion(id) {
   } else {
     bloquear(false);
   }
+  return true;
 }
 async function reanudar(c) {
   if (typeof cuotasPanel !== "undefined" && cuotasPanel && !cuotasPanel.hidden) alternarCuotas(false);
-  if (c.id === CONV) { if (!historialEsLateral()) cerrarHistorial(true); return; }
+  if (c.id === CONV) { aperturaConv++; if (!historialEsLateral()) cerrarHistorial(true); return; }   // volver a pulsar el actual descarta una apertura lenta
+  const turno = aperturaConv + 1;   // la que lanza abrirConversacion a continuación
   try {
-    await abrirConversacion(c.id);
+    if (!await abrirConversacion(c.id)) return;
     if (historialEsLateral()) { pintarHistorial(); texto.focus(); } else cerrarHistorial(true);
   }
-  catch (e) { alert("No se pudo reanudar: " + e.message); }
+  catch (e) { if (turno === aperturaConv) alert("No se pudo reanudar: " + e.message); }
 }
 async function borrarConversacion(c) {
   if (!confirm(`¿Borrar «${c.titulo}»? No se puede deshacer.`)) return;
   try {
     await post("/borrar-conversacion", { id: c.id });
-    if (c.id === CONV) { fijarConv(null); chat.innerHTML = ""; reiniciarTiempos(); pintarBienvenidaChat(); }
+    if (c.id === CONV) { aperturaConv++; fijarConv(null); chat.innerHTML = ""; reiniciarTiempos(); pintarBienvenidaChat(); }
     chatsSeleccionados.delete(c.id);
     CONVERSACIONES = CONVERSACIONES.filter(x => x.id !== c.id); pintarHistorial();
   } catch (e) { alert("No se pudo borrar: " + e.message); }
