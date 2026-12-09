@@ -1,5 +1,5 @@
 import { test, expect } from './servidor-aislado';
-import { abrirAjustes, abrirHistorial, abrirQuien } from './ayudas';
+import { abrirAjustes, abrirHistorial, abrirQuien, clicChip, nuevoChat } from './ayudas';
 
 test.use({ launchOptions: { args: ['--disable-gpu'] } });
 
@@ -52,5 +52,101 @@ test.describe('app.js: /estado con error', () => {
     await page.waitForTimeout(800);
     await expect(page).not.toHaveURL(/\/app\//);
     await expect(page.locator('#texto')).toBeEnabled();
+  });
+});
+
+async function abrirChat(page, titulo: string) {
+  await abrirHistorial(page);
+  await page.locator('.hist-fila', { hasText: titulo }).locator('.hist-info').click();
+  if (page.viewportSize()!.width >= 1000) await page.locator('#cerrar-historial').click();
+}
+
+test.describe('app.js: operaciones lentas tras cambiar de chat', () => {
+  test.use({ permitirErroresConsola: true });   // los 500 son provocados a propósito
+
+  test('un /ronda que falla tarde no pinta su aviso en el chat al que cambiaste', async ({ page, servidor }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.route('**/mensaje', r => r.fulfill({ json: { conv: '1700000000003' } }));
+    await page.route('**/ronda', async r => {
+      await new Promise(x => setTimeout(x, 900));
+      await r.fulfill({ status: 500, json: { error: 'roto' } }).catch(() => {});
+    });
+    await page.goto(`${servidor.url}/?chat=1`);
+    await abrirChat(page, 'Plan de migración');
+    await clicChip(page, 'claude');
+    await page.keyboard.press('Escape');
+    await page.locator('#texto').fill('hola');
+    await page.locator('#enviar').click();
+    await page.locator('#bl-recientes .bl-item-conv', { hasText: 'Notas sueltas' }).click();   // el botón de Historial está bloqueado mientras se envía
+    await expect(page.locator('#chat')).toContainText('Apuntes varios');
+    await page.waitForTimeout(1500);
+    await expect(page.locator('#chat')).not.toContainText('No se pudo iniciar la ronda');
+    await expect(page.locator('#texto')).toBeEnabled();
+  });
+
+  test('«Nueva conversación» descarta un chat que aún se estaba abriendo', async ({ page, servidor }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.goto(`${servidor.url}/?chat=1`);
+    await page.route('**/reanudar', async route => {
+      await new Promise(r => setTimeout(r, 1000));
+      await route.continue().catch(() => {});
+    });
+    await abrirHistorial(page);
+    await page.locator('.hist-fila', { hasText: 'Plan de migración' }).locator('.hist-info').click();
+    await page.locator('#cerrar-historial').click();
+    await nuevoChat(page);
+    await page.waitForTimeout(1500);
+    await expect(page.locator('#chat')).not.toContainText('Plan de migración');
+  });
+
+  test('un fallo antiguo al guardar skills no se muestra al volver al mismo chat (A → B → A)', async ({ page, servidor }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    let soltar!: () => void;
+    const puerta = new Promise<void>(r => { soltar = r; });
+    await page.route('**/skills-conversacion', async r => {
+      await puerta;
+      await r.fulfill({ status: 500, json: { error: 'roto' } }).catch(() => {});
+    });
+    await page.goto(`${servidor.url}/?chat=1`);
+    await abrirChat(page, 'Plan de migración');
+    const skill = await page.evaluate(async () => {
+      const token = document.querySelector('meta[name="chat-token"]')!.getAttribute('content')!;
+      return (await (await fetch('/skills', { headers: { 'X-Chat-Token': token } })).json()).skills[0].nombre;
+    });
+    await page.locator('#skills-pastilla').click();
+    await page.locator('#skills-buscar').fill(skill);
+    await page.locator(`#skills-lista .skill-fila[data-nombre="${skill}"]`).click();
+    await abrirChat(page, 'Notas sueltas');
+    await abrirChat(page, 'Plan de migración');   // de vuelta en A con el mismo id
+    await page.locator('#skills-pastilla').click();
+    await expect(page.locator('#skills-popover')).toBeVisible();
+    soltar();
+    await page.waitForTimeout(800);
+    await expect(page.locator('#skills-pop-error')).toHaveText('');
+  });
+
+  test('un /mensaje que falla tarde no pisa el borrador al volver al mismo chat (A → B → A)', async ({ page, servidor }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    let soltar!: () => void;
+    const puerta = new Promise<void>(r => { soltar = r; });
+    await page.route('**/mensaje', async r => {
+      await puerta;
+      await r.fulfill({ status: 500, json: { error: 'roto' } }).catch(() => {});
+    });
+    await page.goto(`${servidor.url}/?chat=1`);
+    await abrirChat(page, 'Plan de migración');
+    await clicChip(page, 'claude');
+    await page.keyboard.press('Escape');
+    await page.locator('#texto').fill('mensaje viejo');
+    await page.locator('#enviar').click();
+    await page.locator('#bl-recientes .bl-item-conv', { hasText: 'Notas sueltas' }).click();
+    await expect(page.locator('#chat')).toContainText('Apuntes varios');
+    await page.locator('#bl-recientes .bl-item-conv', { hasText: 'Plan de migración' }).click();
+    await expect(page.locator('#chat')).not.toContainText('Apuntes varios');
+    await page.locator('#texto').fill('borrador nuevo');
+    soltar();
+    await page.waitForTimeout(800);
+    await expect(page.locator('#texto')).toHaveValue('borrador nuevo');
+    await expect(page.locator('#chat')).not.toContainText('No se pudo enviar');
   });
 });
