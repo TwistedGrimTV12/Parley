@@ -1,10 +1,11 @@
 import { test, expect } from './servidor-aislado';
+import { abrirHistorial } from './ayudas';
 
 test.use({ launchOptions: { args: ['--disable-gpu'] } });
 
 test('↪ prepara un chat nuevo con transcripción adjunta y la IA elegida', async ({ page, servidor }) => {
   await page.goto(`${servidor.url}/?chat=1`);
-  await page.locator('#historial-btn').click();
+  await abrirHistorial(page);
   const fila = page.locator('.hist-fila').filter({ hasText: 'Plan de migración' });
   await fila.locator('.hist-llevar').click();
   await fila.locator('.hist-elegir').selectOption('gemini');
@@ -19,7 +20,7 @@ test('↪ prepara un chat nuevo con transcripción adjunta y la IA elegida', asy
 
 test('↪ ofrece solo destinos activos y prepara todas las IAs activas', async ({ page, servidor }) => {
   await page.goto(`${servidor.url}/?chat=1`);
-  await page.locator('#historial-btn').click();
+  await abrirHistorial(page);
   const fila = page.locator('.hist-fila').filter({ hasText: 'Plan de migración' });
   await expect(fila).toBeVisible();
   await page.evaluate(() => {

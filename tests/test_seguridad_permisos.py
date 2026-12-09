@@ -1164,5 +1164,129 @@ class AislamientoMcpGeminiReal(unittest.TestCase):
                 self.assertFalse(_pid_vivo_windows(pid_hijo), f'el MCP hijo (pid {pid_hijo}) sobrevivió a matar_arbol')
 
 
+class McpPermitidos(unittest.TestCase):
+    """Los MCP permitidos se filtran al validar y al construir el JSON; nunca se filtran secretos al listado."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name) / 'home'
+        (self.home / '.gemini' / 'config').mkdir(parents=True)
+        (self.home / '.claude.json').write_text(json.dumps({'mcpServers': {
+            'stitch': {'type': 'http', 'url': 'https://x.example/mcp', 'headers': {'X-Goog-Api-Key': 'SECRETO-CLAVE'}},
+            'yt': {'type': 'stdio', 'command': 'yt', 'args': [], 'env': {}}}}), encoding='utf-8')
+        (self.home / '.gemini' / 'config' / 'mcp_config.json').write_text(json.dumps({'mcpServers': {
+            'stitch': {'serverUrl': 'https://x.example/mcp', 'headers': {'X-Goog-Api-Key': 'SECRETO-CLAVE'}},
+            'apagado': {'serverUrl': 'https://y.example', 'disabled': True}}}), encoding='utf-8')
+        self.estado = Path(self.tmp.name) / 'estado'
+        for nombre, valor in (('HOME', self.home), ('ESTADO', self.estado)):
+            patcher = mock.patch.object(servidor, nombre, valor)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(servidor.aislamiento, 'diagnostico', return_value={'activo': True})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_validar_config(self):
+        self.assertIsNone(servidor.validar_config({'mcp_permitidos': []}))
+        self.assertIsNone(servidor.validar_config({'mcp_permitidos': ['stitch', 'que-ya-no-existe']}))
+        for malo in ('stitch', ['a', 'a'], [1], ['../x'], ['a b'], [''], ['x' * 65],
+                     [f'm{i}' for i in range(servidor.MAX_MCP_PERMITIDOS + 1)]):
+            with self.subTest(malo=malo):
+                self.assertIsNotNone(servidor.validar_config({'mcp_permitidos': malo}))
+
+    def test_listado_no_expone_credenciales(self):
+        datos = servidor.listar_mcps()
+        self.assertNotIn('SECRETO-CLAVE', json.dumps(datos))
+        por_nombre = {s['nombre']: s for s in datos['servidores']}
+        self.assertEqual(por_nombre['stitch']['clis'], ['claude', 'gemini'])
+        self.assertEqual(por_nombre['yt']['transporte'], 'stdio')
+
+    def test_definicion_vacia_no_rompe_el_listado_ni_se_permite(self):
+        (self.home / '.claude.json').write_text(json.dumps({'mcpServers': {
+            'vacio': {}, 'stitch': {'type': 'http', 'url': 'https://x.example/mcp'}}}), encoding='utf-8')
+        (self.home / '.gemini' / 'config' / 'mcp_config.json').write_text(json.dumps({'mcpServers': {
+            'vacio': {}, 'solo-gemini': {}}}), encoding='utf-8')
+        nombres = [s['nombre'] for s in servidor.listar_mcps()['servidores']]
+        self.assertEqual(nombres, ['stitch'])
+        self.assertEqual(servidor.mcp_permitidos_para('claude', {'mcp_permitidos': ['vacio']}), {})
+
+    def test_filtra_nombres_inexistentes_y_desactivados(self):
+        config = {'mcp_permitidos': ['stitch', 'fantasma', 'apagado']}
+        self.assertEqual(list(servidor.mcp_permitidos_para('claude', config)), ['stitch'])
+        self.assertEqual(list(servidor.mcp_permitidos_para('gemini', config)), ['stitch'])
+        self.assertEqual(servidor.mcp_permitidos_para('codex', config), {})
+
+    def test_sin_permitidos_no_hay_archivo(self):
+        self.assertIsNone(servidor.escribir_mcp_config('claude', {'mcp_permitidos': []}))
+        self.assertIsNone(servidor.escribir_mcp_config('claude', {'mcp_permitidos': ['fantasma']}))
+        self.assertFalse(self.estado.exists())
+
+    def test_archivo_privado_con_solo_los_permitidos_y_se_borra(self):
+        ruta = servidor.escribir_mcp_config('claude', {'mcp_permitidos': ['stitch']})
+        self.assertEqual(ruta.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(list(json.loads(ruta.read_text())['mcpServers']), ['stitch'])
+        servidor.borrar_mcp_config(ruta)
+        self.assertFalse(ruta.exists())
+        servidor.borrar_mcp_config(ruta)   # idempotente
+
+    def test_carpeta_estado_privada_y_barrido_de_huerfanos(self):
+        ruta = servidor.escribir_mcp_config('claude', {'mcp_permitidos': ['stitch']})
+        self.assertEqual(self.estado.stat().st_mode & 0o777, 0o700)
+        otro = self.estado / 'servidor.pid'
+        otro.write_text('1')
+        servidor.barrer_mcp_configs()
+        self.assertFalse(ruta.exists())
+        self.assertTrue(otro.exists())
+
+    def test_sin_bwrap_ninguna_ia_usa_mcp(self):
+        with mock.patch.object(servidor.aislamiento, 'diagnostico', return_value={'activo': False}):
+            for ia in ('claude', 'gemini'):
+                with self.subTest(ia=ia):
+                    self.assertIsNone(servidor.escribir_mcp_config(ia, {'mcp_permitidos': ['stitch']}))
+            self.assertFalse(self.estado.exists())
+        with mock.patch.object(servidor.aislamiento, 'diagnostico', return_value={'activo': True}):
+            ruta = servidor.escribir_mcp_config('gemini', {'mcp_permitidos': ['stitch']})
+            self.addCleanup(servidor.borrar_mcp_config, ruta)
+            self.assertIn('serverUrl', json.loads(ruta.read_text())['mcpServers']['stitch'])
+
+    def test_ajustes_gemini_solo_abre_mcp_elegidos(self):
+        self.assertIn('mcp(*)', json.loads(servidor.ajustes_gemini({}))['permissions']['deny'])
+        con = json.loads(servidor.ajustes_gemini({}, mcp=('stitch',)))['permissions']
+        self.assertNotIn('mcp(*)', con['deny'])
+        self.assertEqual(con['allow'], ['mcp(stitch)'])
+
+    def test_claude_pasa_mcp_config_y_allowedtools_y_limpia(self):
+        capturado = {}
+
+        def falso_correr(comando, entrada, enviar, interpretar, **kw):
+            capturado['comando'], capturado['ruta'] = comando, kw.get('mcp_config')
+            capturado['existia'] = kw.get('mcp_config') is not None and Path(kw['mcp_config']).exists()
+            return None
+
+        config = dict(servidor.leer_config(), mcp_permitidos=['stitch'], claude_puede_editar=True)
+        with mock.patch.object(servidor, 'CLAUDE', '/bin/claude'), mock.patch.object(servidor, 'correr', falso_correr), \
+             mock.patch.object(servidor.aislamiento, 'diagnostico', return_value={'activo': True}):
+            servidor.responder_claude(config, lambda e: None, [{'autor': 'Tú', 'texto': 'hola'}])
+            c = capturado['comando']
+            self.assertIn('--strict-mcp-config', c)
+            self.assertEqual(c[c.index('--mcp-config') + 1], servidor.aislamiento.RUTA_MCP_CLAUDE_SANDBOX)
+            self.assertEqual(c[c.index('--allowedTools') + 1], 'mcp__stitch')
+            self.assertTrue(capturado['existia'])
+            self.assertFalse(Path(capturado['ruta']).exists(), 'el JSON temporal debe borrarse al acabar el turno')
+            # solo lectura y sin permitidos: nada de --mcp-config, pero sigue --strict-mcp-config
+            servidor.responder_claude(config, lambda e: None, [{'autor': 'Tú', 'texto': 'x'}], rol='revisor')
+            self.assertNotIn('--mcp-config', capturado['comando'])
+            servidor.responder_claude(dict(config, mcp_permitidos=[]), lambda e: None, [{'autor': 'Tú', 'texto': 'x'}])
+            self.assertNotIn('--mcp-config', capturado['comando'])
+            self.assertIn('--strict-mcp-config', capturado['comando'])
+        # sin bwrap: Claude tampoco recibe MCP, aunque estén permitidos y pueda editar
+        with mock.patch.object(servidor, 'CLAUDE', '/bin/claude'), mock.patch.object(servidor, 'correr', falso_correr), \
+             mock.patch.object(servidor.aislamiento, 'diagnostico', return_value={'activo': False}):
+            servidor.responder_claude(config, lambda e: None, [{'autor': 'Tú', 'texto': 'hola'}])
+            self.assertNotIn('--mcp-config', capturado['comando'])
+            self.assertIn('--strict-mcp-config', capturado['comando'])
+
+
 if __name__ == '__main__':
     unittest.main()

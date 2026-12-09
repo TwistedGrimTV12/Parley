@@ -241,12 +241,15 @@ CONFIG_INICIAL = {
     "skills_fijas": [],          # nombres de skills activas en todos los mensajes (global, no por conversación)
     "skills_carpetas": {},       # carpetas virtuales {nombre_carpeta: [skill1, skill2]} para organizar el menú /
     "idioma_ias": "",            # "" = responden en el idioma en que les escribes; "en" = piden responder en inglés
+    "mcp_permitidos": [],        # nombres de servidores MCP que Claude/Gemini pueden usar (vacío = ninguno). Se guarda en config.json; el aviso de Ajustes explica que la IA puede ver sus credenciales
     "consentimiento_terceros": False,   # True = aceptas enviar el texto de la conversación a proveedores externos (OpenRouter/Google vía OmniRoute). Permiso POR SESIÓN: no se guarda en config.json (ver CLAVES_PERMISOS)
 }
 MAX_SKILLS_FIJAS = 8             # más haría el prompt largo y las skills se pisarían entre sí
 MAX_CARPETAS_SKILLS = 30
 MAX_NOMBRE_CARPETA_SKILL = 40
 IDIOMAS_IAS = ("", "en")
+MAX_MCP_PERMITIDOS = 10
+RE_NOMBRE_MCP = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
 
 # Los permisos no se recuperan del disco, tampoco al reiniciar. Solo los ajustes
 # de la sesión pueden cambiarlos. Esto evita escaladas editando config.json;
@@ -958,6 +961,13 @@ def validar_config(nueva):
             if desconocidas:
                 return f"Skill desconocida: {desconocidas[0]!r}."
             continue
+        if clave == "mcp_permitidos":
+            if (not isinstance(valor, list) or not all(isinstance(x, str) and RE_NOMBRE_MCP.fullmatch(x) for x in valor)
+                    or len(set(valor)) != len(valor)):
+                return "«mcp_permitidos» tiene que ser una lista de nombres de MCP sin repetir."
+            if len(valor) > MAX_MCP_PERMITIDOS:
+                return f"Puedes permitir como máximo {MAX_MCP_PERMITIDOS} servidores MCP."
+            continue
         if clave == "skills_carpetas":
             if not isinstance(valor, dict):
                 return "«skills_carpetas» tiene que ser un objeto JSON."
@@ -1348,7 +1358,93 @@ def entorno_ias(config=None):
     return entorno
 
 
-def aislar(comando, ia, config, solo_lectura):
+def _leer_json_dict(ruta):
+    try:
+        datos = json.loads(Path(ruta).read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return {}
+    return datos if isinstance(datos, dict) else {}
+
+
+def _servidores_mcp(ruta):
+    """{nombre: definición} de un archivo de CLI, sin validar el contenido de cada definición."""
+    bruto = _leer_json_dict(ruta).get("mcpServers")
+    if not isinstance(bruto, dict):
+        return {}
+    return {n: d for n, d in bruto.items() if isinstance(n, str) and RE_NOMBRE_MCP.fullmatch(n)
+            and isinstance(d, dict) and d}   # una definición vacía no sirve y rompería el listado
+
+
+def _mcp_claude():
+    return _servidores_mcp(HOME / ".claude.json")
+
+
+def _mcp_gemini():
+    return _servidores_mcp(HOME / ".gemini" / "config" / "mcp_config.json")
+
+
+def _transporte_mcp(definicion):
+    if "command" in definicion:
+        return "stdio"
+    return str(definicion.get("type") or "http")[:10]
+
+
+def listar_mcps():
+    """MCPs que se pueden permitir. Solo nombre, CLIs y transporte: nunca URLs, cabeceras ni variables."""
+    claude, gemini = _mcp_claude(), _mcp_gemini()
+    servidores = []
+    for nombre in sorted(set(claude) | set(gemini)):
+        clis = [ia for ia, origen in (("claude", claude), ("gemini", gemini)) if nombre in origen]
+        base = claude[nombre] if nombre in claude else gemini[nombre]
+        servidores.append({"nombre": nombre, "clis": clis, "transporte": _transporte_mcp(base)})
+    return {"servidores": servidores, "bwrap": bool(aislamiento.diagnostico().get("activo"))}
+
+
+def mcp_permitidos_para(ia, config):
+    """Definiciones filtradas que `ia` puede usar. Un nombre guardado que ya no existe se ignora."""
+    pedidos = config.get("mcp_permitidos")
+    if ia not in ("claude", "gemini") or not isinstance(pedidos, list):
+        return {}
+    disponibles = _mcp_claude() if ia == "claude" else _mcp_gemini()
+    return {n: disponibles[n] for n in pedidos[:MAX_MCP_PERMITIDOS]
+            if isinstance(n, str) and n in disponibles and not disponibles[n].get("disabled")}
+
+
+def escribir_mcp_config(ia, config):
+    """Crea un JSON 0600 con solo los MCP permitidos y devuelve su ruta (o None si no hay ninguno).
+    El llamador lo borra al acabar el turno. Sin bwrap no se usan MCP en ninguna CLI: Gemini no puede filtrar lo que
+    lee agy, y en Claude una IA con terminal podría cambiar el comando de un MCP permitido y lanzarlo sin aislar."""
+    if not aislamiento.diagnostico().get("activo"):
+        return None
+    servidores = mcp_permitidos_para(ia, config)
+    if not servidores:
+        return None
+    ESTADO.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, ruta = tempfile.mkstemp(prefix=f"mcp-{ia}-", suffix=".json", dir=ESTADO)   # mkstemp ya es 0600
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"mcpServers": servidores}, f)
+    except BaseException:
+        borrar_mcp_config(Path(ruta))
+        raise
+    return Path(ruta)
+
+
+def barrer_mcp_configs():
+    """Borra los JSON de MCP que dejó un servidor muerto a mitad de turno (llevan credenciales)."""
+    for ruta in ESTADO.glob("mcp-*.json"):
+        borrar_mcp_config(ruta)
+
+
+def borrar_mcp_config(ruta):
+    if ruta:
+        try:
+            Path(ruta).unlink()
+        except OSError:
+            pass
+
+
+def aislar(comando, ia, config, solo_lectura, mcp_config=None):
     """Envuelve el comando de una CLI de IA en bubblewrap (Linux) para que, aunque la IA tenga shell, no pueda
     leer los secretos de Parley, cambiar el programa ni las configuraciones de permisos de las CLI (A-2).
     Sin bwrap (o en Windows) devuelve el comando intacto; /estado informa de qué hay activo."""
@@ -1357,10 +1453,12 @@ def aislar(comando, ia, config, solo_lectura):
     skills = [Path(s["ruta"]).parent for s in INFO_SKILLS] if ia in ("gemini", "codex") else []
     return aislamiento.envolver_comando(
         comando, ia=ia, trabajo=TRABAJO, carpeta_programa=CARPETA, solo_lectura=solo_lectura,
-        acceso_pc=bool(config.get("acceso_pc")), pc_solo_lectura=False, home=HOME, lectura_extra=skills)
+        acceso_pc=bool(config.get("acceso_pc")), pc_solo_lectura=False, home=HOME, lectura_extra=skills,
+        mcp_config=mcp_config)
 
 
-def correr(comando, entrada, enviar, interpretar_linea, avisos=None, marcha=None, ia=None, solo_lectura=False):
+def correr(comando, entrada, enviar, interpretar_linea, avisos=None, marcha=None, ia=None, solo_lectura=False,
+           mcp_config=None):
     """Lanza el proceso y va pasando cada línea de salida a interpretar_linea.
     Si se pasa la lista avisos, se le agrega lo que el programa escribió en stderr aunque terminara bien.
     Con `ia` ("claude", "gemini", "codex") el proceso corre aislado por el sistema operativo (ver aislar)."""
@@ -1372,7 +1470,7 @@ def correr(comando, entrada, enviar, interpretar_linea, avisos=None, marcha=None
     except procesos.ErrorComandoInseguro as e:
         return str(e)
     if ia:
-        comando = aislar(comando, ia, config, solo_lectura)
+        comando = aislar(comando, ia, config, solo_lectura, mcp_config=mcp_config)
     # nice/ionice delante del comando en POSIX (no preexec_fn: con hilos puede bloquearse); en Windows, creationflags
     comando = recursos.prefijo_prioridad(perfil_rec) + comando
     extra_popen = procesos.kwargs_subproceso(extra_flags=recursos.creationflags_prioridad(perfil_rec))
@@ -1595,12 +1693,12 @@ def _ruta_regla_agy(ruta):
     return texto
 
 
-def ajustes_gemini(config, *, solo_lectura=False):
+def ajustes_gemini(config, *, solo_lectura=False, mcp=()):
     """JSON de --settings para agy: bloquea llamadas MCP en todo modo, desactiva statusLine/title,
     fija allowNonWorkspaceAccess y, con acceso_pc, añade reglas deny de defensa en profundidad."""
     acceso_pc = bool(config.get("acceso_pc"))
     sin_permisos = bool(config.get("sin_permisos"))
-    deny = ["mcp(*)"]
+    deny = [] if mcp else ["mcp(*)"]    # con MCP elegidos (y montados) solo se permiten esos
     if acceso_pc:
         for r in _DENY_LECTURA_HOME:
             deny.append(f"read_file({_ruta_regla_agy(HOME / r)})")
@@ -1621,7 +1719,7 @@ def ajustes_gemini(config, *, solo_lectura=False):
                 deny.append(f"write_file({_ruta_regla_agy(CARPETA / nombre_interno)})")
     permisos = {"deny": list(dict.fromkeys(deny))}
     if solo_lectura or not sin_permisos:
-        permisos["allow"] = []
+        permisos["allow"] = [f"mcp({n})" for n in mcp]
     ajustes = {
         "allowNonWorkspaceAccess": bool(acceso_pc and not solo_lectura),
         "statusLine": {"enabled": False},
@@ -1664,6 +1762,13 @@ def responder_claude(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
         "--no-chrome",
         "--settings", ajustes_claude(config),
     ]
+    # MCP elegidos en Ajustes: solo en turnos con edición y con bwrap (escribir_mcp_config devuelve None sin él).
+    # El JSON filtrado se monta en una ruta fija del sandbox. --strict-mcp-config sigue puesto: solo cuentan los
+    # de --mcp-config. Sin permitidos no se pasa --mcp-config.
+    ruta_mcp = None if solo_lectura else escribir_mcp_config("claude", config)
+    if ruta_mcp:
+        comando += ["--mcp-config", aislamiento.RUTA_MCP_CLAUDE_SANDBOX,
+                    "--allowedTools", *[f"mcp__{n}" for n in mcp_permitidos_para("claude", config)]]
 
     estado = {"texto": "", "vio_delta": False, "tras_herramienta": False, "final": None}
 
@@ -1731,8 +1836,11 @@ def responder_claude(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
             if ev.get("is_error"):
                 estado["error"] = ev.get("result") or "error desconocido"
 
-    error = correr(comando, armar_prompt("Claude", config, mensajes, proyecto, rol, equipo, continuacion), enviar, interpretar, marcha=marcha,
-                   ia="claude", solo_lectura=solo_lectura)
+    try:
+        error = correr(comando, armar_prompt("Claude", config, mensajes, proyecto, rol, equipo, continuacion), enviar, interpretar, marcha=marcha,
+                       ia="claude", solo_lectura=solo_lectura, mcp_config=ruta_mcp)
+    finally:
+        borrar_mcp_config(ruta_mcp)
     if not estado["texto"] and estado["final"]:
         agregar(estado["final"])
     return estado["texto"].strip(), error or estado.get("error"), estado.get("modelo_real")
@@ -1749,7 +1857,9 @@ def responder_gemini(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
         comando += ["--mode", "plan"]
     elif config.get("sin_permisos"):
         comando += ["--dangerously-skip-permissions"]
-    comando += ["--settings", ajustes_gemini(config, solo_lectura=solo_lectura)]
+    ruta_mcp = None if solo_lectura else escribir_mcp_config("gemini", config)   # solo con bwrap (ver escribir_mcp_config)
+    nombres_mcp = tuple(mcp_permitidos_para("gemini", config)) if ruta_mcp else ()
+    comando += ["--settings", ajustes_gemini(config, solo_lectura=solo_lectura, mcp=nombres_mcp)]
     # Medido con agy real (2026-11-28, carpeta temporal):
     #  - "--mode plan": deniega TODA herramienta (comandos, escribir y también leer archivos con
     #    cat); Gemini solo responde con lo que va en el prompt. Es el único freno real.
@@ -1829,8 +1939,11 @@ def responder_gemini(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
                 estado["error"] = r.get("error") or f"agy terminó con estado {r.get('status')}"
 
     avisos = []
-    error = correr(comando, entrada_ndjson, enviar, interpretar, avisos, marcha=marcha,
-                   ia="gemini", solo_lectura=solo_lectura)
+    try:
+        error = correr(comando, entrada_ndjson, enviar, interpretar, avisos, marcha=marcha,
+                       ia="gemini", solo_lectura=solo_lectura, mcp_config=ruta_mcp)
+    finally:
+        borrar_mcp_config(ruta_mcp)
     if estado["linea"]:                             # lo que quedó sin salto de línea al final
         (emitir if estado["a_medias"] else procesar_linea)(estado["linea"])
     if not estado["texto"].strip() and estado["final"]:
@@ -2187,7 +2300,8 @@ ESFUERZOS = {"low": "bajo", "medium": "medio", "high": "alto", "xhigh": "muy alt
 TIPOS = {".css": "text/css", ".js": "text/javascript", ".mjs": "text/javascript", ".png": "image/png",
          ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
          ".html": "text/html", ".svg": "image/svg+xml", ".ico": "image/x-icon",
-         ".woff2": "font/woff2", ".json": "application/json", ".txt": "text/plain"}
+         ".woff2": "font/woff2", ".json": "application/json", ".txt": "text/plain",
+         ".webmanifest": "application/manifest+json"}
 
 
 CARPETA_TEMPORAL = Path(tempfile.gettempdir())
@@ -2952,8 +3066,17 @@ LOGOS_IA = {f"/iconos/ias/{n}.svg": f"{n}.svg" for n in ("claude", "gemini", "co
 SCRIPTS_PROPIOS = frozenset({
     "tema-inicial.js", "app.js", "panel-documentos.js",
     "avisos-uso.js", "apariencia.js", "skills-fijas.js", "quien-chips.js", "i18n.js",
-    "skills-carpetas.js", "microfono.js",
+    "skills-carpetas.js", "microfono.js", "pwa.js",
 })
+
+# Archivos estáticos públicos de la PWA (sin datos privados): el navegador los pide sin cookie
+# al comprobar la instalabilidad o actualizar el service worker.
+PWA_PUBLICOS = {
+    "/manifest.webmanifest": Path("manifest.webmanifest"),
+    "/sw.js": Path("sw.js"),
+    "/iconos/chat-ias-192.png": Path("iconos") / "chat-ias-192.png",
+    "/iconos/chat-ias-512.png": Path("iconos") / "chat-ias-512.png",
+}
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
        "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -3087,6 +3210,10 @@ class Manejador(BaseHTTPRequestHandler):
         ruta = unquote(self.path.split("?")[0])
         if ruta == "/salud":      # para el lanzador: dice que hay servidor, sin entregar nada
             return self._json({"ok": True})
+        if ruta in PWA_PUBLICOS:
+            if self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
+                return self._error(403, "Solo desde la página del chat.")
+            return self._archivo(CARPETA / PWA_PUBLICOS[ruta])
         consulta = parse_qs(urlsplit(self.path).query)
         if "t" in consulta:
             return self._canjear_secreto(ruta, consulta)
@@ -3141,7 +3268,7 @@ class Manejador(BaseHTTPRequestHandler):
             p = documentos.ruta_segura(TRABAJO, parse_qs(urlsplit(self.path).query).get("ruta", [""])[0])
             self._descarga(p) if p else self._error(404, "No existe.")
         elif ruta not in ("/estado", "/diagnostico", "/skills", "/modelos", "/conversaciones", "/ronda/eventos",
-                          "/cuotas", "/documento", "/documentos/arbol", "/actualizacion"):
+                          "/cuotas", "/documento", "/documentos/arbol", "/actualizacion", "/mcps"):
             self._error(404, "No existe.")
         elif not self._autorizado():
             self._error(403, "Falta la clave de esta sesión. Recarga la página del chat.")
@@ -3193,6 +3320,8 @@ class Manejador(BaseHTTPRequestHandler):
                 raise ErrorPeticion(400, "«profundidad» y «max_nodos» tienen que ser números.")
             a = documentos.arbol(TRABAJO, q.get("ruta", [""])[0], profundidad=profundidad, max_nodos=max_nodos)
             self._json(a) if a is not None else self._error(404, "Esa carpeta ya no existe.")
+        elif ruta == "/mcps":
+            self._json(listar_mcps())
         elif ruta == "/skills":
             self._json({"skills": [{k: s[k] for k in ("nombre", "descripcion", "origen")} for s in INFO_SKILLS]})
         else:   # /modelos
@@ -3773,6 +3902,7 @@ if __name__ == "__main__":
     print(f"  Carpeta de trabajo de las IAs: {TRABAJO}")
     asegurar_secreto_acceso()
     barrer_enlaces()
+    barrer_mcp_configs()
     try:
         limpiar_contextos_huerfanos()
     except (OSError, ValueError, TypeError) as e:

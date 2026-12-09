@@ -142,8 +142,45 @@
     });
     const r = document.getElementById("equipo-resumen");
     if (r) r.textContent = resumen();
+    pintarPastilla();
     if (foco) cont.querySelector(`button[data-valor="${foco}"]`)?.focus({ preventScroll: true });
   }
+
+  // Pastilla «Quién responde»: mini-logos de las IAs elegidas + nombre(s) y número; abre el popover con chips y modo.
+  const pastilla = document.getElementById("quien-pastilla");
+  const popover = document.getElementById("quien-popover");
+  function pintarPastilla() {
+    document.querySelectorAll(".modelo-rapido").forEach(m => m.classList.toggle("fuera-equipo", !equipo.includes(m.dataset.ia)));
+    if (!pastilla) return;
+    const logos = document.getElementById("quien-logos");
+    const txt = document.getElementById("quien-pastilla-txt");
+    if (logos) {
+      logos.textContent = "";
+      equipo.forEach(v => {
+        const img = document.createElement("img");
+        img.src = LOGO[v]; img.alt = ""; img.width = 14; img.height = 14;
+        logos.append(img);
+      });
+      logos.hidden = !equipo.length;
+    }
+    if (txt) {
+      txt.textContent = !disponibles().length ? "Sin IAs"
+        : !equipo.length ? "Elegir IAs"
+        : equipo.map(v => ETIQUETA[v]).join(", ") + (equipo.length > 1 ? ` (${equipo.length})` : "");
+    }
+  }
+  function abrirPopover(abrir) {
+    if (!pastilla || !popover) return;
+    popover.hidden = !abrir;
+    pastilla.setAttribute("aria-expanded", String(abrir));
+  }
+  pastilla?.addEventListener("click", () => abrirPopover(popover.hidden));
+  document.addEventListener("click", e => {
+    if (popover && !popover.hidden && !e.composedPath().includes(popover.parentElement)) abrirPopover(false);   // composedPath: el chip pulsado ya se redibujó
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && popover && !popover.hidden) { abrirPopover(false); pastilla.focus({ preventScroll: true }); }
+  });
 
   cont.addEventListener("click", e => {
     const b = e.target.closest("button[data-valor]");

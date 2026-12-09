@@ -1,12 +1,13 @@
 import fs from 'node:fs';
 import { test, expect } from './servidor-aislado';
+import { abrirHistorial } from './ayudas';
 
 test.use({ launchOptions: { args: ['--disable-gpu'] } });
 
 test('exportar todas permite cancelar y descarga Markdown y JSON', async ({ page, servidor }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`${servidor.url}/?chat=1`);
-  await page.locator('#historial-btn').click();
+  await abrirHistorial(page);
   await expect(page.locator('.hist-fila')).toHaveCount(3);
 
   let descargas = 0;

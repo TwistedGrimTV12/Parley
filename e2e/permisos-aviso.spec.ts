@@ -1,4 +1,5 @@
 import { test, expect } from './servidor-aislado';
+import { abrirAjustes, clicChip } from './ayudas';
 
 test.describe('UI clásica: avisos del panel de permisos', () => {
   test('Gemini en modo plan lo avisa en el panel y en su botón, y desaparece al activar la edición', async ({
@@ -6,11 +7,13 @@ test.describe('UI clásica: avisos del panel de permisos', () => {
     servidor,
   }) => {
     await page.goto(`${servidor.url}/?chat=1`);
+    await clicChip(page, 'gemini');
+    await page.keyboard.press('Escape');
     const marca = page.locator('#mr-gemini-plan');
     await expect(marca).toBeVisible();
     await expect(page.locator('.modelo-rapido[data-ia="gemini"]')).toHaveAttribute('title', /Modo plan/);
 
-    await page.locator('#ajustes').click();
+    await abrirAjustes(page);
     const aviso = page.locator('#aviso-gemini-plan');
     await expect(aviso).toBeVisible();
     await expect(aviso).toContainText('No puede abrir archivos');
@@ -22,7 +25,9 @@ test.describe('UI clásica: avisos del panel de permisos', () => {
 
   test('el panel dice si el aislamiento del sistema está activo', async ({ page, servidor }) => {
     await page.goto(`${servidor.url}/?chat=1`);
-    await page.locator('#ajustes').click();
+    await clicChip(page, 'gemini');
+    await page.keyboard.press('Escape');
+    await abrirAjustes(page);
     const aislamiento = page.locator('#aviso-aislamiento');
     await expect(aislamiento).toBeVisible();
     // El servidor de pruebas arranca con CHAT_IAS_SIN_AISLAMIENTO=1: debe decir la verdad.
@@ -92,7 +97,9 @@ test.describe('UI clásica: avisos del panel de permisos', () => {
     });
 
     await page.goto(`${servidor.url}/?chat=1`);
-    await page.locator('#ajustes').click();
+    await clicChip(page, 'gemini');
+    await page.keyboard.press('Escape');
+    await abrirAjustes(page);
 
     await expect(page.locator('#fila-windows-shell')).toBeHidden();
     const bloque = page.locator('#bloque-capacidades');
@@ -208,7 +215,9 @@ test.describe('UI clásica: avisos del panel de permisos', () => {
     });
 
     await page.goto(`${servidor.url}/?chat=1`);
-    await page.locator('#ajustes').click();
+    await clicChip(page, 'gemini');
+    await page.keyboard.press('Escape');
+    await abrirAjustes(page);
 
     await expect(page.locator('#fila-windows-shell')).toBeVisible();
     await expect(page.locator('#aviso-aislamiento')).toContainText('Sin aislamiento del sistema');
@@ -302,7 +311,9 @@ test.describe('UI clásica: avisos del panel de permisos', () => {
     });
 
     await page.goto(`${servidor.url}/?chat=1`);
-    await page.locator('#ajustes').click();
+    await clicChip(page, 'gemini');
+    await page.keyboard.press('Escape');
+    await abrirAjustes(page);
 
     const avisoPlan = page.locator('#aviso-gemini-plan');
     const marca = page.locator('#mr-gemini-plan');
@@ -402,7 +413,9 @@ test.describe('UI clásica: avisos del panel de permisos', () => {
     });
 
     await page.goto(`${servidor.url}/?chat=1`);
-    await page.locator('#ajustes').click();
+    await clicChip(page, 'gemini');
+    await page.keyboard.press('Escape');
+    await abrirAjustes(page);
 
     await expect(page.locator('#fila-windows-shell')).toBeVisible();
     const avisoPlan = page.locator('#aviso-gemini-plan');
@@ -416,5 +429,65 @@ test.describe('UI clásica: avisos del panel de permisos', () => {
 
     await page.locator('label.interruptor:has(#windows_permitir_shell)').click();
     await expect(avisoPlan).toBeHidden();
+  });
+});
+
+test.describe('05 · Popover de permisos', () => {
+  test('cambia permisos al momento y pide confirmar los peligrosos', async ({ page, servidor }) => {
+    await page.goto(`${servidor.url}/?chat=1`);
+    const pastilla = page.locator('#permisos-pastilla');
+    await pastilla.click();
+    const pop = page.locator('#permisos-popover');
+    await expect(pop).toBeVisible();
+    await expect(pastilla).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('#pp-nivel')).toHaveText('Estándar');
+    const claude = pop.locator('[data-permiso="claude_puede_editar"]');
+    const gemini = pop.locator('[data-permiso="gemini_puede_editar"]');
+    await expect(claude).toHaveAttribute('aria-checked', 'true');
+    await expect(gemini).toHaveAttribute('aria-checked', 'false');
+
+    // Cancelar la confirmación no cambia nada ni llama a /config.
+    let posts = 0;
+    page.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/config')) posts++; });
+    await gemini.click();
+    const confirmar = pop.locator('.pp-confirmar');
+    await expect(confirmar).toBeVisible();
+    await confirmar.locator('.pp-no').click();
+    await expect(confirmar).toBeHidden();
+    await expect(gemini).toHaveAttribute('aria-checked', 'false');
+    expect(posts).toBe(0);
+
+    // Confirmar guarda solo ese campo.
+    await gemini.click();
+    const peticion = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/config'));
+    await confirmar.locator('.pp-si').click();
+    expect(JSON.parse((await peticion).postData() || '{}')).toEqual({ gemini_puede_editar: true });
+    await expect(gemini).toHaveAttribute('aria-checked', 'true');
+    await expect(page.locator('#pp-nivel')).toHaveText('Ampliado');
+    await expect(page.locator('#mr-gemini-plan')).toBeHidden();
+
+    // Uno normal se guarda sin confirmar.
+    await claude.click();
+    await expect(claude).toHaveAttribute('aria-checked', 'false');
+
+    // Esc cierra y devuelve el foco a la pastilla.
+    await page.keyboard.press('Escape');
+    await expect(pop).toBeHidden();
+    await expect(pastilla).toBeFocused();
+
+    // Ajustes refleja lo guardado.
+    await page.locator('#bl-ajustes').click();
+    await expect(page.locator('#gemini_puede_editar')).toBeChecked();
+    await expect(page.locator('#claude_puede_editar')).not.toBeChecked();
+  });
+
+  test('«Permisos» de la barra lateral abre el popover', async ({ page, servidor }) => {
+    await page.goto(`${servidor.url}/?chat=1`);
+    await page.locator('#bl-permisos').click();
+    await expect(page.locator('#permisos-popover')).toBeVisible();
+    await expect(page.locator('#panel-ajustes')).toBeHidden();
+    await page.locator('#pp-ir-ajustes').click();
+    await expect(page.locator('#permisos-popover')).toBeHidden();
+    await expect(page.locator('.aj-permisos')).toBeVisible();
   });
 });

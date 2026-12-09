@@ -52,10 +52,12 @@ class Base(unittest.TestCase):
     def setUpClass(cls):
         cls.carpeta = TMP / "app"
         cls.carpeta.mkdir(exist_ok=True)
-        for nombre in ("index.html", "estilos-basico.css", *sorted(servidor.SCRIPTS_PROPIOS)):
+        for nombre in ("index.html", "estilos-basico.css", "manifest.webmanifest", "sw.js",
+                       *sorted(servidor.SCRIPTS_PROPIOS)):
             shutil.copy(RAIZ / nombre, cls.carpeta / nombre)
         (cls.carpeta / "iconos").mkdir(exist_ok=True)
-        shutil.copy(RAIZ / "iconos" / "chat-ias.svg", cls.carpeta / "iconos" / "chat-ias.svg")
+        for icono in ("chat-ias.svg", "chat-ias-192.png", "chat-ias-512.png"):
+            shutil.copy(RAIZ / "iconos" / icono, cls.carpeta / "iconos" / icono)
         servidor.CARPETA = cls.carpeta
         servidor.HOME = TMP / "home"
         (TMP / "home").mkdir(exist_ok=True)
@@ -164,6 +166,24 @@ class PeticionesDeOtrasPaginas(Base):
         self.assertEqual(estado, 403)
         self.assertFalse(servidor.leer_config()["sin_permisos"])
 
+    def test_sin_clave_no_se_activan_mcp(self):
+        # Una IA dentro del aislamiento (o una web ajena) no puede darse a sí misma acceso a un MCP:
+        # ni sin token, ni con cookie pero sin token, ni con token y otro origen.
+        intentos = (
+            {},
+            {"Content-Type": "application/json"},
+            self.propias(Origin="http://127.0.0.1:8899"),
+        )
+        for cabeceras in intentos:
+            with self.subTest(cabeceras=sorted(cabeceras)):
+                estado, _, _ = self.pedir("POST", "/config", {"mcp_permitidos": ["stitch"]}, cabeceras)
+                self.assertEqual(estado, 403)
+                self.assertEqual(servidor.leer_config()["mcp_permitidos"], [])
+        # sin cookie de sesión tampoco
+        estado, _, _ = self.pedir("POST", "/config", {"mcp_permitidos": ["stitch"]}, sesion=False)
+        self.assertEqual(estado, 403)
+        self.assertEqual(servidor.leer_config()["mcp_permitidos"], [])
+
     def test_sin_clave_no_se_lanza_ninguna_ia(self):
         estado, _, _ = self.pedir("POST", "/responder", {"ia": "gemini"}, {"Content-Type": "text/plain"})
         self.assertEqual(estado, 403)
@@ -238,6 +258,50 @@ class PeticionesDeOtrasPaginas(Base):
     def test_la_pagina_no_se_puede_meter_en_un_marco(self):
         _, _, r = self.pedir("GET", "/")
         self.assertIn("frame-ancestors 'none'", r.getheader("Content-Security-Policy") or "")
+
+
+class Pwa(Base):
+    """Manifiesto, iconos y service worker mínimo para instalar Parley como PWA."""
+
+    def test_manifest_se_sirve_sin_sesion_y_con_tipo_valido(self):
+        estado, datos, r = self.pedir("GET", "/manifest.webmanifest", sesion=False)
+        self.assertEqual(estado, 200)
+        self.assertTrue((r.getheader("Content-Type") or "").startswith("application/manifest+json"))
+        manifest = json.loads(datos)
+        self.assertEqual(manifest["name"], "Parley")
+        self.assertEqual(manifest["start_url"], "/")
+        self.assertEqual(manifest["scope"], "/")
+        self.assertEqual(manifest["display"], "standalone")
+        srcs = [ic["src"] for ic in manifest["icons"]]
+        self.assertIn("/iconos/chat-ias-192.png", srcs)
+        self.assertIn("/iconos/chat-ias-512.png", srcs)
+
+    def test_sw_se_sirve_sin_sesion_y_sin_cache(self):
+        estado, _, r = self.pedir("GET", "/sw.js", sesion=False)
+        self.assertEqual(estado, 200)
+        self.assertTrue((r.getheader("Content-Type") or "").startswith("text/javascript"))
+        self.assertEqual(r.getheader("Cache-Control"), "no-store")
+
+    def test_iconos_pwa_se_sirven_como_png_sin_sesion(self):
+        for ruta in ("/iconos/chat-ias-192.png", "/iconos/chat-ias-512.png"):
+            estado, datos, r = self.pedir("GET", ruta, sesion=False)
+            self.assertEqual(estado, 200, ruta)
+            self.assertEqual(r.getheader("Content-Type"), "image/png", ruta)
+            self.assertTrue(datos.startswith(b"\x89PNG\r\n\x1a\n"), ruta)
+
+    def test_pwa_publicos_bloquean_peticiones_de_otros_sitios(self):
+        for ruta in ("/manifest.webmanifest", "/sw.js", "/iconos/chat-ias-192.png"):
+            for sitio in ("cross-site", "same-site"):
+                estado, _, _ = self.pedir("GET", ruta, sesion=False, cabeceras={"Sec-Fetch-Site": sitio})
+                self.assertEqual(estado, 403, (ruta, sitio))
+
+    def test_pwa_js_requiere_sesion_y_la_pagina_lo_enlaza(self):
+        self.assertEqual(self.pedir("GET", "/pwa.js", sesion=False)[0], 403)
+        self.assertEqual(self.pedir("GET", "/pwa.js")[0], 200)
+        _, pagina, _ = self.pedir("GET", "/")
+        self.assertIn(b'<link rel="manifest" href="/manifest.webmanifest">', pagina)
+        self.assertIn(b'<meta name="theme-color" content="#161925">', pagina)
+        self.assertIn(b'<script src="/pwa.js" defer></script>', pagina)
 
 
 class AccesoALaPagina(Base):

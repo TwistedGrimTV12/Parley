@@ -489,6 +489,6 @@ test.describe('Regresión de /app/ y /', () => {
     await expect(page.getByRole('log', { name: 'Conversación' })).toBeVisible();
     await expect(page.locator('#texto')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Enviar' })).toBeVisible();
-    await expect(page.locator('#historial-btn')).toBeVisible();
+    await expect(page.locator('#bl-historial')).toBeVisible();
   });
 });

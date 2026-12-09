@@ -1,4 +1,5 @@
 import { test, expect } from './servidor-aislado';
+import { abrirAjustes } from './ayudas';
 
 test.use({ launchOptions: { args: ['--disable-gpu'] } });
 
@@ -14,7 +15,7 @@ test('carpetas de skills: crear, asignar, renombrar, filtrar en paleta / y persi
   expect(Array.isArray(skillsJson.skills) && skillsJson.skills.length > 0).toBeTruthy();
   const skillReal: string = skillsJson.skills[0].nombre;
 
-  await page.locator('#ajustes').click();
+  await abrirAjustes(page);
   await expect(page.locator('#panel-ajustes')).toBeVisible();
 
   await page.locator('#skill-carpeta-nueva').fill('Favoritas');
@@ -30,7 +31,7 @@ test('carpetas de skills: crear, asignar, renombrar, filtrar en paleta / y persi
 
   // Persistencia tras recargar
   await page.reload();
-  await page.locator('#ajustes').click();
+  await abrirAjustes(page);
   const tarjetaRecargada = page.locator('.skill-carpeta', { hasText: 'Favoritas' });
   await expect(tarjetaRecargada.locator('.skill-carpeta-chip', { hasText: skillReal })).toBeVisible();
 
@@ -60,7 +61,7 @@ test('carpetas de skills: crear, asignar, renombrar, filtrar en paleta / y persi
   await entrada.fill('');
 
   // Eliminar carpeta y confirmar que desaparece
-  await page.locator('#ajustes').click();
+  await abrirAjustes(page);
   await page.locator('.skill-carpeta', { hasText: 'Diseño UI' }).getByRole('button', { name: /Eliminar carpeta/i }).click();
   await expect(page.locator('.skill-carpeta')).toHaveCount(0);
 });
