@@ -611,7 +611,20 @@ async function renovarClave() {
   } catch (e) { /* sin conexión: se deja el error original */ }
   return false;
 }
+// POST /config devuelve la config completa ya guardada. Se recuerda la más reciente (por orden de llamada, no de respuesta)
+// y los guardados en vuelo, para que un /estado lento de la carga inicial no pise lo que se guardó mientras tanto.
+let seqConfig = 0, ultimaConfig = null;
+const configEnVuelo = new Set();
 async function post(ruta, datos = {}) {
+  if (ruta !== "/config") return enviarPost(ruta, datos);
+  const n = ++seqConfig;
+  const p = enviarPost(ruta, datos).then(d => { if (!ultimaConfig || n > ultimaConfig.n) ultimaConfig = { n, cfg: d }; return d; });
+  configEnVuelo.add(p);
+  const quitar = () => configEnVuelo.delete(p);
+  p.then(quitar, quitar);
+  return p;
+}
+async function enviarPost(ruta, datos) {
   const pedir = () => fetch(ruta, { method: "POST", headers: { "Content-Type": "application/json", ...CLAVE }, body: JSON.stringify(datos) });
   let r = await pedir();
   if (r.status === 403 && await renovarClave()) r = await pedir();
@@ -3156,12 +3169,20 @@ function refrescarEstado() {
   return get("/estado").then(d => { pintarEstado(d); return d; }).catch(() => null);
 }
 
+// /estado puede tardar y traer una config anterior a un guardado hecho mientras esperaba: manda la última guardada aquí
+async function estadoVigente() {
+  const d = await get("/estado");
+  while (configEnVuelo.size) await Promise.allSettled([...configEnVuelo]);
+  if (ultimaConfig) d.config = ultimaConfig.cfg;
+  return d;
+}
+
 // estado inicial (primero las skills, para marcar las /skill del historial)
 fetch("/skills", { headers: CLAVE }).then(r => r.json()).then(d => {
   SKILLS = d.skills || [];
   document.dispatchEvent(new Event("parley:skills"));
 }).catch(() => {})
-  .then(() => get("/estado")).then(d => {
+  .then(() => estadoVigente()).then(d => {
     pintarEstado(d);
     let omitirInstalador = false;
     try {

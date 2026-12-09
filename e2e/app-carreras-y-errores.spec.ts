@@ -1,4 +1,5 @@
 import { test, expect } from './servidor-aislado';
+import type { Page } from '@playwright/test';
 import { abrirAjustes, abrirHistorial, abrirQuien, clicChip, nuevoChat } from './ayudas';
 
 test.use({ launchOptions: { args: ['--disable-gpu'] } });
@@ -59,6 +60,11 @@ async function abrirChat(page, titulo: string) {
   await abrirHistorial(page);
   await page.locator('.hist-fila', { hasText: titulo }).locator('.hist-info').click();
   if (page.viewportSize()!.width >= 1000) await page.locator('#cerrar-historial').click();
+}
+
+// La carga inicial escribe este marcador en el mismo bloque síncrono que aplica la config de /estado.
+async function esperarEstadoAplicado(page: Page) {
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('parley_omitir_instalador'))).toBe('1');
 }
 
 test.describe('app.js: operaciones lentas tras cambiar de chat', () => {
@@ -178,5 +184,113 @@ test.describe('app.js: operaciones lentas tras cambiar de chat', () => {
     await page.waitForTimeout(800);
     await expect(page.locator('#texto')).toHaveValue('borrador nuevo');
     await expect(page.locator('#chat')).not.toContainText('No se pudo enviar');
+  });
+
+  test('una respuesta vieja de /estado no borra las carpetas de skills recién guardadas', async ({ page, servidor }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    let soltar!: () => void;
+    const puerta = new Promise<void>(r => { soltar = r; });
+    let entregada!: () => void;
+    const yaEntregada = new Promise<void>(r => { entregada = r; });
+    let primera = true;
+    await page.route('**/estado', async route => {
+      if (!primera) { await route.continue(); return; }
+      primera = false;
+      const vieja = await (await route.fetch()).json();
+      vieja.config.skills_carpetas = {};   // lo que el servidor tenía antes de guardar la carpeta
+      await puerta;
+      await route.fulfill({ json: vieja });
+      entregada();
+    });
+    await page.goto(`${servidor.url}/?chat=1`);
+    await abrirAjustes(page);
+    await page.locator('#skill-carpeta-nueva').fill('Favoritas');
+    await page.locator('#skill-carpeta-btn').click();
+    await expect(page.locator('.skill-carpeta', { hasText: 'Favoritas' })).toBeVisible();
+    soltar();
+    await yaEntregada;
+    await esperarEstadoAplicado(page);
+    await expect(page.locator('.skill-carpeta', { hasText: 'Favoritas' })).toBeVisible();
+  });
+
+  test('un /estado que llega mientras el guardado sigue en vuelo no revierte el ajuste', async ({ page, servidor }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    let soltarEstado!: () => void;
+    const puertaEstado = new Promise<void>(r => { soltarEstado = r; });
+    let estadoEntregado!: () => void;
+    const yaEntregado = new Promise<void>(r => { estadoEntregado = r; });
+    let soltarConfig!: () => void;
+    const puertaConfig = new Promise<void>(r => { soltarConfig = r; });
+    let configPedida!: () => void;
+    const yaPedida = new Promise<void>(r => { configPedida = r; });
+    let primera = true;
+    await page.route('**/estado', async route => {
+      if (!primera) { await route.continue(); return; }
+      primera = false;
+      const vieja = await (await route.fetch()).json();
+      vieja.config.idioma_ias = '';   // lo que el servidor tenía antes de guardar
+      await puertaEstado;
+      await route.fulfill({ json: vieja });
+      estadoEntregado();
+    });
+    await page.route('**/config', async route => {
+      if (route.request().method() !== 'POST') { await route.continue(); return; }
+      const resp = await route.fetch();   // el servidor ya guardó, pero la página aún no lo sabe
+      configPedida();
+      await puertaConfig;
+      await route.fulfill({ response: resp });
+    });
+    await page.goto(`${servidor.url}/?chat=1`);
+    await abrirAjustes(page);
+    const ingles = page.locator('#idioma-ias-ajustes button[data-valor="en"]');
+    await ingles.click();
+    await yaPedida;
+    soltarEstado();
+    await yaEntregado;   // el /estado viejo llega con el guardado aún en vuelo
+    soltarConfig();
+    await esperarEstadoAplicado(page);
+    await expect(ingles).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('con dos guardados cuyas respuestas llegan al revés gana el último en orden de llamada', async ({ page, servidor }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    let soltarEstado!: () => void;
+    const puertaEstado = new Promise<void>(r => { soltarEstado = r; });
+    let primera = true;
+    await page.route('**/estado', async route => {
+      if (!primera) { await route.continue(); return; }
+      primera = false;
+      const vieja = await (await route.fetch()).json();
+      vieja.config.idioma_ias = 'en';
+      await puertaEstado;
+      await route.fulfill({ json: vieja });
+    });
+    const entregar: Array<() => void> = [];
+    const peticiones: Array<import('@playwright/test').Request> = [];
+    await page.route('**/config', async route => {
+      if (route.request().method() !== 'POST') { await route.continue(); return; }
+      peticiones.push(route.request());
+      const resp = await route.fetch();   // el servidor las procesa en orden de llegada
+      await new Promise<void>(r => { entregar.push(r); });
+      await route.fulfill({ response: resp });
+    });
+    await page.goto(`${servidor.url}/?chat=1`);
+    await abrirAjustes(page);
+    const ingles = page.locator('#idioma-ias-ajustes button[data-valor="en"]');
+    const comoEscribo = page.locator('#idioma-ias-ajustes button[data-valor=""]');
+    await ingles.click();
+    await expect.poll(() => entregar.length).toBe(1);
+    await comoEscribo.click();   // el último en orden de llamada
+    await expect.poll(() => entregar.length).toBe(2);
+    soltarEstado();
+    const segundaEntregada = page.waitForResponse(r => r.request() === peticiones[1]);
+    entregar[1]();   // llega primero la respuesta del segundo guardado...
+    await segundaEntregada;
+    // ...y el navegador la procesa del todo antes de soltar la del primero, que no debe pisarla
+    await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => setTimeout(r, 0))));
+    entregar[0]();
+    await esperarEstadoAplicado(page);
+    await expect(comoEscribo).toHaveAttribute('aria-pressed', 'true');
+    await expect(ingles).toHaveAttribute('aria-pressed', 'false');
   });
 });
