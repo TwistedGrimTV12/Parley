@@ -1224,7 +1224,8 @@ class McpPermitidos(unittest.TestCase):
 
     def test_archivo_privado_con_solo_los_permitidos_y_se_borra(self):
         ruta = servidor.escribir_mcp_config('claude', {'mcp_permitidos': ['stitch']})
-        self.assertEqual(ruta.stat().st_mode & 0o777, 0o600)
+        if os.name != 'nt':   # Windows no aplica permisos POSIX
+            self.assertEqual(ruta.stat().st_mode & 0o777, 0o600)
         self.assertEqual(list(json.loads(ruta.read_text())['mcpServers']), ['stitch'])
         servidor.borrar_mcp_config(ruta)
         self.assertFalse(ruta.exists())
@@ -1232,7 +1233,8 @@ class McpPermitidos(unittest.TestCase):
 
     def test_carpeta_estado_privada_y_barrido_de_huerfanos(self):
         ruta = servidor.escribir_mcp_config('claude', {'mcp_permitidos': ['stitch']})
-        self.assertEqual(self.estado.stat().st_mode & 0o777, 0o700)
+        if os.name != 'nt':
+            self.assertEqual(self.estado.stat().st_mode & 0o777, 0o700)
         otro = self.estado / 'servidor.pid'
         otro.write_text('1')
         servidor.barrer_mcp_configs()
