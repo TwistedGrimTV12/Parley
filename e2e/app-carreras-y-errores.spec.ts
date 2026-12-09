@@ -64,6 +64,36 @@ async function abrirChat(page, titulo: string) {
 test.describe('app.js: operaciones lentas tras cambiar de chat', () => {
   test.use({ permitirErroresConsola: true });   // los 500 son provocados a propósito
 
+  test('enviar en el mismo chat conserva el resultado de un guardado de skills pendiente', async ({ page, servidor }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    let soltar!: () => void;
+    const puerta = new Promise<void>(r => { soltar = r; });
+    await page.route('**/skills-conversacion', async r => {
+      await puerta;
+      await r.fulfill({ status: 500, json: { error: 'fallo de skills pendiente' } });
+    });
+    await page.route('**/mensaje', r => r.fulfill({ json: { conv: '1700000000003' } }));
+    await page.route('**/ronda', r => r.fulfill({ status: 500, json: { error: 'ronda de prueba' } }));
+    await page.goto(`${servidor.url}/?chat=1`);
+    await abrirChat(page, 'Plan de migración');
+    await clicChip(page, 'claude');
+    await page.keyboard.press('Escape');
+    const skill = await page.evaluate(async () => {
+      const token = document.querySelector('meta[name="chat-token"]')!.getAttribute('content')!;
+      return (await (await fetch('/skills', { headers: { 'X-Chat-Token': token } })).json()).skills[0].nombre;
+    });
+    await page.locator('#skills-pastilla').click();
+    await page.locator('#skills-buscar').fill(skill);
+    const guardando = page.waitForRequest('**/skills-conversacion');
+    await page.locator(`#skills-lista .skill-fila[data-nombre="${skill}"]`).click();
+    await guardando;
+    await page.locator('#texto').fill('mensaje en el mismo chat');
+    await page.locator('#enviar').click();
+    await expect(page.locator('#chat')).toContainText('ronda de prueba');
+    soltar();
+    await expect(page.locator('#skills-pop-error')).toContainText('fallo de skills pendiente');
+  });
+
   test('un /ronda que falla tarde no pinta su aviso en el chat al que cambiaste', async ({ page, servidor }) => {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.route('**/mensaje', r => r.fulfill({ json: { conv: '1700000000003' } }));

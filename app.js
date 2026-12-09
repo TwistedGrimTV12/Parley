@@ -1402,7 +1402,7 @@ async function enviar(soloGuardadas = false) {   // soloGuardadas: salen solo la
     const r = await post("/mensaje", { texto: msg, imagenes, archivos, conv: origen });
     guardado = true;
     if (navegacion !== nav) return;
-    fijarConv(r.conv); nav = navegacion;
+    if ((r.conv || null) !== CONV) { fijarConv(r.conv); nav = navegacion; }
     if (!tras) await turnos(elegidas);
     else if (tras.ias.length) await turnos(tras.ias, tras.modo);
   } catch (e) {
