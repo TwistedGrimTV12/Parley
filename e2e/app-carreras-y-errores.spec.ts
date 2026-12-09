@@ -67,6 +67,22 @@ async function esperarEstadoAplicado(page: Page) {
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem('parley_omitir_instalador'))).toBe('1');
 }
 
+// Marca en la página (window.__estadoLeido) que el JSON de /estado ya se leyó: la app lo procesa en los microtareas
+// siguientes, antes de que cualquier sondeo de Playwright pueda verlo.
+async function marcarEstadoLeido(page: Page) {
+  await page.addInitScript(() => {
+    const json = Response.prototype.json;
+    Response.prototype.json = function (this: Response) {
+      const p = json.call(this);
+      if (this.url.endsWith('/estado')) p.then(() => { (window as any).__estadoLeido = true; });
+      return p;
+    };
+  });
+}
+async function esperarEstadoLeido(page: Page) {
+  await page.waitForFunction(() => (window as any).__estadoLeido === true);
+}
+
 test.describe('app.js: operaciones lentas tras cambiar de chat', () => {
   test.use({ permitirErroresConsola: true });   // los 500 son provocados a propósito
 
@@ -215,10 +231,9 @@ test.describe('app.js: operaciones lentas tras cambiar de chat', () => {
 
   test('un /estado que llega mientras el guardado sigue en vuelo no revierte el ajuste', async ({ page, servidor }) => {
     await page.setViewportSize({ width: 1440, height: 1000 });
+    await marcarEstadoLeido(page);
     let soltarEstado!: () => void;
     const puertaEstado = new Promise<void>(r => { soltarEstado = r; });
-    let estadoEntregado!: () => void;
-    const yaEntregado = new Promise<void>(r => { estadoEntregado = r; });
     let soltarConfig!: () => void;
     const puertaConfig = new Promise<void>(r => { soltarConfig = r; });
     let configPedida!: () => void;
@@ -231,7 +246,6 @@ test.describe('app.js: operaciones lentas tras cambiar de chat', () => {
       vieja.config.idioma_ias = '';   // lo que el servidor tenía antes de guardar
       await puertaEstado;
       await route.fulfill({ json: vieja });
-      estadoEntregado();
     });
     await page.route('**/config', async route => {
       if (route.request().method() !== 'POST') { await route.continue(); return; }
@@ -246,51 +260,56 @@ test.describe('app.js: operaciones lentas tras cambiar de chat', () => {
     await ingles.click();
     await yaPedida;
     soltarEstado();
-    await yaEntregado;   // el /estado viejo llega con el guardado aún en vuelo
+    await esperarEstadoLeido(page);   // la app ya tiene el /estado viejo con el guardado aún en vuelo
     soltarConfig();
     await esperarEstadoAplicado(page);
     await expect(ingles).toHaveAttribute('aria-pressed', 'true');
   });
 
-  test('con dos guardados cuyas respuestas llegan al revés gana el último en orden de llamada', async ({ page, servidor }) => {
+  test('dos guardados seguidos se mandan en orden aunque el servidor tardara en recibir el primero', async ({ page, servidor }) => {
     await page.setViewportSize({ width: 1440, height: 1000 });
+    await marcarEstadoLeido(page);
     let soltarEstado!: () => void;
     const puertaEstado = new Promise<void>(r => { soltarEstado = r; });
+    let idiomaReal!: (v: string) => void;
+    const elIdiomaReal = new Promise<string>(r => { idiomaReal = r; });
     let primera = true;
     await page.route('**/estado', async route => {
       if (!primera) { await route.continue(); return; }
       primera = false;
       const vieja = await (await route.fetch()).json();
-      vieja.config.idioma_ias = 'en';
+      idiomaReal(vieja.config.idioma_ias);   // el valor de antes del guardado, que es el que trae este /estado viejo
+      vieja.config.skills_carpetas = {};
       await puertaEstado;
       await route.fulfill({ json: vieja });
     });
-    const entregar: Array<() => void> = [];
-    const peticiones: Array<import('@playwright/test').Request> = [];
+    // La red retrasa el primer POST: si la app no los serializara, el segundo llegaría al servidor antes
+    // y su respuesta no incluiría el primer cambio.
+    let soltarPrimero!: () => void;
+    const puertaPrimero = new Promise<void>(r => { soltarPrimero = r; });
+    let n = 0;
     await page.route('**/config', async route => {
       if (route.request().method() !== 'POST') { await route.continue(); return; }
-      peticiones.push(route.request());
-      const resp = await route.fetch();   // el servidor las procesa en orden de llegada
-      await new Promise<void>(r => { entregar.push(r); });
-      await route.fulfill({ response: resp });
+      if (n++ === 0) await puertaPrimero;
+      await route.continue();
     });
     await page.goto(`${servidor.url}/?chat=1`);
     await abrirAjustes(page);
+    // el botón que cambia el valor guardado (el servidor puede arrancar ya en «en»)
+    const real = await elIdiomaReal;
     const ingles = page.locator('#idioma-ias-ajustes button[data-valor="en"]');
-    const comoEscribo = page.locator('#idioma-ias-ajustes button[data-valor=""]');
-    await ingles.click();
-    await expect.poll(() => entregar.length).toBe(1);
-    await comoEscribo.click();   // el último en orden de llamada
-    await expect.poll(() => entregar.length).toBe(2);
+    const otro = page.locator('#idioma-ias-ajustes button[data-valor=""]');
+    const cambio = real === 'en' ? otro : ingles;
+    await cambio.click();
+    await page.locator('#skill-carpeta-nueva').fill('Favoritas');
+    await page.locator('#skill-carpeta-btn').click();
+    // sin serializar, el segundo POST llega enseguida; se le da margen para que, si existiera, se vea
+    await expect.poll(() => n, { timeout: 1000 }).toBe(2).catch(() => {});
+    soltarPrimero();
     soltarEstado();
-    const segundaEntregada = page.waitForResponse(r => r.request() === peticiones[1]);
-    entregar[1]();   // llega primero la respuesta del segundo guardado...
-    await segundaEntregada;
-    // ...y el navegador la procesa del todo antes de soltar la del primero, que no debe pisarla
-    await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => setTimeout(r, 0))));
-    entregar[0]();
+    await esperarEstadoLeido(page);
     await esperarEstadoAplicado(page);
-    await expect(comoEscribo).toHaveAttribute('aria-pressed', 'true');
-    await expect(ingles).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('.skill-carpeta', { hasText: 'Favoritas' })).toBeVisible();
+    await expect(cambio).toHaveAttribute('aria-pressed', 'true');
   });
 });

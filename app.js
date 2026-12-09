@@ -611,14 +611,15 @@ async function renovarClave() {
   } catch (e) { /* sin conexión: se deja el error original */ }
   return false;
 }
-// POST /config devuelve la config completa ya guardada. Se recuerda la más reciente (por orden de llamada, no de respuesta)
-// y los guardados en vuelo, para que un /estado lento de la carga inicial no pise lo que se guardó mientras tanto.
-let seqConfig = 0, ultimaConfig = null;
+// Los POST /config se mandan uno tras otro, en el orden de las llamadas: así el servidor los procesa en ese mismo orden y la
+// respuesta del último es la config completa vigente. Se recuerda esa config y los guardados en vuelo, para que un /estado
+// lento de la carga inicial no pise lo que se guardó mientras tanto.
+let ultimaConfig = null, colaConfig = Promise.resolve();
 const configEnVuelo = new Set();
-async function post(ruta, datos = {}) {
+function post(ruta, datos = {}) {
   if (ruta !== "/config") return enviarPost(ruta, datos);
-  const n = ++seqConfig;
-  const p = enviarPost(ruta, datos).then(d => { if (!ultimaConfig || n > ultimaConfig.n) ultimaConfig = { n, cfg: d }; return d; });
+  const p = colaConfig.then(() => enviarPost(ruta, datos)).then(d => { ultimaConfig = d; return d; });
+  colaConfig = p.catch(() => {});
   configEnVuelo.add(p);
   const quitar = () => configEnVuelo.delete(p);
   p.then(quitar, quitar);
@@ -3173,7 +3174,7 @@ function refrescarEstado() {
 async function estadoVigente() {
   const d = await get("/estado");
   while (configEnVuelo.size) await Promise.allSettled([...configEnVuelo]);
-  if (ultimaConfig) d.config = ultimaConfig.cfg;
+  if (ultimaConfig) d.config = ultimaConfig;
   return d;
 }
 
