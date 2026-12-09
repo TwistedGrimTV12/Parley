@@ -99,10 +99,12 @@ test.describe('app.js: operaciones lentas tras cambiar de chat', () => {
     await expect(page.locator('#chat')).not.toContainText('Plan de migración');
   });
 
-  test('un fallo al guardar skills de un chat no se muestra en el chat al que cambiaste', async ({ page, servidor }) => {
+  test('un fallo antiguo al guardar skills no se muestra al volver al mismo chat (A → B → A)', async ({ page, servidor }) => {
     await page.setViewportSize({ width: 1440, height: 1000 });
+    let soltar!: () => void;
+    const puerta = new Promise<void>(r => { soltar = r; });
     await page.route('**/skills-conversacion', async r => {
-      await new Promise(x => setTimeout(x, 900));
+      await puerta;
       await r.fulfill({ status: 500, json: { error: 'roto' } }).catch(() => {});
     });
     await page.goto(`${servidor.url}/?chat=1`);
@@ -115,8 +117,36 @@ test.describe('app.js: operaciones lentas tras cambiar de chat', () => {
     await page.locator('#skills-buscar').fill(skill);
     await page.locator(`#skills-lista .skill-fila[data-nombre="${skill}"]`).click();
     await abrirChat(page, 'Notas sueltas');
-    await page.waitForTimeout(1500);
-    await expect(page.locator('#skills-pop-error')).toBeHidden();
-    await expect(page.locator('#skills-fijas-error')).toBeHidden();
+    await abrirChat(page, 'Plan de migración');   // de vuelta en A con el mismo id
+    await page.locator('#skills-pastilla').click();
+    await expect(page.locator('#skills-popover')).toBeVisible();
+    soltar();
+    await page.waitForTimeout(800);
+    await expect(page.locator('#skills-pop-error')).toHaveText('');
+  });
+
+  test('un /mensaje que falla tarde no pisa el borrador al volver al mismo chat (A → B → A)', async ({ page, servidor }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    let soltar!: () => void;
+    const puerta = new Promise<void>(r => { soltar = r; });
+    await page.route('**/mensaje', async r => {
+      await puerta;
+      await r.fulfill({ status: 500, json: { error: 'roto' } }).catch(() => {});
+    });
+    await page.goto(`${servidor.url}/?chat=1`);
+    await abrirChat(page, 'Plan de migración');
+    await clicChip(page, 'claude');
+    await page.keyboard.press('Escape');
+    await page.locator('#texto').fill('mensaje viejo');
+    await page.locator('#enviar').click();
+    await page.locator('#bl-recientes .bl-item-conv', { hasText: 'Notas sueltas' }).click();
+    await expect(page.locator('#chat')).toContainText('Apuntes varios');
+    await page.locator('#bl-recientes .bl-item-conv', { hasText: 'Plan de migración' }).click();
+    await expect(page.locator('#chat')).not.toContainText('Apuntes varios');
+    await page.locator('#texto').fill('borrador nuevo');
+    soltar();
+    await page.waitForTimeout(800);
+    await expect(page.locator('#texto')).toHaveValue('borrador nuevo');
+    await expect(page.locator('#chat')).not.toContainText('No se pudo enviar');
   });
 });

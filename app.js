@@ -788,17 +788,20 @@ function actualizarReintentos() {
 
 async function reintentarUltimo(div, ia, regenerar = false) {
   if ($("enviar").disabled || !CONV) return;
-  const convId = CONV;
+  const convId = CONV, nav = navegacion;
+  const vigente = () => navegacion === nav;
   bloquear(true);
   try {
     try {
-      if (!await postRondaConConsentimiento({ ias: [ia], conv: convId, reintentar: true, regenerar })) return;
+      if (!await postRondaConConsentimiento({ ias: [ia], conv: convId, reintentar: true, regenerar }, vigente)) return;
     } catch (e) {
+      if (!vigente()) return;   // el aviso sería de otro chat
       burbuja("Sistema", "⚠️ " + (e.status === 409
         ? "Ya hay una ronda en marcha en esta conversación. Espera a que termine o pulsa ⏹ Parar."
         : (regenerar ? "No se pudo regenerar: " : "No se pudo reintentar: ") + e.message));
       return;
     }
+    if (!vigente()) return;   // cambiaste de chat: esta burbuja y estos tiempos ya no son los de la pantalla
     const seg = Number(div.dataset.segundos);
     if (Number.isFinite(seg) && seg > 0 && ia in tiemposSesion) {
       tiemposSesion[ia] = Math.max(0, Math.round((tiemposSesion[ia] - seg) * 10) / 10);
@@ -807,7 +810,7 @@ async function reintentarUltimo(div, ia, regenerar = false) {
     div.remove();
     await leerRonda(convId, 0, [ia]);
   } finally {
-    if (CONV === convId) {
+    if (vigente()) {
       bloquear(false);
       texto.focus();
     }
@@ -2005,6 +2008,7 @@ async function abrirConversacion(id) {
   if (turno !== aperturaConv) return false;   // pulsaste otro chat mientras cargaba este: gana el último
   if (rondaCtrl) rondaCtrl.abort();
   fijarConv(d.conv);
+  const nav = navegacion;
   document.dispatchEvent(new CustomEvent("parley:conv", { detail: { skills: d.skills_fijas || [] } }));
   window.cerrarPanelDocumentos?.(); chat.innerHTML = ""; d.historial.forEach(m => burbuja(m.autor, m.texto, m)); actualizarEncuestas();
   reiniciarTiempos(d.tiempos, d.historial);
@@ -2012,7 +2016,7 @@ async function abrirConversacion(id) {
   if (d.ronda && d.ronda.activa) {
     bloquear(true);
     leerRonda(d.conv, d.ronda.desde, d.ronda.ias).finally(() => {
-      if (CONV === d.conv) { bloquear(false); texto.focus(); }
+      if (navegacion === nav) { bloquear(false); texto.focus(); }
     });
   } else if (d.respondiendo) {   // respaldo por si una IA se lanzó con /responder directamente
     $("parar").hidden = false;

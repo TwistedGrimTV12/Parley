@@ -314,13 +314,16 @@
     if (guardando || !hayConv()) return;
     guardando = true;
     error("");
-    const conv = CONV;
+    const conv = CONV, nav = navegacion;   // navegacion distingue también A → B → A
+    const vigente = () => navegacion === nav;
     try {
       const r = await post("/skills-conversacion", { conv, skills: nueva });
-      if (conv === CONV) propias = Array.isArray(r.skills) ? r.skills : nueva;
+      if (vigente()) propias = Array.isArray(r.skills) ? r.skills : nueva;
     } catch (e) {
-      pendientes = [];
-      if (conv === CONV) error(t("No se pudo guardar: {motivo}", { motivo: e.message }));   // si ya estás en otro chat, el error no es suyo
+      if (vigente()) {   // si ya estás en otro chat, ni el error ni la cola son de este guardado
+        pendientes = [];
+        error(t("No se pudo guardar: {motivo}", { motivo: e.message }));
+      }
     } finally {
       guardando = false;
       dibujar();
