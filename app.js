@@ -584,7 +584,9 @@ document.addEventListener("keydown", e => {
   const b = abierta && abierta.querySelectorAll(".enc-opciones .opcion:not(.otra):not(.omitir)")[+e.key - 1];
   if (b) { e.preventDefault(); b.click(); }
 });
-const hayDialogo = () => (!panelHist.hidden && !historialEsLateral()) || !panel.hidden || !paleta.hidden || !$("cuotas").hidden;
+const hayDialogo = () => (!panelHist.hidden && !historialEsLateral()) || !panel.hidden || !paleta.hidden || !$("cuotas").hidden || hayPopoverAbierto();
+// Popovers de la barra del compositor: mientras uno está abierto, Esc/1-9 y / son suyos, no atajos globales.
+const hayPopoverAbierto = () => ["modelo-popover", "permisos-popover", "skills-popover", "quien-popover", "dictar-popover"].some(id => $(id) && !$(id).hidden);
 
 async function copiarTexto(t, boton) {
   try { await navigator.clipboard.writeText(t); } catch { return; }
@@ -613,6 +615,16 @@ async function post(ruta, datos = {}) {
   if (r.status === 403 && await renovarClave()) r = await pedir();
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(d.error || `El servidor respondió ${r.status}`), { status: r.status, codigo: d.codigo });
+  return d;
+}
+
+// GET con la misma política que post(): renueva la clave en 403 y lanza si el servidor responde con error.
+async function get(ruta) {
+  const pedir = () => fetch(ruta, { headers: CLAVE });
+  let r = await pedir();
+  if (r.status === 403 && await renovarClave()) r = await pedir();
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(d.error || `El servidor respondió ${r.status}`), { status: r.status });
   return d;
 }
 
@@ -1373,12 +1385,17 @@ async function enviar(soloGuardadas = false) {   // soloGuardadas: salen solo la
   const nodo = burbuja("Tú", msg, { imagenes, archivos });
   actualizarEncuestas();
   let guardado = false;
+  const origen = CONV;
+  let propia = origen;   // conversación de esta ronda; si cambias de chat mientras se guarda, esta ronda ya no es de la conversación abierta
   try {
-    fijarConv((await post("/mensaje", { texto: msg, imagenes, archivos, conv: CONV })).conv);
+    const r = await post("/mensaje", { texto: msg, imagenes, archivos, conv: origen });
     guardado = true;
+    if (CONV !== origen) return;
+    fijarConv(r.conv); propia = r.conv;
     if (!tras) await turnos(elegidas);
     else if (tras.ias.length) await turnos(tras.ias, tras.modo);
   } catch (e) {
+    if (CONV !== propia) return;   // ya estás en otro chat: no pintar errores ni devolver texto/adjuntos aquí
     if (e.status === 404) fijarConv(null);   // se borró desde otra ventana: el próximo mensaje empieza una nueva
     if (!guardado) {   // no llegó al servidor: devolver lo escrito y los adjuntos para no perderlos
       if (nodo && nodo.div) {
@@ -1394,7 +1411,7 @@ async function enviar(soloGuardadas = false) {   // soloGuardadas: salen solo la
         ? (msg ? " Tu texto y tus adjuntos siguen listos para reenviar." : " Tus adjuntos siguen listos para reenviar.")
         : " Tu texto sigue en el cuadro."));
   }
-  bloquear(false, guardado); texto.focus();
+  if (CONV === propia) { bloquear(false, guardado); texto.focus(); }
 }
 
 // Sube un archivo tal cual al servidor. Devuelve {nombre, imagen, tamano}.
@@ -1682,11 +1699,12 @@ $("debatir").onclick = async () => {
     mostrarToast("Elige al menos dos IAs para que conversen entre ellas.", "aviso");
     return;
   }
+  const origen = CONV;
   bloquear(true);
   try {
     await turnos(elegidas, $("modo").value);
   } finally {
-    bloquear(false); texto.focus();
+    if (CONV === origen) { bloquear(false); texto.focus(); }
   }
 };
 // Nueva conversación: solo en esta ventana. La anterior queda guardada (🕘 Historial) y se crea la nueva
@@ -1957,7 +1975,7 @@ async function abrirHistorial() {
   $("hist-buscar").focus();
   $("hist-lista").innerHTML = '<div class="hist-vacio">Cargando…</div>';
   try {
-    CONVERSACIONES = (await (await fetch("/conversaciones", { headers: CLAVE })).json()).conversaciones || [];
+    CONVERSACIONES = (await get("/conversaciones")).conversaciones || [];
     for (const id of chatsSeleccionados) if (!CONVERSACIONES.some(c => c.id === id)) chatsSeleccionados.delete(id);
     pintarFiltro(); pintarHistorial();
     if (!panelHist.hidden) $("hist-buscar").focus();
@@ -1970,8 +1988,11 @@ const cerrarHistorial = (forzarTexto = false) => {
   devolverFocoDialogo(forzarTexto);
 };
 // Pinta una conversación guardada en esta ventana (al elegirla en el historial o al recargar).
+let aperturaConv = 0;
 async function abrirConversacion(id) {
+  const turno = ++aperturaConv;
   const d = await post("/reanudar", { id });
+  if (turno !== aperturaConv) return;   // pulsaste otro chat mientras cargaba este: gana el último
   if (rondaCtrl) rondaCtrl.abort();
   fijarConv(d.conv);
   document.dispatchEvent(new CustomEvent("parley:conv", { detail: { skills: d.skills_fijas || [] } }));
@@ -2036,7 +2057,7 @@ function pintarRecientes() {
   });
 }
 async function cargarRecientes() {
-  try { CONVERSACIONES = (await (await fetch("/conversaciones", { headers: CLAVE })).json()).conversaciones || []; pintarRecientes(); } catch {}
+  try { CONVERSACIONES = (await get("/conversaciones")).conversaciones || []; pintarRecientes(); } catch {}
 }
 $("bl-nuevo").onclick = async () => {
   if (typeof cuotasPanel !== "undefined" && cuotasPanel && !cuotasPanel.hidden) alternarCuotas(false);
@@ -2171,6 +2192,8 @@ function abrirAjustes(ia) {   // `ia`: si viene de un botón de modelo, resalta 
   panelHist.hidden = true;
   cerrarPaleta();
   elegido = structuredClone(guardado);
+  // Un «Otro modelo» escrito y descartado en una apertura anterior no debe colarse al guardar: pintarModelos() rellena lo guardado.
+  ["claude_modelo_otro", "gemini_modelo_otro", "codex_modelo_otro", "aistudio_modelo_otro"].forEach(id => { if ($(id)) $(id).value = ""; });
   cargarMcps();
   if (PERMISOS_GUARDADOS) {
     CASILLAS.forEach(id => { if ($(id)) $(id).checked = !!PERMISOS_GUARDADOS[id]; });
@@ -2656,7 +2679,7 @@ let cargandoModelos = false;
 function cargarModelos(refrescar = false) {
   if (cargandoModelos) return;
   cargandoModelos = true; $("aj-cargando").hidden = false;
-  fetch("/modelos" + (refrescar ? "?refrescar=1" : ""), { headers: CLAVE }).then(r => r.json()).then(d => {
+  get("/modelos" + (refrescar ? "?refrescar=1" : "")).then(d => {
     LISTA = { claude: d.claude || [], gemini: d.gemini || [], codex: d.codex || [], deepseek: d.deepseek || [], aistudio: d.aistudio || [] };
     aplicarGuardado({
       claude_modelo: guardado.claude, claude_esfuerzo: guardado.esfuerzo, gemini_modelo: guardado.gemini,
@@ -2736,7 +2759,7 @@ function resumenReal(d) {
     notif: { N: window.Notification, oculta: () => document.hidden } });
 }
 function refrescarBarrasReales() {
-  return fetch("/cuotas", { headers: CLAVE }).then(r => r.json()).then(resumenReal).catch(() => {});
+  return get("/cuotas").then(resumenReal).catch(() => {});
 }
 function pintarUso(ia, u) {
   if (!u) return;
@@ -3114,7 +3137,7 @@ document.addEventListener("keydown", e => {
 }, true);
 window.addEventListener("resize", colocarPermisosPopover);
 function refrescarEstado() {
-  return fetch("/estado", { headers: CLAVE }).then(r => r.json()).then(d => { pintarEstado(d); return d; }).catch(() => null);
+  return get("/estado").then(d => { pintarEstado(d); return d; }).catch(() => null);
 }
 
 // estado inicial (primero las skills, para marcar las /skill del historial)
@@ -3122,7 +3145,7 @@ fetch("/skills", { headers: CLAVE }).then(r => r.json()).then(d => {
   SKILLS = d.skills || [];
   document.dispatchEvent(new Event("parley:skills"));
 }).catch(() => {})
-  .then(() => fetch("/estado", { headers: CLAVE })).then(r => r.json()).then(d => {
+  .then(() => get("/estado")).then(d => {
     pintarEstado(d);
     let omitirInstalador = false;
     try {
@@ -3158,7 +3181,8 @@ fetch("/skills", { headers: CLAVE }).then(r => r.json()).then(d => {
     texto.focus();
     refrescarBarrasReales();
     comprobarActualizacion({ manual: false });
-  });
+  })
+  .catch(() => {});   // /estado con error: se queda el chat como está en vez de lanzar un rechazo sin capturar
 
 
 // ---- panel «Uso y límites» (pantalla 06): vista completa en el espacio principal ----
@@ -3368,7 +3392,7 @@ function cargarCuotas(forzar) {
   const b = $("cuotas-refrescar");
   b.classList.add("girando");
   if (!$("cuotas-cuerpo").innerHTML) $("cuotas-cuerpo").innerHTML = '<p class="sub">Consultando…</p>';
-  return fetch("/cuotas" + (forzar ? "?refrescar=1" : ""), { headers: CLAVE }).then(r => r.json()).then(pintarCuotas)
+  return get("/cuotas" + (forzar ? "?refrescar=1" : "")).then(pintarCuotas)
     .catch(() => { $("cuotas-cuerpo").innerHTML = '<div class="cuotas-error">No se pudieron consultar los límites.</div>'; })
     .finally(() => b.classList.remove("girando"));
 }
