@@ -32,10 +32,11 @@ test('MCP conserva ausentes, cancela cambios y guarda la selección', async ({ p
     expect(d.mcp_permitidos).toEqual(['stitch']);
     await r.fulfill({ json: d });
   });
-  await page.locator('.aj-mcp').screenshot({ path: '/tmp/parley-mcp-panel.png' });
   const enviado = page.waitForRequest(r => r.url().endsWith('/config') && r.method() === 'POST');
   await page.locator('#guardar-ajustes').click();
   expect((await enviado).postDataJSON().mcp_permitidos).toEqual(['stitch']);
+  // Tras guardar se llama a /estado; esperar a que acabe para no cerrar el servidor con la petición en curso.
+  await expect(page.locator('#guardar-ajustes')).toContainText('Guardado');
 });
 
 test('MCP no sobrescribe configuración si el listado falla', async ({ page, servidor }) => {
@@ -47,4 +48,5 @@ test('MCP no sobrescribe configuración si el listado falla', async ({ page, ser
   const enviado = page.waitForRequest(r => r.url().endsWith('/config') && r.method() === 'POST');
   await page.locator('#guardar-ajustes').click();
   expect((await enviado).postDataJSON()).not.toHaveProperty('mcp_permitidos');
+  await expect(page.locator('#guardar-ajustes')).toContainText('Guardado');
 });
