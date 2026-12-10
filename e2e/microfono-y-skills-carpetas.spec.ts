@@ -7,16 +7,11 @@ test('carpetas de skills: crear, asignar, renombrar, filtrar en paleta / y persi
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`${servidor.url}/?chat=1`);
 
-  const skillsJson = await page.evaluate(async () => {
-    const token = document.querySelector('meta[name="chat-token"]')?.getAttribute('content') || '';
-    const r = await fetch('/skills', { headers: { 'X-Chat-Token': token } });
-    return r.json();
-  });
-  expect(Array.isArray(skillsJson.skills) && skillsJson.skills.length > 0).toBeTruthy();
-  const skillReal: string = skillsJson.skills[0].nombre;
-
   await abrirAjustes(page);
   await expect(page.locator('#panel-ajustes')).toBeVisible();
+  await expect.poll(() => page.locator('#skills-carpetas-opciones option').count()).toBeGreaterThan(0);
+  const skillReal = await page.locator('#skills-carpetas-opciones option').first().getAttribute('value') || '';
+  expect(skillReal).not.toBe('');
 
   await page.locator('#skill-carpeta-nueva').fill('Favoritas');
   await page.locator('#skill-carpeta-btn').click();
@@ -64,6 +59,33 @@ test('carpetas de skills: crear, asignar, renombrar, filtrar en paleta / y persi
   await abrirAjustes(page);
   await page.locator('.skill-carpeta', { hasText: 'Diseño UI' }).getByRole('button', { name: /Eliminar carpeta/i }).click();
   await expect(page.locator('.skill-carpeta')).toHaveCount(0);
+});
+
+test('un /skills tardío no borra el nombre que se está escribiendo al renombrar una carpeta', async ({ page, servidor }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  let soltarSkills!: () => void;
+  const puertaSkills = new Promise<void>(r => { soltarSkills = r; });
+  await page.route('**/skills', async route => {
+    await puertaSkills;
+    await route.continue();
+  });
+
+  await page.goto(`${servidor.url}/?chat=1`);
+  await abrirAjustes(page);
+
+  await page.locator('#skill-carpeta-nueva').fill('Favoritas');
+  await page.locator('#skill-carpeta-btn').click();
+  const tarjeta = page.locator('.skill-carpeta', { hasText: 'Favoritas' });
+  await expect(tarjeta).toBeVisible();
+
+  await tarjeta.getByRole('button', { name: /Renombrar carpeta Favoritas/i }).click();
+  const inputEditar = page.locator('.skill-carpeta[data-carpeta="Favoritas"] .skill-carpeta-editar');
+  await inputEditar.fill('Diseño UI');
+
+  soltarSkills();
+  await expect.poll(() => page.locator('#skills-carpetas-opciones option').count()).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('parley_omitir_instalador'))).toBe('1');
+  await expect(inputEditar).toHaveValue('Diseño UI');
 });
 
 test('dictado por micrófono: selector, persistencia, transcripción y fallback sin Web Speech', async ({ page, servidor }) => {
