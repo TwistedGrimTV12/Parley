@@ -619,5 +619,309 @@ class TestDocumentosIntegracionServidor(Base):
         self.assertEqual([d["ruta"] for d in fin_c["documentos"]], ["Demo_Parley.mp4"])
 
 
+class TestRevertirRondaUnidad(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="rev-unit-"))
+        self.trabajo = self.tmp / "trabajo"
+        self.trabajo.mkdir()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_instantanea_guarda_huella_y_revertible_segun_tamano(self):
+        chico = self.trabajo / "chico.txt"
+        chico.write_text("v1\n", encoding="utf-8")
+        grande = self.trabajo / "grande.bin"
+        grande.write_bytes(b"a" * (documentos.MAX_COPIA + 64))
+
+        foto = documentos.Instantanea(self.trabajo)
+        _tocar_distinto(chico, "v2\n")
+        _tocar_distinto(grande, b"b" * (documentos.MAX_COPIA + 64))
+        (self.trabajo / "nuevo.txt").write_text("hola\n", encoding="utf-8")
+        docs = {d["ruta"]: d for d in foto.cerrar()}
+
+        self.assertTrue(docs["chico.txt"]["revertible"])
+        self.assertIsNotNone(docs["chico.txt"]["sha256_despues"])
+        self.assertIsNotNone(docs["chico.txt"]["mtime_ns_despues"])
+        self.assertIsInstance(docs["chico.txt"]["tomada_en"], float)
+
+        self.assertTrue(docs["nuevo.txt"]["revertible"])
+        self.assertIsNotNone(docs["nuevo.txt"]["sha256_despues"])
+
+        self.assertFalse(docs["grande.bin"]["revertible"])
+        self.assertIsNone(docs["grande.bin"]["version"])
+        self.assertIsNone(docs["grande.bin"]["sha256_despues"])
+
+    def test_consolidar_y_estado_revertir(self):
+        mod = self.trabajo / "app.py"
+        mod.write_text("v0\n", encoding="utf-8")
+        grande = self.trabajo / "db.bin"
+        grande.write_bytes(b"x" * (documentos.MAX_COPIA + 10))
+
+        foto1 = documentos.Instantanea(self.trabajo)
+        _tocar_distinto(mod, "v1\n")
+        (self.trabajo / "nuevo.txt").write_text("uno\n", encoding="utf-8")
+        _tocar_distinto(grande, b"y" * (documentos.MAX_COPIA + 10))
+        docs1 = foto1.cerrar()
+
+        foto2 = documentos.Instantanea(self.trabajo)
+        _tocar_distinto(mod, "v2\n")
+        _tocar_distinto(self.trabajo / "nuevo.txt", "dos\n")
+        docs2 = foto2.cerrar()
+
+        consolidados = documentos.consolidar_documentos_ronda([
+            {"autor": "Claude", "documentos": docs1},
+            {"autor": "Gemini", "documentos": docs2},
+        ])
+        por_ruta = {d["ruta"]: d for d in consolidados}
+        self.assertEqual(por_ruta["app.py"]["accion"], "restaurar")
+        self.assertEqual(por_ruta["app.py"]["version"], foto1.token)
+        self.assertEqual(por_ruta["app.py"]["autores"], ["Claude", "Gemini"])
+        self.assertEqual(por_ruta["nuevo.txt"]["accion"], "borrar")
+        self.assertEqual(por_ruta["nuevo.txt"]["autores"], ["Claude", "Gemini"])
+
+        # Edición posterior del usuario sobre app.py y borrado de nuevo.txt
+        _tocar_distinto(mod, "editado por usuario\n")
+        (self.trabajo / "nuevo.txt").unlink()
+
+        estado = documentos.estado_revertir(self.trabajo, consolidados + [
+            {"ruta": "../fuera.txt", "estado": "modificado"},
+        ])
+        est_ruta = {x["ruta"]: x for x in estado["archivos"]}
+        self.assertTrue(est_ruta["app.py"]["revertible"])
+        self.assertTrue(est_ruta["app.py"]["editado_despues"])
+        self.assertIsNotNone(est_ruta["app.py"]["editado_en"])
+
+        self.assertFalse(est_ruta["nuevo.txt"]["revertible"])
+        self.assertEqual(est_ruta["nuevo.txt"]["motivo_no_revertible"], "ya_borrado")
+
+        self.assertFalse(est_ruta["db.bin"]["revertible"])
+        self.assertEqual(est_ruta["db.bin"]["motivo_no_revertible"], "tamano_mayor_2mb")
+
+        self.assertFalse(est_ruta["../fuera.txt"]["revertible"])
+        self.assertEqual(est_ruta["../fuera.txt"]["motivo_no_revertible"], "ruta_invalida")
+
+    def test_revertir_parcial_adjuntos_y_deshacer_con_edicion_intermedia(self):
+        a = self.trabajo / "a.txt"
+        b = self.trabajo / "b.txt"
+        a.write_text("antes a\n", encoding="utf-8")
+        b.write_text("antes b\n", encoding="utf-8")
+        (self.trabajo / "adjuntos").mkdir()
+        adj = self.trabajo / "adjuntos" / "1700000000_doc.txt"
+        adj.write_text("original\n", encoding="utf-8")
+
+        foto = documentos.Instantanea(self.trabajo)
+        _tocar_distinto(a, "despues a\n")
+        _tocar_distinto(b, "despues b\n")
+        _tocar_distinto(adj, "editado por ia\n")
+        creado = self.trabajo / "sub" / "creado.txt"
+        creado.parent.mkdir()
+        creado.write_text("nuevo\n", encoding="utf-8")
+        docs = documentos.consolidar_documentos_ronda([{"autor": "Claude", "documentos": foto.cerrar()}])
+
+        # Solo seleccionamos a.txt, sub/creado.txt y el archivo protegido (b.txt queda intacto)
+        res = documentos.revertir_ronda(
+            self.trabajo,
+            docs,
+            rutas=["a.txt", "sub/creado.txt", "archivos modificados/doc.txt"],
+        )
+        self.assertTrue(res["ok"])
+        undo_token = res["undo_token"]
+        self.assertIsNotNone(undo_token)
+        self.assertEqual(a.read_text(encoding="utf-8"), "antes a\n")
+        self.assertEqual(b.read_text(encoding="utf-8"), "despues b\n")
+        self.assertFalse(creado.exists())
+        self.assertFalse((self.trabajo / "archivos modificados" / "doc.txt").exists())
+
+        # Usuario edita a.txt y recrea sub/creado.txt entre medias
+        _tocar_distinto(a, "edicion usuario intermedia\n")
+        creado.write_text("recreado por usuario\n", encoding="utf-8")
+
+        aviso = documentos.deshacer_revertir(self.trabajo, undo_token, forzar=False)
+        self.assertFalse(aviso["ok"])
+        self.assertTrue(aviso["requiere_confirmacion"])
+        self.assertEqual({c["ruta"] for c in aviso["conflictos"]}, {"a.txt", "sub/creado.txt"})
+        # No debe haber sobrescrito nada sin confirmación
+        self.assertEqual(a.read_text(encoding="utf-8"), "edicion usuario intermedia\n")
+        self.assertEqual(creado.read_text(encoding="utf-8"), "recreado por usuario\n")
+
+        # Al confirmar (forzar=True), restaura el estado previo al revertir y guarda respaldo de la edición intermedia
+        hecho = documentos.deshacer_revertir(self.trabajo, undo_token, forzar=True)
+        self.assertTrue(hecho["ok"])
+        self.assertEqual(a.read_text(encoding="utf-8"), "despues a\n")
+        self.assertEqual(creado.read_text(encoding="utf-8"), "nuevo\n")
+        self.assertEqual(
+            (self.trabajo / "archivos modificados" / "doc.txt").read_text(encoding="utf-8"),
+            "editado por ia\n",
+        )
+        respaldo_intermedio = self.trabajo / documentos.CARPETA_VERSIONES / undo_token / "antes-deshacer" / "a.txt"
+        self.assertEqual(respaldo_intermedio.read_text(encoding="utf-8"), "edicion usuario intermedia\n")
+
+        # Segundo deshacer debe rechazarse
+        with self.assertRaisesRegex(ValueError, "ya se deshizo"):
+            documentos.deshacer_revertir(self.trabajo, undo_token)
+
+    def test_rechaza_rutas_peligrosas_y_symlinks(self):
+        fuera = self.tmp / "fuera.txt"
+        fuera.write_text("secreto", encoding="utf-8")
+        fuera_dir = self.tmp / "fuera_dir"
+        fuera_dir.mkdir()
+        (self.trabajo / "ok.txt").write_text("1", encoding="utf-8")
+        foto = documentos.Instantanea(self.trabajo)
+        _tocar_distinto(self.trabajo / "ok.txt", "2")
+        docs = foto.cerrar()
+
+        for mala in ("../fuera.txt", "/etc/passwd", ".oculto", ".git/config", "adjuntos/x.txt", "no_en_ronda.txt"):
+            with self.assertRaises(ValueError, msg=mala):
+                documentos.revertir_ronda(self.trabajo, docs, rutas=[mala])
+
+        with self.subTest(comprobacion="symlink archivo y carpeta"):
+            try:
+                (self.trabajo / "link.txt").symlink_to(fuera)
+                (self.trabajo / "linkdir").symlink_to(fuera_dir, target_is_directory=True)
+            except OSError as exc:
+                if getattr(exc, "winerror", None) != 1314:
+                    raise
+                self.skipTest("Windows no permite crear symlinks sin privilegio")
+            docs_malos = docs + [
+                {"ruta": "link.txt", "estado": "creado"},
+                {"ruta": "linkdir/otro.txt", "estado": "creado"},
+            ]
+            for mala in ("link.txt", "linkdir/otro.txt"):
+                with self.assertRaises(ValueError, msg=mala):
+                    documentos.revertir_ronda(self.trabajo, docs_malos, rutas=[mala])
+
+
+class TestRevertirRondaServidor(Base):
+    def setUp(self):
+        super().setUp()
+        self._claude_orig = servidor.CLAUDE
+        shutil.rmtree(servidor.TRABAJO, ignore_errors=True)
+        servidor.TRABAJO.mkdir(parents=True, exist_ok=True)
+        servidor.ADJUNTOS = servidor.TRABAJO / "adjuntos"
+
+    def tearDown(self):
+        servidor.CLAUDE = self._claude_orig
+
+    def _ndjson(self, cuerpo):
+        return [json.loads(l) for l in cuerpo.decode("utf-8").splitlines() if l.strip()]
+
+    def test_flujo_completo_estado_revertir_deshacer_y_seguridad(self):
+        h = self.propias()
+        mod = servidor.TRABAJO / "src" / "main.py"
+        mod.parent.mkdir(parents=True)
+        mod.write_text("print('v1')\n", encoding="utf-8")
+        grande = servidor.TRABAJO / "pesado.bin"
+        grande.write_bytes(b"0" * (documentos.MAX_COPIA + 32))
+
+        servidor.CLAUDE = programa_falso_py(
+            "claude-rev",
+            "import sys, time, json\nfrom pathlib import Path\n"
+            "sys.stdin.read()\ntime.sleep(0.05)\n"
+            "Path('src/main.py').write_text(\"print('v2')\\n\", encoding='utf-8')\n"
+            "Path('nuevo.md').write_text('# Nuevo\\n', encoding='utf-8')\n"
+            f"Path('pesado.bin').write_bytes(b'1' * ({documentos.MAX_COPIA} + 32))\n"
+            "print(json.dumps({'type': 'result', 'result': 'Hecho.'}))\n",
+        )
+        conv = self.nueva(h, "actualiza main y crea nuevo.md")
+        self.assertEqual(self.pedir("POST", "/ronda", {"ias": ["claude"], "conv": conv}, h)[0], 200)
+        st_ev, c_ev, _ = self.pedir("GET", f"/ronda/eventos?conv={conv}&desde=0", cabeceras=h)
+        self.assertEqual(st_ev, 200)
+        self.assertTrue(any(e["t"] == "ronda_fin" for e in self._ndjson(c_ev)))
+
+        # 1. Seguridad en los 3 endpoints (403 sin sesión, con Origin ajeno o Host inválido)
+        for ep, payload in (
+            ("/ronda/revertir/estado", {"conv": conv}),
+            ("/ronda/revertir", {"conv": conv}),
+            ("/ronda/revertir/deshacer", {"conv": conv, "undo_token": "undo-0123456789abcdef"}),
+        ):
+            self.assertEqual(self.pedir("POST", ep, payload, sesion=False)[0], 403, ep)
+            self.assertEqual(self.pedir("POST", ep, payload, cabeceras=self.propias(Origin="http://127.0.0.1:9999"))[0], 403, ep)
+            self.assertEqual(self.pedir("POST", ep, payload, cabeceras={"Host": f"malo.example:{self.puerto}"})[0], 403, ep)
+
+        # 2. 409 si hay turno bloqueado o ronda activa
+        candado_turno = servidor.turno_de(conv)
+        candado_turno.acquire()
+        try:
+            for ep, payload in (
+                ("/ronda/revertir/estado", {"conv": conv}),
+                ("/ronda/revertir", {"conv": conv}),
+                ("/ronda/revertir/deshacer", {"conv": conv, "undo_token": "undo-0123456789abcdef"}),
+            ):
+                self.assertEqual(self.pedir("POST", ep, payload, h)[0], 409, ep)
+        finally:
+            candado_turno.release()
+
+        r_activa = servidor.Ronda(conv, ["claude"])
+        with servidor.candado_rondas:
+            prev_r = servidor.rondas.get(conv)
+            servidor.rondas[conv] = r_activa
+        try:
+            self.assertEqual(self.pedir("POST", "/ronda/revertir/estado", {"conv": conv}, h)[0], 409)
+            self.assertEqual(self.pedir("POST", "/ronda/revertir", {"conv": conv}, h)[0], 409)
+            self.assertEqual(self.pedir("POST", "/ronda/revertir/deshacer", {"conv": conv, "undo_token": "undo-0123456789abcdef"}, h)[0], 409)
+        finally:
+            with servidor.candado_rondas:
+                if prev_r is not None:
+                    servidor.rondas[conv] = prev_r
+                else:
+                    servidor.rondas.pop(conv, None)
+
+        # 3. Estado antes y después de edición manual
+        st, c_est, _ = self.pedir("POST", "/ronda/revertir/estado", {"conv": conv}, h)
+        self.assertEqual(st, 200, c_est)
+        est = json.loads(c_est)
+        por_ruta = {a["ruta"]: a for a in est["archivos"]}
+        self.assertFalse(por_ruta["pesado.bin"]["revertible"])
+        self.assertEqual(por_ruta["pesado.bin"]["motivo_no_revertible"], "tamano_mayor_2mb")
+        self.assertFalse(por_ruta["src/main.py"]["editado_despues"])
+
+        _tocar_distinto(mod, "print('editado manualmente')\n")
+        st2, c_est2, _ = self.pedir("POST", "/ronda/revertir/estado", {"conv": conv}, h)
+        self.assertEqual(st2, 200)
+        por_ruta2 = {a["ruta"]: a for a in json.loads(c_est2)["archivos"]}
+        self.assertTrue(por_ruta2["src/main.py"]["editado_despues"])
+
+        # 4. Validaciones 400 / 404
+        self.assertEqual(self.pedir("POST", "/ronda/revertir", {"conv": conv, "rutas": []}, h)[0], 400)
+        self.assertEqual(self.pedir("POST", "/ronda/revertir", {"conv": conv, "rutas": ["../x"]}, h)[0], 400)
+        self.assertEqual(self.pedir("POST", "/ronda/revertir/estado", {"conv": "9999999999999"}, h)[0], 404)
+        self.assertEqual(self.pedir("POST", "/ronda/revertir/deshacer", {"undo_token": "malo"}, h)[0], 400)
+        self.assertEqual(self.pedir("POST", "/ronda/revertir/deshacer", {"undo_token": "undo-0123456789abcdef"}, h)[0], 404)
+
+        # 5. Revertir los elegidos
+        st_rev, c_rev, _ = self.pedir(
+            "POST", "/ronda/revertir", {"conv": conv, "rutas": ["src/main.py", "nuevo.md"]}, h
+        )
+        self.assertEqual(st_rev, 200, c_rev)
+        rev = json.loads(c_rev)
+        undo_token = rev["undo_token"]
+        self.assertEqual(mod.read_text(encoding="utf-8"), "print('v1')\n")
+        self.assertFalse((servidor.TRABAJO / "nuevo.md").exists())
+
+        # 6. Edición manual tras revertir -> deshacer pide confirmación (409) y luego forzar=True restaura
+        _tocar_distinto(mod, "print('otra edicion')\n")
+        st_d1, c_d1, _ = self.pedir("POST", "/ronda/revertir/deshacer", {"conv": conv, "undo_token": undo_token}, h)
+        self.assertEqual(st_d1, 409, c_d1)
+        d1 = json.loads(c_d1)
+        self.assertEqual(d1["codigo"], "editado_entre_medias")
+        self.assertTrue(d1["requiere_confirmacion"])
+        self.assertEqual(mod.read_text(encoding="utf-8"), "print('otra edicion')\n")
+
+        st_d2, c_d2, _ = self.pedir(
+            "POST", "/ronda/revertir/deshacer", {"conv": conv, "undo_token": undo_token, "forzar": True}, h
+        )
+        self.assertEqual(st_d2, 200, c_d2)
+        self.assertEqual(mod.read_text(encoding="utf-8"), "print('editado manualmente')\n")
+        self.assertEqual((servidor.TRABAJO / "nuevo.md").read_text(encoding="utf-8"), "# Nuevo\n")
+
+        # 7. Segundo deshacer -> 409 ya_deshecho
+        st_d3, c_d3, _ = self.pedir(
+            "POST", "/ronda/revertir/deshacer", {"conv": conv, "undo_token": undo_token, "forzar": True}, h
+        )
+        self.assertEqual(st_d3, 409, c_d3)
+        self.assertEqual(json.loads(c_d3)["codigo"], "ya_deshecho")
+
+
 if __name__ == "__main__":
     unittest.main()

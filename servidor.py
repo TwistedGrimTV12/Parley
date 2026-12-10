@@ -441,6 +441,7 @@ candado_rondas = threading.Lock()
 RE_ID_CONVERSACION = re.compile(r"^\d{10,15}$")
 _candado_indice = threading.Lock()
 _candado_actualizar = threading.Lock()
+_candado_revertir = threading.Lock()
 _indice_carpeta = None
 _indice_convs = {}   # id -> ((mtime_ns, size), resumen | None)
 # Datos de una conversación que hay que conservar al guardarla (proyecto y de dónde se importó).
@@ -3127,6 +3128,56 @@ def ronda_de(id_):
         return rondas.get(str(id_ or ""))
 
 
+def _exigir_sin_ronda_activa(conv_id):
+    if conv_id in respondiendo():
+        raise ErrorPeticion(409, "Hay una IA respondiendo en esta conversación. Espera a que termine.")
+    r = ronda_de(conv_id)
+    if r and not r.terminada:
+        raise ErrorPeticion(409, "Hay una ronda en curso en esta conversación. Espera a que termine.")
+
+
+def _rondas_de_conversacion(mensajes):
+    rondas_lista = []
+    actual = None
+    for idx, m in enumerate(mensajes or ()):
+        if not isinstance(m, dict):
+            continue
+        autor = m.get("autor")
+        if autor == "Sistema":
+            continue
+        if autor == "Tú":
+            actual = {"indices": {idx}, "mensajes": []}
+            rondas_lista.append(actual)
+        else:
+            if actual is None:
+                actual = {"indices": set(), "mensajes": []}
+                rondas_lista.append(actual)
+            actual["indices"].add(idx)
+            actual["mensajes"].append(m)
+    return rondas_lista
+
+
+def _seleccionar_ronda(conv, datos):
+    mensajes = conv.get("mensajes") or []
+    rondas_lista = _rondas_de_conversacion(mensajes)
+    if datos.get("mensaje_idx") is not None:
+        idx = datos.get("mensaje_idx")
+        if type(idx) is not int or not (0 <= idx < len(mensajes)):
+            raise ErrorPeticion(400, "«mensaje_idx» no es válido.")
+        for num, r in enumerate(rondas_lista, 1):
+            if idx in r["indices"]:
+                return num, r["mensajes"]
+        raise ErrorPeticion(400, "Ese mensaje no pertenece a ninguna ronda.")
+    if datos.get("ronda") is not None:
+        num = datos.get("ronda")
+        if type(num) is not int or not (1 <= num <= len(rondas_lista)):
+            raise ErrorPeticion(400, "Número de ronda no válido.")
+        return num, rondas_lista[num - 1]["mensajes"]
+    if not rondas_lista:
+        return 0, []
+    return len(rondas_lista), rondas_lista[-1]["mensajes"]
+
+
 class ErrorPeticion(Exception):
     def __init__(self, codigo, mensaje, tipo=None):
         super().__init__(mensaje)
@@ -3805,6 +3856,97 @@ class Manejador(BaseHTTPRequestHandler):
             self._responder(datos)
         elif ruta == "/ronda":
             self._iniciar_ronda(datos)
+        elif ruta == "/ronda/revertir/estado":
+            with candado:
+                try:
+                    conv = obtener(datos.get("conv", ""))
+                except ConversacionDesconocida:
+                    raise ErrorPeticion(404, "Esa conversación ya no existe.")
+                copia_conv = {**conv, "mensajes": list(conv["mensajes"])}
+            _exigir_sin_ronda_activa(copia_conv["id"])
+            num_ronda, mensajes_ronda = _seleccionar_ronda(copia_conv, datos)
+            docs = documentos.consolidar_documentos_ronda(mensajes_ronda)
+            estado = documentos.estado_revertir(TRABAJO, docs)
+            self._json({"ok": True, "conv": copia_conv["id"], "ronda": num_ronda, **estado})
+        elif ruta == "/ronda/revertir":
+            with candado:
+                try:
+                    conv = obtener(datos.get("conv", ""))
+                except ConversacionDesconocida:
+                    raise ErrorPeticion(404, "Esa conversación ya no existe.")
+                copia_conv = {**conv, "mensajes": list(conv["mensajes"])}
+            _exigir_sin_ronda_activa(copia_conv["id"])
+            rutas = datos.get("rutas")
+            if rutas is not None and (
+                    not isinstance(rutas, list) or not rutas or not all(isinstance(r, str) for r in rutas)):
+                raise ErrorPeticion(400, "«rutas» tiene que ser una lista no vacía de rutas.")
+            num_ronda, mensajes_ronda = _seleccionar_ronda(copia_conv, datos)
+            docs = documentos.consolidar_documentos_ronda(mensajes_ronda)
+            if not docs:
+                raise ErrorPeticion(400, "Esta ronda no tiene cambios en archivos para revertir.")
+            try:
+                with _candado_revertir:
+                    res = documentos.revertir_ronda(
+                        TRABAJO, docs, rutas=rutas, meta={"conv": copia_conv["id"], "ronda": num_ronda}
+                    )
+            except ValueError as e:
+                raise ErrorPeticion(400, str(e))
+            except OSError as e:
+                raise ErrorPeticion(500, f"No pude revertir la ronda: {e}")
+            self._json({"conv": copia_conv["id"], "ronda": num_ronda, **res})
+        elif ruta == "/ronda/revertir/deshacer":
+            undo_token = datos.get("undo_token")
+            if not isinstance(undo_token, str) or not undo_token:
+                raise ErrorPeticion(400, "Falta «undo_token» válido.")
+            conv_id = datos.get("conv")
+            if conv_id is not None and conv_id != "":
+                if not isinstance(conv_id, str):
+                    raise ErrorPeticion(400, "«conv» no válido.")
+                with candado:
+                    try:
+                        conv = obtener(conv_id)
+                    except ConversacionDesconocida:
+                        raise ErrorPeticion(404, "Esa conversación ya no existe.")
+                _exigir_sin_ronda_activa(conv["id"])
+                conv_esperada = conv["id"]
+            else:
+                conv_esperada = None
+                try:
+                    carpeta_undo = documentos._carpeta_undo_segura(TRABAJO, undo_token)
+                    ruta_man = carpeta_undo / "manifiesto.json"
+                    if ruta_man.is_file() and not ruta_man.is_symlink():
+                        man_conv = json.loads(ruta_man.read_text(encoding="utf-8")).get("conv")
+                        if isinstance(man_conv, str) and man_conv:
+                            _exigir_sin_ronda_activa(man_conv)
+                except (ValueError, OSError):
+                    pass
+            forzar = bool(datos.get("forzar", False))
+            try:
+                with _candado_revertir:
+                    res = documentos.deshacer_revertir(
+                        TRABAJO, undo_token, forzar=forzar, conv_esperada=conv_esperada
+                    )
+            except FileNotFoundError as e:
+                raise ErrorPeticion(404, str(e))
+            except ValueError as e:
+                msg = str(e)
+                if "ya se deshizo" in msg:
+                    raise ErrorPeticion(409, msg, tipo="ya_deshecho")
+                raise ErrorPeticion(400, msg)
+            except OSError as e:
+                raise ErrorPeticion(500, f"No pude deshacer el revertir: {e}")
+            if res.get("requiere_confirmacion"):
+                self._json(
+                    {
+                        "error": "Editaste uno o más archivos después de revertir. Confirma si quieres sobrescribirlos.",
+                        "codigo": "editado_entre_medias",
+                        "requiere_confirmacion": True,
+                        "conflictos": res["conflictos"],
+                    },
+                    codigo=409,
+                )
+            else:
+                self._json(res)
         else:
             raise ErrorPeticion(404, "No existe.")
 
