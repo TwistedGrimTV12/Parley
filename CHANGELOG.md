@@ -2,9 +2,9 @@
 
 Todos los cambios relevantes de Parley se anotan aquí, agrupados por bloque. Formato inspirado en *Keep a Changelog*. Cada bloque se sube como una rama y un PR; se fusiona cuando Gemini lo aprueba.
 
-## Sin publicar (próxima versión)
+## 0.3.0
 
-Cambios ya fusionados en `main` desde la 0.2.5. `VERSION` sigue en 0.2.5 hasta preparar el release.
+Cambios fusionados en `main` desde la 0.2.5. Pendiente de etiquetar `v0.3.0` tras la validación manual de `↪`.
 
 **Cambiado**
 - Rediseño de la interfaz, PWA y filtrado de MCP ([PR #27](https://github.com/TwistedGrimTV12/Parley/pull/27)).
