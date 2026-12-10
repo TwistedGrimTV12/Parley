@@ -12,6 +12,7 @@ Qué cambió cada IA se calcula contra un manifiesto de hashes tomado al crear e
 y para copias. Al aplicar se comprueba que el usuario no haya tocado esos archivos en el proyecto entretanto.
 """
 import hashlib
+import json
 import os
 import shutil
 import stat
@@ -23,6 +24,9 @@ from pathlib import Path
 LIMITE_COPIA = 200 * 1024 * 1024
 IGNORAR = {".git", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache", ".pytest_cache"}
 MAX_ARCHIVOS = 20000
+PREFIJO = "parley-mejor-de-n-"
+MARCA = ".parley-mejor-de-n.json"      # en la carpeta base: pid del Parley que la creó y repo de los worktrees
+EDAD_SIN_MARCA = 3600                  # carpetas de versiones sin marca: se borran si tienen más de 1 h
 
 
 class ErrorEspacio(Exception):
@@ -39,7 +43,13 @@ class ErrorConflicto(ErrorEspacio):
 # sin hooks ni fsmonitor, y si la config local del repo define algo que ejecuta código, se usa copia.
 _GIT_SEGURO = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "protocol.ext.allow=never"]
 _CLAVES_PELIGROSAS = ("filter.", "include", "core.fsmonitor", "core.hookspath", "core.sshcommand", "core.askpass",
-                      "credential.", "diff.external", "core.gitproxy", "uploadpack.")
+                      "credential.", "diff.external", "core.gitproxy", "uploadpack.", "core.editor", "core.pager",
+                      "sequence.editor", "gpg.", "pager.", "alias.", "protocol.", "core.worktree", "submodule.",
+                      "url.", "http.proxy", "https.proxy", "core.alternaterefscommand",
+                      "extensions.worktreeconfig")
+# claves de subsección (remote.<x>.receivepack, diff.<x>.textconv…) que lanzan un programa
+_SUFIJOS_PELIGROSOS = (".receivepack", ".uploadpack", ".proxy", ".textconv", ".command", ".driver", ".vcs",
+                       ".helper", ".sshcommand")
 
 
 def _git(args, cwd, timeout=60):
@@ -53,7 +63,11 @@ def _repo_seguro(repo: Path) -> bool:
     if r.returncode != 0:
         return False
     claves = [x.strip().lower() for x in r.stdout.splitlines()]
-    return not any(c.startswith(_CLAVES_PELIGROSAS) for c in claves)
+    return not any(_clave_peligrosa(c) for c in claves)
+
+
+def _clave_peligrosa(clave: str) -> bool:
+    return clave.startswith(_CLAVES_PELIGROSAS) or (clave.count(".") >= 2 and clave.endswith(_SUFIJOS_PELIGROSOS))
 
 
 def _raiz_git(carpeta: Path):
@@ -136,7 +150,7 @@ def preparar(proyecto, ias, carpeta_base=None, raiz_permitida=None):
         raise ErrorEspacio("La carpeta del proyecto no existe.")
     if len(set(ias)) != len(ias) or not 2 <= len(ias) <= 4:
         raise ErrorEspacio("Mejor de N necesita entre 2 y 4 IAs distintas.")
-    base_dir = Path(carpeta_base or tempfile.gettempdir()) / f"parley-mejor-de-n-{uuid.uuid4().hex[:8]}"
+    base_dir = Path(carpeta_base or tempfile.gettempdir()) / f"{PREFIJO}{uuid.uuid4().hex[:8]}"
     base_dir.mkdir(parents=True, mode=0o700)
     repo = _raiz_git(proyecto)
     if repo is not None and raiz_permitida is not None:
@@ -145,6 +159,7 @@ def preparar(proyecto, ias, carpeta_base=None, raiz_permitida=None):
             repo = None
     if repo is not None and not _repo_seguro(repo):
         repo = None
+    _escribir_marca(base_dir, repo)
     creados = []
     try:
         if repo is None and _peso(proyecto) > LIMITE_COPIA:
@@ -376,8 +391,92 @@ def limpiar(esp: Espacio):
     if esp.tipo == "worktree" and esp.repo is not None:
         _git(["worktree", "prune"], esp.repo)
     padre = esp.raiz_borrar.parent
-    if padre.name.startswith("parley-mejor-de-n-"):
+    if padre.name.startswith(PREFIJO):
         try:
+            restos = [p.name for p in padre.iterdir()]
+            if restos == [MARCA]:
+                (padre / MARCA).unlink()
             padre.rmdir()
         except OSError:
             pass
+
+
+def _escribir_marca(base_dir: Path, repo):
+    datos = json.dumps({"pid": os.getpid(), "repo": str(repo) if repo else None})
+    fd = os.open(str(base_dir / MARCA), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(datos)
+
+
+def _leer_marca(base_dir: Path):
+    try:
+        fd = os.open(str(base_dir / MARCA), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return None
+    try:
+        with os.fdopen(fd, "r", encoding="utf-8") as f:
+            datos = json.loads(f.read(4096))
+        return datos if isinstance(datos, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _proceso_vivo(pid) -> bool:
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    if pid == os.getpid():
+        return True
+    if os.name == "nt":       # os.kill(pid, 0) en Windows mataría el proceso
+        try:
+            import ctypes
+            h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+            if not h:
+                return False
+            ctypes.windll.kernel32.CloseHandle(h)
+            return True
+        except Exception:
+            return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def limpiar_huerfanos(carpeta_base=None, ahora=None):
+    """Borra las carpetas de Mejor de N que dejó un Parley que ya no está (cierre de golpe). Solo toca carpetas
+    propias del usuario, sin seguir enlaces; las de un Parley vivo se respetan. Devuelve cuántas borró."""
+    import time
+    base = Path(carpeta_base or tempfile.gettempdir())
+    ahora = time.time() if ahora is None else ahora
+    borradas = 0
+    try:
+        candidatas = [p for p in base.iterdir() if p.name.startswith(PREFIJO)]
+    except OSError:
+        return 0
+    for carpeta in candidatas:
+        try:
+            st = os.lstat(carpeta)
+        except OSError:
+            continue
+        if not stat.S_ISDIR(st.st_mode) or (hasattr(os, "getuid") and st.st_uid != os.getuid()):
+            continue
+        marca = _leer_marca(carpeta)
+        if marca is None:
+            if ahora - st.st_mtime < EDAD_SIN_MARCA:
+                continue
+        elif _proceso_vivo(marca.get("pid")):
+            continue
+        _borrar(carpeta)
+        borradas += 1
+        repo = marca.get("repo") if marca else None
+        if isinstance(repo, str) and repo:
+            r = Path(repo)
+            try:
+                if (r / ".git").exists() and _repo_seguro(r):
+                    _git(["worktree", "prune"], r)
+            except (OSError, subprocess.SubprocessError):
+                pass
+    return borradas

@@ -31,4 +31,4 @@ Estado: servidor hecho (`mejor_de_n.py`, rutas en `servidor.py`; pruebas en `tes
 - Aplicar baja carpeta a carpeta sin seguir enlaces (`O_NOFOLLOW` + `dir_fd`), rechaza rutas con `.git` o `..` y escribe con modo 644/755 (sin setuid).
 - En un espacio nunca se monta `$HOME` en escritura aunque esté activo «acceso al PC».
 - Aplicar reclama la comparación (un segundo aplicar o un descartar a la vez dan 404) y bloquea los turnos de esa conversación mientras copia.
-- Pendiente: los espacios viven en memoria; si Parley se cierra de golpe quedan carpetas `parley-mejor-de-n-*` en el temporal del sistema.
+- Las comparaciones viven en memoria. Si Parley se cierra de golpe, al arrancar borra las carpetas `parley-mejor-de-n-*` que dejó un Parley que ya no está (marca con pid y repo, solo del mismo usuario, sin seguir enlaces); las de un Parley vivo se respetan.

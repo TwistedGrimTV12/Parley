@@ -1,9 +1,11 @@
 """Mejor de N (mejor_de_n.py): espacios aislados por IA, diferencias, conflictos, aplicar y limpiar."""
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -221,6 +223,126 @@ class Rutas(unittest.TestCase):
         raiz = Path(tempfile.gettempdir()).resolve()
         with self.assertRaises(m.ErrorEspacio):
             m._ruta_dentro(raiz, "../etc/passwd")
+
+
+class Huerfanos(unittest.TestCase):
+    """limpiar_huerfanos: borra lo que dejó un Parley muerto y respeta lo demás."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="parley-test-mdn-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def carpeta(self, nombre, pid=None, antiguedad=None):
+        c = self.tmp / (m.PREFIJO + nombre)
+        c.mkdir()
+        (c / "ia").mkdir()
+        (c / "ia" / "f.txt").write_text("x")
+        if pid is not None:
+            (c / m.MARCA).write_text(json.dumps({"pid": pid, "repo": None}))
+        if antiguedad is not None:
+            t = time.time() - antiguedad
+            os.utime(c, (t, t))
+        return c
+
+    def pid_muerto(self):
+        p = subprocess.Popen([sys.executable, "-c", "pass"])
+        p.wait()
+        return p.pid
+
+    def test_borra_la_de_un_pid_muerto(self):
+        c = self.carpeta("muerto", pid=self.pid_muerto())
+        self.assertEqual(m.limpiar_huerfanos(self.tmp), 1)
+        self.assertFalse(c.exists())
+
+    def test_respeta_la_de_un_pid_vivo(self):
+        c = self.carpeta("vivo", pid=os.getpid(), antiguedad=10 * 3600)
+        self.assertEqual(m.limpiar_huerfanos(self.tmp), 0)
+        self.assertTrue((c / "ia" / "f.txt").exists())
+
+    def test_respeta_la_sin_marca_reciente(self):
+        c = self.carpeta("reciente")
+        self.assertEqual(m.limpiar_huerfanos(self.tmp), 0)
+        self.assertTrue(c.exists())
+
+    def test_borra_la_sin_marca_de_hace_dos_horas(self):
+        c = self.carpeta("vieja", antiguedad=2 * 3600)
+        self.assertEqual(m.limpiar_huerfanos(self.tmp), 1)
+        self.assertFalse(c.exists())
+
+    def test_marca_ilegible_se_trata_como_sin_marca(self):
+        c = self.carpeta("rota", antiguedad=2 * 3600)
+        (c / m.MARCA).write_text("{no es json")
+        t = time.time() - 2 * 3600
+        os.utime(c, (t, t))
+        self.assertEqual(m.limpiar_huerfanos(self.tmp), 1)
+        self.assertFalse(c.exists())
+        r = self.carpeta("rota-reciente")
+        (r / m.MARCA).write_text("[1]")
+        self.assertEqual(m.limpiar_huerfanos(self.tmp), 0)
+        self.assertTrue(r.exists())
+
+    def test_pid_invalido_en_la_marca_cuenta_como_muerto(self):
+        for i, pid in enumerate(("abc", -1, 0, [1])):
+            self.carpeta(f"pid{i}", pid=pid)
+        self.assertEqual(m.limpiar_huerfanos(self.tmp), 4)
+
+    def test_no_sigue_enlaces_simbolicos_con_el_prefijo(self):
+        fuera = self.tmp / "fuera"
+        fuera.mkdir()
+        (fuera / "valioso.txt").write_text("no borrar")
+        (fuera / m.MARCA).write_text(json.dumps({"pid": self.pid_muerto(), "repo": None}))
+        enlace = self.tmp / (m.PREFIJO + "enlace")
+        enlace.symlink_to(fuera, target_is_directory=True)
+        self.assertEqual(m.limpiar_huerfanos(self.tmp, ahora=time.time() + 10 * 3600), 0)
+        self.assertTrue((fuera / "valioso.txt").exists())
+        self.assertTrue(enlace.is_symlink())
+
+    def test_ignora_archivos_y_carpetas_ajenas(self):
+        archivo = self.tmp / (m.PREFIJO + "archivo")
+        archivo.write_text("x")
+        ajena = self.tmp / "otra-cosa"
+        ajena.mkdir()
+        t = time.time() - 10 * 3600
+        os.utime(ajena, (t, t))
+        self.assertEqual(m.limpiar_huerfanos(self.tmp, ahora=time.time() + 10 * 3600), 0)
+        self.assertTrue(archivo.is_file())
+        self.assertTrue(ajena.is_dir())
+
+    def test_carpeta_base_inexistente(self):
+        self.assertEqual(m.limpiar_huerfanos(self.tmp / "no-existe"), 0)
+
+    def test_borra_varias_y_deja_las_vivas(self):
+        self.carpeta("a", pid=self.pid_muerto())
+        self.carpeta("b", antiguedad=3 * 3600)
+        viva = self.carpeta("c", pid=os.getpid())
+        self.assertEqual(m.limpiar_huerfanos(self.tmp), 2)
+        self.assertEqual([p.name for p in self.tmp.iterdir()], [viva.name])
+
+    def test_borra_carpeta_con_subcarpeta_sin_permisos(self):
+        c = self.carpeta("cerrada", pid=self.pid_muerto())
+        (c / "ia" / "dentro").mkdir()
+        (c / "ia" / "dentro" / "f").write_text("x")
+        (c / "ia" / "dentro").chmod(0)
+        self.assertEqual(m.limpiar_huerfanos(self.tmp), 1)
+        self.assertFalse(c.exists())
+
+    def test_preparar_deja_la_marca_y_limpiar_borra_la_base(self):
+        proyecto = self.tmp / "proyecto"
+        proyecto.mkdir()
+        (proyecto / "a.txt").write_text("a")
+        espacios = m.preparar(proyecto, ["claude", "codex"], carpeta_base=self.tmp / "espacios")
+        base = espacios[0].raiz_borrar.parent
+        self.assertTrue(base.name.startswith(m.PREFIJO))
+        marca = json.loads((base / m.MARCA).read_text())
+        self.assertEqual(marca["pid"], os.getpid())
+        self.assertEqual(oct((base / m.MARCA).stat().st_mode & 0o777), oct(0o600))
+        # con el Parley vivo, el barrido no la toca
+        self.assertEqual(m.limpiar_huerfanos(self.tmp / "espacios", ahora=time.time() + 10 * 3600), 0)
+        self.assertTrue(base.exists())
+        m.limpiar(espacios[0])
+        self.assertTrue(base.exists())      # queda la otra IA
+        m.limpiar(espacios[1])
+        self.assertFalse(base.exists())     # marca incluida
 
 
 if __name__ == "__main__":

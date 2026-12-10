@@ -34,6 +34,7 @@
     "skills-carpetas.js",
     "microfono.js",
     "pwa.js",
+    "diff-vista.js",
     "sw.js",
     "manifest.webmanifest",
     "tema-inicial.js",

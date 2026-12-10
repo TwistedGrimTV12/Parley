@@ -1134,80 +1134,188 @@ async function postRondaConConsentimiento(cuerpo, vigente = () => true) {
 }
 
 const propuestasPorChat = new Map();
+const ESTADO_CAMBIO = { nuevo: ["N", "Nuevo"], modificado: ["M", "Modificado"], borrado: ["B", "Borrado"] };
+// Fila de archivo cambiado (Mejor de N y Espacios Git): botón que abre su diff debajo.
+function filaArchivoCambio(ruta, estado, cargar, vista) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "archivo-cambio";
+  btn.setAttribute("aria-expanded", "false");
+  const [letra, nombre] = ESTADO_CAMBIO[estado] || ["?", estado];
+  const insignia = document.createElement("span");
+  insignia.className = "estado-cambio";
+  insignia.dataset.estado = estado;
+  insignia.textContent = letra;
+  insignia.title = nombre;
+  const texto = document.createElement("span");
+  texto.className = "archivo-ruta";
+  const barra = ruta.lastIndexOf("/");
+  if (barra >= 0) {
+    const dir = document.createElement("span");
+    dir.className = "archivo-dir";
+    dir.textContent = ruta.slice(0, barra + 1);
+    texto.append(dir);
+  }
+  texto.append(ruta.slice(barra + 1));
+  const oculto = document.createElement("span");
+  oculto.className = "solo-lector";
+  oculto.textContent = " · " + nombre;
+  btn.append(insignia, texto, oculto);
+  btn.onclick = async () => {
+    const abierto = btn.getAttribute("aria-expanded") === "true";
+    vista.parentElement?.querySelectorAll(".archivo-cambio[aria-expanded=true]").forEach(b => b.setAttribute("aria-expanded", "false"));
+    if (abierto) { vista.classList.remove("abierta"); return; }
+    btn.setAttribute("aria-busy", "true");
+    try {
+      const d = await cargar();
+      const interior = document.createElement("div");
+      const cab = document.createElement("p");
+      cab.className = "dv-titulo";
+      cab.textContent = ruta;
+      interior.append(cab, window.vistaDiff(d));
+      vista.replaceChildren(interior);
+      btn.setAttribute("aria-expanded", "true");
+      vista.classList.add("abierta");
+    } catch (e) {
+      mostrarToast(e.message, "error");
+    } finally {
+      btn.removeAttribute("aria-busy");
+    }
+  };
+  return btn;
+}
+function contenedorDiff() {
+  const vista = document.createElement("div");
+  vista.className = "diff-plegable";
+  vista.setAttribute("aria-live", "polite");
+  return vista;
+}
+function resumenCambios(cambios) {
+  if (!cambios.length) return "Sin cambios";
+  const n = k => cambios.filter(c => c.estado === k).length;
+  const partes = [cambios.length === 1 ? "1 archivo" : cambios.length + " archivos"];
+  if (n("nuevo")) partes.push(n("nuevo") + (n("nuevo") === 1 ? " nuevo" : " nuevos"));
+  if (n("borrado")) partes.push(n("borrado") + (n("borrado") === 1 ? " borrado" : " borrados"));
+  return partes.join(" · ");
+}
 function crearTarjetaPropuestas(aviso) {
-  const tarjeta = burbuja("Sistema", "Comparar propuestas").div;
+  const tarjeta = document.createElement("section");
+  tarjeta.className = "tarjeta-propuestas";
+  tarjeta.setAttribute("aria-label", "Comparar propuestas de Mejor de N");
+  const cab = document.createElement("header");
+  cab.className = "tp-cab";
+  cab.innerHTML = '<span class="tp-icono" aria-hidden="true">⑂</span><h3>Comparar propuestas</h3><span class="tp-sub">Cada IA trabajó en su propia copia. Revisa y aplica una.</span>';
+  tarjeta.append(cab);
   if (aviso) {
     const texto = document.createElement("p");
-    texto.className = "aj-aviso";
+    texto.className = "aj-aviso tp-aviso";
     texto.setAttribute("role", "status");
     texto.textContent = aviso;
     tarjeta.append(texto);
   }
+  const pendiente = document.createElement("p");
+  pendiente.className = "tp-pendiente";
+  pendiente.textContent = "Las IAs están trabajando…";
+  tarjeta.append(pendiente);
+  chat.append(tarjeta);
   return tarjeta;
 }
 function pintarPropuestas(ev, conv, tarjeta = crearTarjetaPropuestas(ev.avisoAislamiento)) {
+  tarjeta.querySelector(".tp-pendiente")?.remove();
   const columnas = document.createElement("div");
   columnas.className = "propuestas-n";
   const estado = document.createElement("p");
+  estado.className = "tp-estado";
   estado.setAttribute("role", "status");
   const acciones = document.createElement("fieldset");
   acciones.className = "acciones-propuestas";
+  const leyenda = document.createElement("legend");
+  leyenda.className = "solo-lector";
+  leyenda.textContent = "Propuestas";
+  acciones.append(leyenda, columnas);
+  const pie = document.createElement("div");
+  pie.className = "tp-pie";
+  acciones.append(pie);
   tarjeta.append(acciones, estado);
-  acciones.append(columnas);
-  function boton(caja, etiqueta, hacer) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.textContent = etiqueta;
-    btn.onclick = async () => {
-      acciones.disabled = true;
-      try { await hacer(); } catch (e) { estado.textContent = e.message; }
-      finally { acciones.disabled = false; }
-    };
-    caja.append(btn);
-    return btn;
+  async function ocupado(btn, texto, hacer) {
+    const antes = btn.textContent;
+    acciones.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    btn.textContent = texto;
+    estado.textContent = "";
+    try { await hacer(); } catch (e) { estado.textContent = e.message; estado.dataset.tipo = "error"; }
+    finally { acciones.disabled = false; btn.removeAttribute("aria-busy"); if (btn.isConnected) btn.textContent = antes; }
   }
-  function terminar(mensaje) {
+  function terminar(mensaje, tipo) {
     propuestasPorChat.set(conv, (propuestasPorChat.get(conv) || []).filter(p => p.id !== ev.id));
-    acciones.remove();
+    tarjeta.classList.add("tp-cerrada", tipo === "ok" ? "tp-aplicada" : "tp-descartada");
+    acciones.classList.add("saliendo");
+    const quitar = () => acciones.remove();
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) quitar();
+    else { acciones.addEventListener("animationend", quitar, { once: true }); setTimeout(quitar, 400); }
+    estado.dataset.tipo = tipo;
     estado.textContent = mensaje;
   }
   for (const { ia, cambios } of ev.propuestas) {
     const col = document.createElement("section");
+    col.className = "propuesta";
+    const ficha = fichaIa(ia);
+    if (ficha?.color) col.dataset.iaColor = ficha.color;
     const titulo = document.createElement("h4");
-    titulo.textContent = NOMBRES_IA[ia] || ia;
-    col.append(titulo);
+    titulo.append(monograma(ficha, NOMBRES_IA[ia] || ia), " ", NOMBRES_IA[ia] || ficha?.nombre || ia);
+    const nombre = NOMBRES_IA[ia] || ficha?.nombre || ia;
+    const sub = document.createElement("p");
+    sub.className = "propuesta-resumen";
+    sub.textContent = resumenCambios(cambios);
+    col.append(titulo, sub);
     columnas.append(col);
-    const vista = document.createElement("pre");
-    vista.hidden = true;
+    const lista = document.createElement("div");
+    lista.className = "archivos-cambio";
+    const vista = contenedorDiff();
     for (const { ruta, estado: cambio } of cambios) {
-      boton(col, ruta + " · " + cambio, async () => {
-        const d = await get("/mejor-de-n/diff?" + new URLSearchParams({ id: ev.id, ia, ruta }));
-        vista.textContent = d.binario
-          ? `No se puede revisar el contenido. Si aplicas esta propuesta, el cambio se incluirá.\nAntes: ${d.tamano_antes} bytes\nDespués: ${d.tamano_despues} bytes`
-          : "Antes\n" + (d.antes || "") + "\n\nDespués\n" + (d.despues || "");
-        vista.hidden = false;
+      lista.append(filaArchivoCambio(ruta, cambio,
+        () => get("/mejor-de-n/diff?" + new URLSearchParams({ id: ev.id, ia, ruta })), vista));
+    }
+    col.append(lista, vista);
+    if (!cambios.length) { col.classList.add("sin-cambios"); continue; }
+    let confirmar;
+    async function aplicar(forzar, btn) {
+      await ocupado(btn, "Aplicando…", async () => {
+        try {
+          await post("/mejor-de-n/aplicar", { id: ev.id, ia, forzar });
+          col.classList.add("elegida");
+          terminar("✓ Propuesta de " + nombre + " aplicada a la carpeta del proyecto. Puedes deshacerla con «revertir ronda».", "ok");
+        } catch (e) {
+          if (e.status !== 409 || !Array.isArray(e.conflictos)) throw e;
+          estado.dataset.tipo = "aviso";
+          estado.textContent = "Cambiaste en el proyecto: " + e.conflictos.join(", ") + ". Si sobrescribes, se pierden esos cambios.";
+          confirmar?.remove();
+          confirmar = document.createElement("button");
+          confirmar.type = "button";
+          confirmar.className = "btn-peligro";
+          confirmar.textContent = "Sobrescribir con " + nombre;
+          confirmar.onclick = () => aplicar(true, confirmar);
+          col.append(confirmar);
+          confirmar.focus();
+        }
       });
     }
-    col.append(vista);
-    if (!cambios.length) { col.append("Sin cambios"); continue; }
-    let confirmar;
-    async function aplicar(forzar) {
-      try {
-        await post("/mejor-de-n/aplicar", { id: ev.id, ia, forzar });
-        terminar("Propuesta aplicada · " + titulo.textContent);
-      } catch (e) {
-        if (e.status !== 409 || !Array.isArray(e.conflictos)) throw e;
-        estado.textContent = "Cambios en el proyecto: " + e.conflictos.join(", ");
-        confirmar?.remove();
-        confirmar = boton(col, "Sobrescribir con " + titulo.textContent, () => aplicar(true));
-      }
-    }
-    boton(col, "Aplicar esta", () => aplicar(false));
+    const aplicarBtn = document.createElement("button");
+    aplicarBtn.type = "button";
+    aplicarBtn.className = "btn-primario";
+    aplicarBtn.textContent = "Aplicar esta";
+    aplicarBtn.onclick = () => aplicar(false, aplicarBtn);
+    col.append(aplicarBtn);
   }
-  boton(acciones, "Descartar todas", async () => {
+  const descartar = document.createElement("button");
+  descartar.type = "button";
+  descartar.className = "btn-secundario";
+  descartar.textContent = "Descartar todas";
+  descartar.onclick = () => ocupado(descartar, "Descartando…", async () => {
     await post("/mejor-de-n/descartar", { id: ev.id });
-    terminar("Propuestas descartadas");
+    terminar("Propuestas descartadas. El proyecto no cambió.", "neutro");
   });
+  pie.append(descartar);
 }
 
 // Lanza una ronda en el servidor y sigue sus eventos en vivo.

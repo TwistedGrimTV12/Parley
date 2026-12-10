@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import socket
 import sys
 import tempfile
@@ -21,6 +22,7 @@ from utiles_cli_falsa import crear_cli_falsa  # noqa: E402
 class TestInstaladorIAs(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="parley-diag-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.home = self.tmp / "home"
         self.bin = self.tmp / "bin"
         self.trabajo = self.tmp / "trabajo"

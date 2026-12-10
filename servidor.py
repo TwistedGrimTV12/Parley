@@ -3656,7 +3656,7 @@ LOGOS_IA = {f"/iconos/ias/{n}.svg": f"{n}.svg" for n in ("claude", "gemini", "co
 SCRIPTS_PROPIOS = frozenset({
     "tema-inicial.js", "app.js", "panel-documentos.js",
     "avisos-uso.js", "apariencia.js", "skills-fijas.js", "quien-chips.js", "i18n.js",
-    "skills-carpetas.js", "microfono.js", "pwa.js",
+    "skills-carpetas.js", "microfono.js", "pwa.js", "diff-vista.js",
 })
 
 # Archivos estáticos públicos de la PWA (sin datos privados): el navegador los pide sin cookie
@@ -4698,6 +4698,10 @@ if __name__ == "__main__":
         limpiar_contextos_huerfanos()
     except (OSError, ValueError, TypeError) as e:
         print(f"Aviso: no pude limpiar contextos huérfanos: {e}", file=sys.stderr)
+    try:     # copias de Mejor de N que dejó un cierre de golpe
+        mejor_de_n.limpiar_huerfanos()
+    except OSError as e:
+        print(f"Aviso: no pude limpiar copias de Mejor de N: {e}", file=sys.stderr)
     threading.Thread(target=_limpiar_contextos_periodicamente, daemon=True).start()
     print(f"\nAbre en tu navegador (el enlace vale una vez y caduca en {NONCE_VIDA} s):"
           f" http://127.0.0.1:{PUERTO}/?t={crear_enlace_unico()}")

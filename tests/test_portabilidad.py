@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import socket
 import stat
 import subprocess
@@ -396,6 +397,7 @@ class TestSalidaWindows(unittest.TestCase):
 class TestLanzadorMultiplataforma(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="parley-py-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         (self.tmp / "home").mkdir()
         bin_ = self.tmp / "bin"
         bin_.mkdir()
