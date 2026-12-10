@@ -27,35 +27,35 @@ Al pasar el cursor sobre una celda de una tabla generada por una IA, la tabla pa
 
 ## Esfuerzo medio
 
-### Skills fijas activables o desactivables — M (hecho)
+### Skills fijas activables o desactivables — M (hecho en la UI clásica)
 Poder dejar una skill activada para que se aplique en todos los prompts, y apagarla cuando se quiera.
-- Hecho en la UI clásica (`skills-fijas.js`, `skills-carpetas.js`), con arreglos de carreras en los PR #29 y #31.
-- Pendiente: comprobar que el test de `skills-fijas.js` discrimina de verdad (ver debilidades conocidas del PR #31).
+- Hecho en la UI clásica (`skills-fijas.js`, `skills-carpetas.js`), con soporte global y por conversación y arreglos de carreras en los PR #29 y #31.
+- Pendiente: llevarlo a Angular si la migración sigue adelante.
 
 ### Selector de modelos y de quién responde — M (hecho en la UI clásica)
-Mejorar visualmente el cambio de modelo de cada IA y la elección de qué IA responde. Hoy son `<select>` y botones simples.
-- Hecho en la UI clásica con `quien-chips.js` (rediseño, PR #27).
+Mejorar visualmente el cambio de modelo de cada IA y la elección de qué IA responde.
+- Hecho en la UI clásica: chips y pastilla de «quién responde» (`quien-chips.js`) y selectores rápidos de modelo por IA (`.modelo-rapido` en `index.html` y `app.js`, rediseño PR #27).
 - Pendiente: llevarlo a Angular si la migración sigue adelante.
 
 ### Cambio de idioma — M (hecho en la UI clásica)
-- La UI clásica usa `i18n.js`; Angular tiene su base en `web/src/app/i18n/es.ts`.
-- Pendiente: traducir el panel de documentos (`panel-documentos.js`) y decidir si el cambio afecta al idioma en que responden las IAs o solo a la interfaz.
+- Hecho en la UI clásica: interfaz en español/inglés (`i18n.js`) e idioma de respuesta de las IAs configurable en Ajustes (`idioma_ias` en `servidor.py`: por defecto en el idioma en que les escribes, o English). Angular tiene su base en `web/src/app/i18n/es.ts`.
+- Pendiente: traducir el panel de documentos (`panel-documentos.js`) y completarlo en Angular si la migración sigue adelante.
 
 ## Funciones grandes
 
-### Micrófono con selector de dispositivo — L (hecho en la UI clásica)
+### Micrófono con selector de dispositivo — L (parcial en la UI clásica)
 Dictar mensajes y elegir qué micrófono se usa.
-- Hecho: `microfono.js` ya existe en la UI clásica. Hay un fallo intermitente conocido en `e2e/microfono-y-skills-carpetas`.
-- La Web Speech API suele fallar en Linux con Chromium o Brave y no siempre respeta el dispositivo elegido. La opción más fiable es `navigator.mediaDevices.enumerateDevices()` + `getUserMedia` con `deviceId`, más transcripción local (por ejemplo `faster-whisper` o `whisper.cpp`).
+- Hecho en la UI clásica (`microfono.js`): selector de dispositivo con `enumerateDevices()` + `getUserMedia` para validar permiso/dispositivo y dictado con Web Speech API.
+- Pendiente: la Web Speech API suele fallar en Linux con Chromium o Brave y no siempre respeta el dispositivo elegido. Para captura dedicada por dispositivo haría falta transcripción local (por ejemplo `faster-whisper` o `whisper.cpp`).
 - Por decidir: qué motor de transcripción usar y si se acepta esa dependencia.
 
-### Combinar chats — L
+### Combinar chats — L (hecho en la UI clásica)
 Que una conversación pueda usar respuestas de otras conversaciones.
-- Por decidir: cómo se elige qué traer (conversación entera, mensajes sueltos o un resumen) y cómo se limita el tamaño del contexto.
+- Hecho en la UI clásica: selección múltiple en el historial y botón `#hist-combinar` (`app.js`, `index.html`), que crea una conversación nueva conservando las fuentes.
+- Pendiente: elegir mensajes sueltos o un resumen en vez de la conversación entera, limitar el tamaño del contexto y llevarlo a Angular si sigue la migración.
 
-### Botón de traspaso de contexto a un chat nuevo — L
+### Botón de traspaso de contexto a un chat nuevo — L (parcial en la UI clásica)
 Un botón que prepare el contexto completo del chat para llevarlo a uno nuevo.
-- Si el chat es de documentación, basta un resumen.
-- Si es de desarrollo o diseño, el paquete debería incluir también los archivos trabajados, reunidos en una carpeta que se exporte al chat nuevo.
-- Hoy `/exportar-conversacion` en `servidor.py` solo exporta la conversación actual en Markdown o JSON.
-- Por decidir: cómo se registran los archivos que toca cada chat y cómo se controla el tamaño al importarlos.
+- Hecho en la UI clásica: el botón `↪` (`.hist-llevar` en `app.js`) abre un chat nuevo con la transcripción adjunta (`contexto_*.md`) y la IA elegida.
+- Pendiente: si el chat es de desarrollo o diseño, incluir también los archivos trabajados en una carpeta exportable y controlar el tamaño al importarlos.
+- Por decidir: cómo se registran los archivos que toca cada chat y qué límite de tamaño aplicar.
