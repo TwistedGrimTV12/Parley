@@ -14,10 +14,10 @@ Avisa cuando la sesión actual (5 h) llega al 90 % y cuando el uso semanal pasa 
 - Decidido: umbrales fijos (90 % y 50 %), sin ajustes de usuario. El permiso de notificaciones se pide desde un botón del propio toast.
 - Pendiente: la notificación del navegador solo existe en Angular. Si la pestaña clásica consume el aviso primero, Angular no lo notifica.
 
-### Ancho del chat y tipo de fuente — S
+### Ancho del chat y tipo de fuente — S (hecho en la UI clásica)
 Controles persistentes para ensanchar la columna del chat y cambiar la fuente.
-- `estilos.css` ya centraliza ambos valores en variables (`--ancho-col`, `--fuente`).
-- Por decidir: dónde viven los controles y si se guardan por usuario o por conversación.
+- Hecho en la UI clásica (`apariencia.js`): controles en Ajustes, guardados en `localStorage` con `data-ancho` y `data-fuente`, sobre las variables `--ancho-col` y `--fuente` de `estilos.css`.
+- Pendiente: llevarlo a Angular si la migración sigue adelante.
 
 ### Parpadeo al pasar el cursor por tablas — S
 Al pasar el cursor sobre una celda de una tabla generada por una IA, la tabla parpadea. Se ha visto en Ubuntu con el gestor de ventanas BSPWM, así que depende del sistema.
@@ -39,7 +39,8 @@ Mejorar visualmente el cambio de modelo de cada IA y la elección de qué IA res
 
 ### Cambio de idioma — M (hecho en la UI clásica)
 - Hecho en la UI clásica: interfaz en español/inglés (`i18n.js`) e idioma de respuesta de las IAs configurable en Ajustes (`idioma_ias` en `servidor.py`: por defecto en el idioma en que les escribes, o English). Angular tiene su base en `web/src/app/i18n/es.ts`.
-- Pendiente: traducir el panel de documentos (`panel-documentos.js`) y completarlo en Angular si la migración sigue adelante.
+- Hecho: el panel de documentos (`panel-documentos.js`) ya está traducido (PR #35 y #38).
+- Pendiente: traducir los textos del menú `/` (fijos en español en `app.js`) y completar el idioma en Angular si la migración sigue adelante.
 
 ## Funciones grandes
 

@@ -16,10 +16,15 @@ Cambios ya fusionados en `main` desde la 0.2.5. `VERSION` sigue en 0.2.5 hasta p
 - Errores HTTP, carreras al cambiar de chat y atajos en `app.js` ([PR #30](https://github.com/TwistedGrimTV12/Parley/pull/30)).
 - Carreras pendientes de cambio de chat, reintentar y cola de skills ([PR #31](https://github.com/TwistedGrimTV12/Parley/pull/31)).
 - `enviar()` ya no invalida el chat, y los `POST /config` van en cola para que un `/estado` lento no pise la configuración ([PR #32](https://github.com/TwistedGrimTV12/Parley/pull/32)).
-- Al renombrar una carpeta de skills, se conserva el texto si termina de cargar la lista de skills o vuelve a llegar la misma configuración.
+- Al renombrar una carpeta de skills, se conserva el texto si termina de cargar la lista de skills o vuelve a llegar la misma configuración ([PR #33](https://github.com/TwistedGrimTV12/Parley/pull/33)).
+- Los textos del panel de documentos se traducen al inglés ([PR #35](https://github.com/TwistedGrimTV12/Parley/pull/35) y [PR #38](https://github.com/TwistedGrimTV12/Parley/pull/38), este con «Copy content», «Close document panel» y «Document view»).
+- `↪` (llevar contexto) ya no pierde el mensaje ni la ruta del adjunto ([PR #36](https://github.com/TwistedGrimTV12/Parley/pull/36)).
+- `#bl-recientes` se repinta al cambiar de conversación, enviar, renombrar o borrar, y descarta respuestas tardías de `/conversaciones`. El menú `/` oculta las acciones que no aplican según las IAs activas, guarda el borrador al elegir una acción e ignora `/` con Ctrl, Meta, Alt o durante IME ([PR #37](https://github.com/TwistedGrimTV12/Parley/pull/37)).
 
 **Limitaciones conocidas**
 - Si otra ventana cambia la configuración mientras carga `/estado`, la carga inicial puede aplicar datos viejos.
+- Falta probar a mano el recorrido completo de `↪` (#36): que una sesión nueva de Codex recupere del adjunto un dato exacto que quedó fuera del prompt.
+- Los textos del menú `/` en `app.js` siguen fijos en español.
 - El test de la cola de guardados depende de un margen de 1 s; si falla, no detecta la regresión, pero no da falsos rojos.
 
 ## 0.2.5
