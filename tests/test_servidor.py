@@ -906,6 +906,20 @@ class LlevarContexto(Base):
         p = servidor.armar_prompt(servidor.NOMBRE_OPENROUTER, {}, m)
         self.assertNotIn("continúa otra de Parley", p)
 
+    def test_el_primer_mensaje_para_ias_de_solo_texto_no_manda_leer_el_archivo(self):
+        for ia in ("deepseek", "aistudio"):
+            t = servidor.contexto_para_llevar(self._chat_largo(), ia)["texto"]
+            self.assertNotIn("adjunta", t, ia)
+            self.assertNotIn("lee el archivo", t, ia)
+            self.assertIn("tramo más reciente", t, ia)
+        for ia in ("todos", "gemini", ""):
+            t = servidor.contexto_para_llevar(self._chat_largo(), ia)["texto"]
+            self.assertIn("lee el archivo", t, ia)
+
+    def test_archivos_null_en_un_mensaje_no_rompe_el_prompt(self):
+        m = [{"autor": "Tú", "texto": "hola", "chips": [], "archivos": None}]
+        self.assertIn("hola", servidor.armar_prompt("Claude", {}, m))
+
 
 class Prompt(Base):
     def test_las_ias_saben_proponer_opciones_y_no_mezclar_otras_sesiones(self):

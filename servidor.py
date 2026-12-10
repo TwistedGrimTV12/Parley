@@ -55,8 +55,8 @@ ADJUNTOS = TRABAJO / "adjuntos"                            # dentro de la carpet
 ARCHIVO_CONFIG = CARPETA / "config.json"
 TIEMPO_MAXIMO = 600          # segundos que esperamos a cada IA
 MAX_CONTINUACIONES_TIEMPO = 3  # continuaciones automáticas tras agotar el tiempo; luego pregunta al usuario
-# Caracteres de historial que se envían en cada turno (más = más tokens). agy recibe todo el prompt como
-# un solo argumento y Linux no acepta argumentos de más de 128 KiB: 15 000 caracteres quedan muy por debajo.
+# Caracteres de historial que se envían en cada turno (más = más tokens y menos sitio para lo nuevo).
+# Los prompts entran por stdin, así que no hay límite de argumentos que vigilar.
 MAX_HISTORIAL = 15000
 # Tramo que ↪ «llevar contexto» pega en el primer mensaje: deja sitio a la intro y a lo que escriba el usuario
 # para que ese mensaje no pase de MAX_HISTORIAL y recortar_historial() no lo corte.
@@ -604,10 +604,14 @@ def contexto_para_llevar(conv, ia=""):
                   "deepseek": "OpenRouter", "aistudio": "Gemini AI Studio"}
     destino = (" con todas las IAs activas" if ia == "todos" else
                f" con {nombres_ia[ia]}" if ia in nombres_ia else "")
-    intro = (f"Continúo{destino} una conversación que empecé en otro chat de Parley. "
-             f"La transcripción completa está adjunta ({nombre.split('_', 1)[1]}).")
-    if recortado:
-        intro += " Abajo va solo el tramo más reciente; lee el archivo si necesitas lo anterior."
+    intro = f"Continúo{destino} una conversación que empecé en otro chat de Parley."
+    if ia in ("deepseek", "aistudio"):   # solo texto: no pueden abrir el .md
+        if recortado:
+            intro += " Abajo va solo el tramo más reciente."
+    else:                                # con «todos» también llega a IAs que sí abren archivos
+        intro += f" La transcripción completa está adjunta ({nombre.split('_', 1)[1]})."
+        if recortado:
+            intro += " Abajo va solo el tramo más reciente; lee el archivo si necesitas lo anterior."
     return {"adjunto": nombre, "tamano": ruta.stat().st_size,
             "recortado": recortado, "texto": f"{intro}\n\n{reciente}\n\n---\nContinúa desde aquí: "}
 
@@ -1280,7 +1284,7 @@ def armar_prompt(quien, config, mensajes, proyecto=None, rol=None, equipo=None, 
                    f"{acceso}{contexto_proyecto(proyecto)}{skills}{pauta_subagentes_claude(quien, config, rol)}{pauta}")
     if not solo_texto:   # el mensaje de ↪ puede salir del historial recortado: la ruta del archivo no
         for m in mensajes:
-            ctx = next((n for n in m.get("archivos", []) if RE_CONTEXTO.match(n)), None)
+            ctx = next((n for n in m.get("archivos") or [] if RE_CONTEXTO.match(n)), None)
             if ctx:
                 entorno += (f"Esta conversación continúa otra de Parley. La transcripción completa del chat anterior "
                             f"está en {ADJUNTOS / ctx}: léela si necesitas lo anterior.\n")
