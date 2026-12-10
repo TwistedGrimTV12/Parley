@@ -10,6 +10,7 @@
   const cerrarBtn = document.getElementById("doc-cerrar");
   const deltas = document.getElementById("doc-deltas");
   const pieMeta = document.getElementById("doc-pie-meta");
+  const t = (es, vars) => (window.t ? window.t(es, vars) : es);
   const pieCopiar = document.getElementById("doc-pie-copiar");
   const pieDescargar = document.getElementById("doc-pie-descargar");
   const pestanas = [...panel.querySelectorAll("[data-doc-vista]")];
@@ -17,7 +18,7 @@
   let actual = null, datos = null, vista = "previa", peticion = 0;
   let cambioManualVista = false, ultimoFoco = null, timerCopia = null;
 
-  const ESTADOS = { creado: "Creado", modificado: "Modificado", adjunto: "Adjunto" };
+  const ESTADOS = { creado: () => t("Creado"), modificado: () => t("Modificado"), adjunto: () => t("Adjunto") };
   const EXT_CODIGO = new Set([
     "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "rb", "go", "rs", "java", "kt", "c", "h",
     "cpp", "hpp", "cs", "php", "sh", "bash", "zsh", "sql", "json", "yaml", "yml", "toml",
@@ -103,7 +104,7 @@
       if (meta) {
         const base = meta.dataset.base || meta.textContent || "";
         meta.dataset.base = base;
-        meta.textContent = esActual ? base + " · Abierto en el panel" : base;
+        meta.textContent = esActual ? base + " · " + t("Abierto en el panel") : base;
       }
     });
   }
@@ -112,7 +113,7 @@
     const a = document.createElement("button");
     a.type = "button";
     a.className = "doc-tarjeta";
-    a.title = "Abrir en el panel";
+    a.title = t("Abrir en el panel");
     a.dataset.docRuta = d.ruta || "";
     a.dataset.docVersion = d.version || "";
 
@@ -129,7 +130,7 @@
 
     const m = document.createElement("span");
     m.className = "doc-meta";
-    const partes = [ESTADOS[d.estado] || d.estado || "Archivo"];
+    const partes = [ESTADOS[d.estado] ? ESTADOS[d.estado]() : d.estado || t("Archivo")];
     if (d.tamano != null) partes.push(tamanoLegible(d.tamano));
     const baseMeta = partes.join(" · ");
     m.dataset.base = baseMeta;
@@ -144,8 +145,8 @@
 
     const dl = document.createElement("a");
     dl.className = "doc-dl";
-    dl.title = "Descargar";
-    dl.setAttribute("aria-label", "Descargar");
+    dl.title = t("Descargar");
+    dl.setAttribute("aria-label", t("Descargar"));
     dl.innerHTML = svgIcono("descargar");
     dl.href = enlaceDescarga(d.ruta);
     dl.download = d.nombre;
@@ -295,7 +296,7 @@
       if (datos.ruta) partes.push(datos.ruta);
       if (datos.texto != null) {
         const nLineas = datos.texto === "" ? 0 : datos.texto.split("\n").length;
-        partes.push(nLineas + (nLineas === 1 ? " línea" : " líneas"));
+        partes.push(nLineas + " " + (nLineas === 1 ? t("línea") : t("líneas")));
       } else if (datos.vista_tipo) {
         partes.push(datos.vista_tipo.toUpperCase());
       }
@@ -363,11 +364,11 @@
         card.append(numerado(d.texto || ""));
         cuerpo.append(card);
       } else {
-        cuerpo.append(cartaVacia("No hay vista previa de este tipo de archivo. Puedes descargarlo con el botón inferior."));
+        cuerpo.append(cartaVacia(t("No hay vista previa de este tipo de archivo. Puedes descargarlo con el botón inferior.")));
       }
     } else if (vista === "texto") {
       if (d.texto == null) {
-        cuerpo.append(cartaVacia("Este archivo no es de texto."));
+        cuerpo.append(cartaVacia(t("Este archivo no es de texto.")));
       } else {
         const card = document.createElement("div");
         card.className = "doc-codigo-card";
@@ -377,7 +378,7 @@
     } else {
       const df = d.diff;
       if (!df || !df.tiene_diff) {
-        cuerpo.append(cartaVacia(df ? "Sin cambios de texto." : "No hay versión anterior para comparar (archivo nuevo o demasiado grande)."));
+        cuerpo.append(cartaVacia(df ? t("Sin cambios de texto.") : t("No hay versión anterior para comparar (archivo nuevo o demasiado grande).")));
       } else {
         cuerpo.append(renderDiff(df));
       }
@@ -394,7 +395,7 @@
   function resetCopiaFeedback() {
     if (timerCopia) { clearTimeout(timerCopia); timerCopia = null; }
     if (copiarBtn) copiarBtn.innerHTML = svgIcono("copiar");
-    if (pieCopiar) pieCopiar.textContent = "Copiar";
+    if (pieCopiar) pieCopiar.textContent = t("Copiar");
   }
 
   async function copiarActual() {
@@ -421,10 +422,10 @@
     if (copiado) {
       resetCopiaFeedback();
       if (copiarBtn) copiarBtn.innerHTML = svgIcono("check");
-      if (pieCopiar) pieCopiar.textContent = "Copiado";
+      if (pieCopiar) pieCopiar.textContent = t("Copiado");
       timerCopia = setTimeout(resetCopiaFeedback, 1400);
     } else if (typeof mostrarToast === "function") {
-      mostrarToast("No se pudo copiar al portapapeles", "aviso", 3000);
+      mostrarToast(t("No se pudo copiar al portapapeles"), "aviso", 3000);
     }
   }
   if (copiarBtn) copiarBtn.onclick = copiarActual;
@@ -446,7 +447,7 @@
     }
     titulo.textContent = d.nombre;
     titulo.title = d.ruta;
-    const estadoTxt = ESTADOS[d.estado] || d.estado || "Archivo";
+    const estadoTxt = ESTADOS[d.estado] ? ESTADOS[d.estado]() : d.estado || t("Archivo");
     estado.textContent = d.ruta && d.ruta !== d.nombre ? `${d.ruta} · ${estadoTxt}` : estadoTxt;
 
     const urlDl = enlaceDescarga(d.ruta);
@@ -467,7 +468,7 @@
 
     const cargando = document.createElement("p");
     cargando.className = "doc-cargando";
-    cargando.textContent = "Cargando…";
+    cargando.textContent = t("Cargando…");
     cuerpo.replaceChildren(cargando);
 
     try {
@@ -475,7 +476,7 @@
       const r = await fetch("/documento?" + q({ ruta: d.ruta, version: d.version, antes: d.antes }), { headers: hdrs });
       const j = await r.json().catch(() => null);
       if (mi !== peticion) return;
-      if (!r.ok || !j) throw new Error((j && j.error) || "No se pudo abrir.");
+      if (!r.ok || !j) throw new Error((j && j.error) || t("No se pudo abrir."));
       datos = j;
       if (vista === "cambios" && (!j.diff || !j.diff.tiene_diff) && !cambioManualVista) {
         vista = "previa";
