@@ -39,7 +39,10 @@ function fijarConv(id) {
   navegacion++;
   const cambio = CONV !== (id || null);
   CONV = id || null;
-  if (cambio) document.dispatchEvent(new CustomEvent("parley:conv", { detail: { skills: [] } }));
+  if (cambio) {
+    document.dispatchEvent(new CustomEvent("parley:conv", { detail: { skills: [] } }));
+    pintarRecientes();
+  }
   try { CONV ? sessionStorage.setItem("conv", CONV) : sessionStorage.removeItem("conv"); } catch {}
 }
 let pendientes = [];   // adjuntos subidos que aún no se enviaron: [{nombre, imagen}]
@@ -1415,8 +1418,9 @@ async function enviar(soloGuardadas = false) {   // soloGuardadas: salen solo la
   try {
     const r = await post("/mensaje", { texto: msg, imagenes, archivos, conv: origen });
     guardado = true;
-    if (navegacion !== nav) return;
+    if (navegacion !== nav) { cargarRecientes(); return; }
     if ((r.conv || null) !== CONV) { fijarConv(r.conv); nav = navegacion; }
+    cargarRecientes();
     if (!tras) await turnos(elegidas);
     else if (tras.ias.length) await turnos(tras.ias, tras.modo);
   } catch (e) {
@@ -1524,27 +1528,33 @@ const paleta = $("paleta");
 const elegirQuien = v => () => { $("quien").value = v; $("quien").dispatchEvent(new Event("change", { bubbles: true })); };
 const ACCIONES = [
   { icono: "📎", nombre: "Adjuntar archivo", desc: "Imágenes, PDF, ZIP, código… (hasta 200 MB cada uno)", hacer: () => $("archivo").click() },
-  { icono: "🔁", nombre: "Que conversen entre ellos", desc: "Cada IA opina sobre lo que dijo la otra", hacer: () => $("debatir").click() },
-  { icono: logoIA("claude"), nombre: "Responde solo Claude", desc: "", hacer: elegirQuien("claude") },
-  { icono: logoIA("gemini"), nombre: "Responde solo Gemini", desc: "", hacer: elegirQuien("gemini") },
+  { icono: "🔁", nombre: "Que conversen entre ellos", desc: "Cada IA opina sobre lo que dijo la otra", visible: () => iasActivas().length >= 2 && !$("debatir").disabled, hacer: () => $("debatir").click() },
+  { icono: logoIA("claude"), nombre: "Responde solo Claude", desc: "", visible: () => claudeActivo, hacer: elegirQuien("claude") },
+  { icono: logoIA("gemini"), nombre: "Responde solo Gemini", desc: "", visible: () => geminiActivo, hacer: elegirQuien("gemini") },
   { icono: logoIA("codex"), nombre: "Responde solo Codex", desc: "Con herramientas en el proyecto", visible: () => codexActivo, hacer: elegirQuien("codex") },
   { icono: logoIA("deepseek"), nombre: "Responde solo OpenRouter free", desc: "Solo texto, no edita archivos", visible: () => deepseekActivo, hacer: elegirQuien("deepseek") },
   { icono: logoIA("aistudio"), nombre: "Responde solo Gemini AI Studio", desc: "Solo texto, cuota gratuita vía OmniRoute", visible: () => aistudioActivo, hacer: elegirQuien("aistudio") },
-  { icono: "👥", nombre: "Responden los dos", desc: "Claude y Gemini", hacer: elegirQuien("ambos") },
+  { icono: "👥", nombre: "Responden los dos", desc: "Claude y Gemini", visible: () => claudeActivo && geminiActivo, hacer: elegirQuien("ambos") },
   {
     icono: "👥",
     nombre: () => {
-      const n = 2 + (codexActivo ? 1 : 0) + (deepseekActivo ? 1 : 0) + (aistudioActivo ? 1 : 0);
+      const n = iasActivas().length;
       return n === 5 ? "Responden los cinco" : n === 4 ? "Responden los cuatro" : "Responden los tres";
     },
-    desc: () => ["Claude", "Gemini", ...(codexActivo ? ["Codex"] : []), ...(deepseekActivo ? ["OpenRouter free"] : []), ...(aistudioActivo ? ["Gemini AI Studio"] : [])].join(", "),
-    visible: () => codexActivo || deepseekActivo || aistudioActivo,
+    desc: () => [
+      ...(claudeActivo ? ["Claude"] : []),
+      ...(geminiActivo ? ["Gemini"] : []),
+      ...(codexActivo ? ["Codex"] : []),
+      ...(deepseekActivo ? ["OpenRouter free"] : []),
+      ...(aistudioActivo ? ["Gemini AI Studio"] : []),
+    ].join(", "),
+    visible: () => iasActivas().length >= 3,
     hacer: elegirQuien("todos"),
   },
   { icono: "⚙️", nombre: "Ajustes", desc: "Modelos, tema y permisos", hacer: () => $("ajustes").click() },
   { icono: "🌓", nombre: "Cambiar tema (Auto / Claro / Oscuro)", desc: "Alterna entre modo automático, claro y oscuro", hacer: rotarTema },
-  { icono: "🕘", nombre: "Reanudar conversación (resume)", desc: "Elige una conversación anterior y sigue donde la dejaste", hacer: () => abrirHistorial() },
-  { icono: "🧹", nombre: "Nueva conversación", desc: "Empieza de cero; la actual queda en el historial", hacer: () => $("reiniciar").click() },
+  { icono: "🕘", nombre: "Reanudar conversación (resume)", desc: "Elige una conversación anterior y sigue donde la dejaste", visible: () => !$("historial-btn").disabled, hacer: () => { if (!$("historial-btn").disabled) abrirHistorial(); } },
+  { icono: "🧹", nombre: "Nueva conversación", desc: "Empieza de cero; la actual queda en el historial", visible: () => !$("reiniciar").disabled, hacer: () => $("reiniciar").click() },
 ];
 let opciones = [], sel = 0, token = null;   // token = {inicio, fin, q} del "/algo" que se está escribiendo
 const info = $("paleta-info");
@@ -1597,11 +1607,20 @@ function filtrarPaleta() {
   sel = 0; pintarPaleta();
 }
 
+const nombresConHerramientas = () => [
+  ...(claudeActivo ? ["Claude"] : []),
+  ...(geminiActivo ? ["Gemini"] : []),
+  ...(codexActivo ? ["Codex"] : []),
+];
+
 function pintarPaleta() {
   paleta.innerHTML = ""; paleta.hidden = false;
   if (!opciones.length) { paleta.innerHTML = '<div class="vacio">Ninguna skill coincide</div>'; info.hidden = true; return; }
   let grupo = "";
-  const conHerramientas = codexActivo ? "Claude, Gemini y Codex" : "Claude y Gemini";
+  const listaH = nombresConHerramientas();
+  const conHerramientas = listaH.length > 1
+    ? listaH.slice(0, -1).join(", ") + " y " + listaH[listaH.length - 1]
+    : (listaH[0] || "sin IAs con herramientas");
   const hayCarpetas = opciones.some(x => x.tipo === "skill" && x.carpeta);
   opciones.forEach((o, i) => {
     const clave = o.tipo === "accion" ? "accion" : (o.carpeta ? "carpeta:" + o.carpeta : "skill");
@@ -1639,7 +1658,9 @@ function mostrarInfo() {
   info.append(p);
   if (o.tipo === "skill") {
     const pie = document.createElement("div"); pie.className = "pie-info";
-    pie.textContent = `${codexActivo ? "Claude · Gemini · Codex" : "Claude · Gemini"}  —  skill ${o.origen === "plugin" ? "de plugin" : "personal"}${o.carpeta ? ` · 📁 ${o.carpeta}` : ""}`;
+    const listaH = nombresConHerramientas();
+    const prefijo = listaH.length ? `${listaH.join(" · ")}  —  ` : "";
+    pie.textContent = `${prefijo}skill ${o.origen === "plugin" ? "de plugin" : "personal"}${o.carpeta ? ` · 📁 ${o.carpeta}` : ""}`;
     info.append(pie);
   }
   info.hidden = false;
@@ -1660,15 +1681,17 @@ function elegir(o) {
   cerrarPaleta();
   if (o.tipo === "accion") {
     texto.value = texto.value.slice(0, t.inicio) + texto.value.slice(t.fin);
+    guardarBorrador(); ajustarAltura();
     o.hacer();
+    if (panel.hidden && panelHist.hidden) texto.focus();
   } else {
     const antes = texto.value.slice(0, t.inicio), despues = texto.value.slice(t.fin).replace(/^\S*/, "");
     const insertado = `/${o.nombre} `;
     texto.value = antes + insertado + despues.replace(/^\s+/, "");
     const pos = antes.length + insertado.length;
     texto.setSelectionRange(pos, pos);
+    guardarBorrador(); ajustarAltura(); texto.focus();
   }
-  ajustarAltura(); texto.focus();
 }
 
 function cerrarPaleta() { paleta.hidden = true; info.hidden = true; opciones = []; token = null; }
@@ -1679,7 +1702,7 @@ texto.addEventListener("input", () => { ajustarAltura(); filtrarPaleta(); guarda
 texto.addEventListener("click", filtrarPaleta);
 texto.addEventListener("keyup", e => { if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End") filtrarPaleta(); });
 paleta.addEventListener("scroll", mostrarInfo);
-texto.addEventListener("blur", () => setTimeout(cerrarPaleta, 120));
+texto.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== texto) cerrarPaleta(); }, 120));
 texto.addEventListener("keydown", e => {
   if (!paleta.hidden && opciones.length) {
     if (e.key === "ArrowDown") { e.preventDefault(); sel = (sel + 1) % opciones.length; return marcarActiva(); }
@@ -1693,12 +1716,14 @@ texto.addEventListener("paste", e => { const f = [...e.clipboardData.files]; if 
 
 // atajo: "/" en cualquier parte abre el menú (solo si no hay diálogos abiertos)
 document.addEventListener("keydown", e => {
-  if (e.key === "/" && !hayDialogo() && document.activeElement !== texto && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
+  const act = document.activeElement;
+  if (e.key === "/" && !e.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey && !hayDialogo() &&
+      act !== texto && !act?.isContentEditable && !/INPUT|TEXTAREA|SELECT/.test(act?.tagName || "")) {
     // Agrega el "/" al final de lo que ya escribiste, sin borrarlo.
     e.preventDefault(); texto.focus();
     texto.value += (texto.value && !/\s$/.test(texto.value) ? " " : "") + "/";
     texto.setSelectionRange(texto.value.length, texto.value.length);
-    ajustarAltura(); filtrarPaleta();
+    ajustarAltura(); guardarBorrador(); filtrarPaleta();
   }
 });
 
@@ -1827,9 +1852,9 @@ function renombrar(c, fila) {
     if (e.key === "Escape") { e.stopPropagation(); return cerrar(); }
     if (e.key !== "Enter" || e.isComposing) return;
     e.preventDefault(); hecho = true;
-    try { c.titulo = (await post("/renombrar-conversacion", { id: c.id, titulo: campo.value })).titulo; }
+    try { c.titulo = (await post("/renombrar-conversacion", { id: c.id, titulo: campo.value })).titulo; cargaConvs++; }
     catch (err) { alert("No se pudo cambiar el nombre: " + err.message); }
-    pintarHistorial();
+    pintarHistorial(); pintarRecientes();
   };
   campo.onblur = () => setTimeout(cerrar, 150);
   t.replaceChildren(campo); campo.focus(); campo.select();
@@ -2000,12 +2025,15 @@ async function abrirHistorial() {
   $("hist-buscar").value = "";
   $("hist-buscar").focus();
   $("hist-lista").innerHTML = '<div class="hist-vacio">Cargando…</div>';
+  const carga = ++cargaConvs;
   try {
-    CONVERSACIONES = (await get("/conversaciones")).conversaciones || [];
+    const lista = (await get("/conversaciones")).conversaciones || [];
+    if (carga !== cargaConvs) return;
+    CONVERSACIONES = lista;
     for (const id of chatsSeleccionados) if (!CONVERSACIONES.some(c => c.id === id)) chatsSeleccionados.delete(id);
-    pintarFiltro(); pintarHistorial();
+    pintarFiltro(); pintarHistorial(); pintarRecientes();
     if (!panelHist.hidden) $("hist-buscar").focus();
-  } catch (e) { $("hist-lista").innerHTML = '<div class="hist-vacio">No pude leer el historial. ¿Reiniciaste el servidor?</div>'; }
+  } catch (e) { if (carga === cargaConvs) $("hist-lista").innerHTML = '<div class="hist-vacio">No pude leer el historial. ¿Reiniciaste el servidor?</div>'; }
 }
 const cerrarHistorial = (forzarTexto = false) => {
   if (panelHist.hidden) return;
@@ -2056,7 +2084,8 @@ async function borrarConversacion(c) {
     await post("/borrar-conversacion", { id: c.id });
     if (c.id === CONV) { aperturaConv++; fijarConv(null); chat.innerHTML = ""; reiniciarTiempos(); pintarBienvenidaChat(); }
     chatsSeleccionados.delete(c.id);
-    CONVERSACIONES = CONVERSACIONES.filter(x => x.id !== c.id); pintarHistorial();
+    cargaConvs++;
+    CONVERSACIONES = CONVERSACIONES.filter(x => x.id !== c.id); pintarHistorial(); pintarRecientes();
   } catch (e) { alert("No se pudo borrar: " + e.message); }
 }
 matchMedia("(min-width: 1000px)").addEventListener("change", actualizarInertDialogos);
@@ -2069,8 +2098,11 @@ function ponerBarra(abierta, recordar = true) {
   $("bl-abrir").hidden = abierta;
   if (recordar && !barraEsCajon()) try { localStorage.setItem("barra-lateral", abierta ? "1" : "0"); } catch {}
 }
+let cargaConvs = 0;
 function pintarRecientes() {
-  const caja = $("bl-recientes"); caja.innerHTML = "";
+  const caja = $("bl-recientes");
+  if (!caja) return;
+  caja.innerHTML = "";
   CONVERSACIONES.slice(0, 8).forEach(c => {
     const b = document.createElement("button"); b.type = "button"; b.className = "bl-item bl-item-conv";
     const actual = c.id === CONV; if (actual) b.classList.add("activo");
@@ -2087,12 +2119,18 @@ function pintarRecientes() {
   });
 }
 async function cargarRecientes() {
-  try { CONVERSACIONES = (await get("/conversaciones")).conversaciones || []; pintarRecientes(); } catch {}
+  const carga = ++cargaConvs;
+  try {
+    const lista = (await get("/conversaciones")).conversaciones || [];
+    if (carga !== cargaConvs) return;
+    CONVERSACIONES = lista;
+    pintarRecientes();
+    if (!panelHist.hidden) { pintarFiltro(); pintarHistorial(); }
+  } catch {}
 }
-$("bl-nuevo").onclick = async () => {
+$("bl-nuevo").onclick = () => {
   if (typeof cuotasPanel !== "undefined" && cuotasPanel && !cuotasPanel.hidden) alternarCuotas(false);
   $("reiniciar").click();
-  setTimeout(cargarRecientes, 600);
   if (barraEsCajon()) ponerBarra(false);
 };
 $("bl-historial").onclick = () => { if (barraEsCajon()) ponerBarra(false, false); $("historial-btn").click(); };
