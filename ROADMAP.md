@@ -70,7 +70,7 @@ Estado: **hecho**, **parcial** (Parley ya tiene una parte) o **pendiente**.
 ### Paquetes en orden
 1. **Control de gasto y turnos — hecho.** Cupo de llamadas de pago, `/costo`, `/contexto`, `/tareas`, `/doctor`, Detener en menos de 2 s y aviso de silencio a los 15 s (`control_gasto.py`, `docs/control-gasto.md`).
 2. **Mejor de N — hecho.** N IAs resuelven la misma tarea, cada una en su propia copia (worktree de Git o copia temporal), y el usuario compara y elige cuál aplicar. Trae su propio aislamiento y no depende del punto 3.
-3. **Espacios Git y entrega — L, pendiente.** Cada tarea en su rama; commit y PR solo tras aprobación.
+3. **Espacios Git y entrega — hecho.** Cada conversación puede trabajar en su rama (`/rama`), en un worktree aparte; commit, push y PR solo tras aprobación desde el panel. Ver `docs/espacios-git.md`.
 4. **Orquestado con auditoría cruzada — L, pendiente.** Planificador que reparte tareas; un auditor de otro proveedor devuelve PASS o FAIL con citas `archivo:línea` comprobadas en disco. Incluye prompts por departamento (Auditoría, Programación, Testing, Documentación, Corrección), que son S, y el grafo de la orden (L).
 5. **Modo Estudiante — L, pendiente.** Ruta de estudio desde una carpeta, lecciones con fragmentos de las fuentes, examen de nivel, prácticas, laboratorio, repaso espaciado y tutor ligado a la lección.
 6. **Navegador del agente y Parley como servidor MCP — L, pendiente.** Herramientas de navegador con aprobación por sitio; Parley expuesto por MCP a IDEs externas.

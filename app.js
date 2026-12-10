@@ -1026,6 +1026,7 @@ async function leerRonda(convId, desde = 0, ias = []) {
       burbuja("Sistema", "⚠️ " + (ev.v || "La ronda falló."));
     } else if (ev.t === "ronda_fin") {
       terminada = true;
+      document.dispatchEvent(new CustomEvent("parley:ronda-fin", { detail: { conv: convId } }));
       cerrarBurbujaActual();
       turnoActivo = null;
       iaActual = "";
@@ -1813,6 +1814,7 @@ ${d.caracteres_enviados} de ${d.limite_caracteres} caracteres (${d.porcentaje} %
 }
 const ACCIONES = [
   { icono: "⑂", nombre: "/mejor-de-n", desc: "Comparar propuestas para una carpeta", hacer: activarMejorDeN },
+  { icono: "⎇", nombre: "/rama", desc: "Trabajar en una rama Git aparte y entregar con commit y PR", hacer: () => window.espacioGit?.abrirCrear() },
   ...Object.entries(consultasLocales).map(([cmd, desc]) => ({ icono: "ⓘ", nombre: "/" + cmd, desc, hacer: () => consultarTurnos(cmd) })),
   { icono: "📎", nombre: "Adjuntar archivo", desc: "Imágenes, PDF, ZIP, código… (hasta 200 MB cada uno)", hacer: () => $("archivo").click() },
   { icono: "🔁", nombre: "Que conversen entre ellos", desc: "Cada IA opina sobre lo que dijo la otra", visible: () => iasActivas().length >= 2 && !$("debatir").disabled, hacer: () => $("debatir").click() },
@@ -2363,7 +2365,12 @@ async function reanudar(c) {
 async function borrarConversacion(c) {
   if (!confirm(`¿Borrar «${c.titulo}»? No se puede deshacer.`)) return;
   try {
-    await post("/borrar-conversacion", { id: c.id });
+    try { await post("/borrar-conversacion", { id: c.id }); }
+    catch (e) {
+      if (e.codigo !== "cambios_sin_commit") throw e;
+      if (!confirm(e.message + "\n\n¿Borrarla igualmente y perder esos cambios? La rama se conserva.")) return;
+      await post("/borrar-conversacion", { id: c.id, descartar_cambios: true });
+    }
     if (c.id === CONV) { aperturaConv++; fijarConv(null); chat.innerHTML = ""; reiniciarTiempos(); pintarBienvenidaChat(); }
     chatsSeleccionados.delete(c.id);
     cargaConvs++;

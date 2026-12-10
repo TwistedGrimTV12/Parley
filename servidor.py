@@ -50,6 +50,7 @@ import aislamiento  # noqa: E402
 import registro_ias  # noqa: E402
 import control_gasto  # noqa: E402
 import mejor_de_n  # noqa: E402
+import espacios_git  # noqa: E402
 import instalador_ias  # noqa: E402
 
 PUERTO = int(os.environ.get("CHAT_IAS_PUERTO", "8765"))
@@ -459,6 +460,27 @@ candado_rondas = threading.Lock()
 _TRABAJO_TURNO = contextvars.ContextVar("trabajo_turno", default=None)
 mejores = {}                 # id -> {"conv", "proyecto", "espacios": {ia: Espacio}, "mensajes": {ia: índice}}
 candado_mejores = threading.Lock()
+
+
+# Espacios Git: el registro del espacio de la conversación del turno en curso (para el prompt y el sandbox).
+_ESPACIO_GIT = contextvars.ContextVar("espacio_git", default=None)
+candado_espacios = threading.Lock()
+_registro_espacios = None
+
+
+def registro_espacios():
+    global _registro_espacios
+    with candado_espacios:
+        if _registro_espacios is None:
+            _registro_espacios = espacios_git.Registro(ESTADO / "espacios-git.json")
+        return _registro_espacios
+
+
+def espacio_de(conv_id):
+    reg = registro_espacios()
+    with candado_espacios:
+        rec = reg.datos.get(str(conv_id))
+        return dict(rec) if rec else None
 
 
 def trabajo_turno():
@@ -1340,10 +1362,18 @@ def armar_prompt(quien, config, mensajes, proyecto=None, rol=None, equipo=None, 
     else:
         pauta = recursos.pauta_para_ia(config.get("recursos"), recursos.memoria_disponible_mb())
         espacio = _TRABAJO_TURNO.get()
-        entorno = ((f"MEJOR DE N: varias IAs hacen esta misma tarea por separado y el usuario elegirá una propuesta. "
-                    f"Trabaja solo en tu copia aislada del proyecto, {espacio}: puedes leer, crear y editar archivos ahí. "
-                    f"No crees, edites ni borres nada fuera de ella.\n")
-                   if espacio else f"Trabajan en la carpeta {TRABAJO}: puedes leer, crear y editar archivos ahí.\n")
+        rama = _ESPACIO_GIT.get()
+        if rama:
+            entorno = (f"ESPACIO GIT: esta conversación trabaja en su propia rama, «{rama['rama']}», en {espacio}: "
+                       f"puedes leer, crear y editar archivos ahí. No crees, edites ni borres nada fuera de esa carpeta. "
+                       f"No hagas commit, push, merge ni cambies de rama: el usuario revisa los cambios y aprueba el commit "
+                       f"y el PR desde Parley.\n")
+        elif espacio:
+            entorno = (f"MEJOR DE N: varias IAs hacen esta misma tarea por separado y el usuario elegirá una propuesta. "
+                       f"Trabaja solo en tu copia aislada del proyecto, {espacio}: puedes leer, crear y editar archivos ahí. "
+                       f"No crees, edites ni borres nada fuera de ella.\n")
+        else:
+            entorno = f"Trabajan en la carpeta {TRABAJO}: puedes leer, crear y editar archivos ahí.\n"
         entorno = (entorno +
                    f"{acceso}{contexto_proyecto(proyecto)}{skills}{pauta_subagentes_claude(quien, config, rol)}{pauta}")
     if not solo_texto:   # el mensaje de ↪ puede salir del historial recortado: la ruta del archivo no
@@ -1534,7 +1564,8 @@ def aislar(comando, ia, config, solo_lectura, mcp_config=None):
         comando, ia=ia, trabajo=trabajo_turno(), carpeta_programa=CARPETA, solo_lectura=solo_lectura,
         # en un espacio de Mejor de N nunca se monta $HOME en escritura: anularía el aislamiento entre copias
         acceso_pc=bool(config.get("acceso_pc")) and not _TRABAJO_TURNO.get(), pc_solo_lectura=False, home=HOME,
-        lectura_extra=skills + ([ADJUNTOS] if _TRABAJO_TURNO.get() and ADJUNTOS.is_dir() else []),
+        lectura_extra=skills + ([ADJUNTOS] if _TRABAJO_TURNO.get() and ADJUNTOS.is_dir() else [])
+        + ([Path(_ESPACIO_GIT.get()["repo"]) / ".git"] if _ESPACIO_GIT.get() else []),
         mcp_config=mcp_config)
 
 
@@ -3055,6 +3086,24 @@ def es_transitorio(error):
 
 
 def correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, continuacion=None, historial_hasta=None):
+    """Como _correr_turno, pero si la conversación tiene un espacio Git la IA trabaja en su worktree."""
+    rec = None if _TRABAJO_TURNO.get() else espacio_de(conv["id"])
+    if rec is None:
+        return _correr_turno(conv, ia, salida, al_guardar, rol, equipo, continuacion, historial_hasta)
+    if not espacios_git.existe(rec):     # nunca caer a TRABAJO: la IA tocaría la copia del usuario
+        salida({"t": "error", "v": "El espacio Git de esta conversación ya no existe en el disco. "
+                                   "Ciérralo en el panel de la rama para seguir."})
+        return {"texto": "", "detenido": False, "error": True, "documentos": 0, "tiempo_agotado": False}
+    m1 = _TRABAJO_TURNO.set(espacios_git.carpeta_ia(rec))
+    m2 = _ESPACIO_GIT.set(rec)
+    try:
+        return _correr_turno(conv, ia, salida, al_guardar, rol, equipo, continuacion, historial_hasta)
+    finally:
+        _ESPACIO_GIT.reset(m2)
+        _TRABAJO_TURNO.reset(m1)
+
+
+def _correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, continuacion=None, historial_hasta=None):
     """Hace hablar a una IA en la conversación y guarda su mensaje. `enviar(evento)` recibe los eventos en vivo
     (inicio, texto, chip, fin…). Devuelve {"texto", "detenido", "error", "documentos", "tiempo_agotado"}. Una IA a la vez por conversación."""
     quien = nombre_ia(ia) or NOMBRES_IA.get(ia, "Gemini")
@@ -3470,6 +3519,151 @@ def ejecutar_mejor_de_n(ronda, conv, id_, espacios, proyecto):
     ronda.terminar(motivo)
 
 
+def carpeta_proyecto(rel):
+    """Carpeta de proyecto (relativa) dentro de la carpeta de trabajo: ni la raíz, ni ocultas, ni fuera."""
+    raiz = TRABAJO.resolve()
+    proyecto = (raiz / rel.strip()).resolve() if isinstance(rel, str) and rel.strip() and "\x00" not in rel else None
+    try:
+        partes = proyecto.relative_to(raiz).parts if proyecto else ()
+    except ValueError:
+        partes = ()
+    if not partes or any(x.startswith(".") for x in partes) or not proyecto.is_dir():
+        raise ErrorPeticion(400, "Elige una carpeta de proyecto que exista dentro de la carpeta de trabajo.")
+    return proyecto
+
+
+# ---- Espacios Git -------------------------------------------------------------------------------------
+def _vista_espacio(rec, detalle=True):
+    """Lo que ve la interfaz: nunca rutas internas del gitdir."""
+    vista = {"rama": rec["rama"], "proyecto": rec.get("proyecto") or "",
+             "repo": _rel_trabajo(rec["repo"]), "ruta": rec["ruta"], "creado": rec.get("creado"),
+             "sucio_al_crear": bool(rec.get("sucio_al_crear")), "pr_url": rec.get("pr_url"),
+             "publicado": rec.get("publicado"), "existe": espacios_git.existe(rec)}
+    if detalle and vista["existe"]:
+        try:
+            lista = espacios_git.cambios(rec)
+            vista["huella"] = espacios_git.huella(rec, lista)
+            vista["cambios_total"] = len(lista)
+            vista["cambios"] = lista[:espacios_git.MAX_CAMBIOS]
+            vista["commits"] = espacios_git.commits(rec)
+            vista["remoto"] = espacios_git.remoto(rec)
+        except (mejor_de_n.ErrorEspacio, OSError, subprocess.SubprocessError) as e:
+            vista["error"] = str(e)
+        vista["gh"] = bool(shutil.which("gh"))
+    return vista
+
+
+def _rel_trabajo(ruta):
+    try:
+        return Path(ruta).resolve().relative_to(TRABAJO.resolve()).as_posix()
+    except ValueError:
+        return str(ruta)
+
+
+def _espacio_o_404(conv_id):
+    rec = espacio_de(conv_id)
+    if not rec:
+        raise ErrorPeticion(404, "Esta conversación no tiene un espacio Git.")
+    return rec
+
+
+def _actualizar_espacio(conv_id, **campos):
+    reg = registro_espacios()
+    with candado_espacios:
+        rec = reg.datos.get(str(conv_id))
+        if rec:
+            rec.update(campos)
+            reg.guardar()
+
+
+def crear_espacio_git(conv, rel, nombre=None):
+    proyecto = carpeta_proyecto(rel)
+    _exigir_sin_ronda_activa(conv["id"])
+    if espacio_de(conv["id"]):
+        raise ErrorPeticion(409, "Esta conversación ya tiene un espacio Git.")
+    titulo = nombre if isinstance(nombre, str) and nombre.strip() else (conv.get("titulo_fijo") or
+                                                                        titulo_de(conv["mensajes"]))
+    try:
+        rec = espacios_git.crear(proyecto, conv["id"], titulo[:80], raiz_permitida=TRABAJO)
+    except (mejor_de_n.ErrorEspacio, OSError, subprocess.SubprocessError) as e:
+        raise ErrorPeticion(400, str(e))
+    reg = registro_espacios()
+    with candado_espacios:
+        if str(conv["id"]) in reg.datos:      # otra ventana se adelantó
+            otro = True
+        else:
+            otro = False
+            reg.datos[str(conv["id"])] = rec
+            reg.guardar()
+    if otro:
+        espacios_git.cerrar(rec, borrar_rama=True)
+        raise ErrorPeticion(409, "Esta conversación ya tiene un espacio Git.")
+    return _vista_espacio(rec)
+
+
+def _con_espacio(conv_id, hacer):
+    """Ejecuta una operación de Git del espacio sin ninguna IA trabajando en esa conversación."""
+    rec = _espacio_o_404(conv_id)
+    _exigir_sin_ronda_activa(conv_id)
+    cerrojo = turno_de(conv_id)
+    if not cerrojo.acquire(blocking=False):
+        raise ErrorPeticion(409, "Hay una IA respondiendo en esta conversación. Espera a que termine.")
+    try:
+        if not espacios_git.existe(rec):
+            raise ErrorPeticion(409, "El espacio ya no existe en el disco: ciérralo.")
+        return hacer(rec)
+    except (mejor_de_n.ErrorEspacio, OSError) as e:
+        raise ErrorPeticion(400, str(e))
+    except subprocess.TimeoutExpired:
+        raise ErrorPeticion(504, "Git tardó demasiado en responder.")
+    finally:
+        cerrojo.release()
+
+
+def commit_espacio_git(conv_id, mensaje, huella=None):
+    def hacer(rec):
+        sha = espacios_git.commit(rec, mensaje if isinstance(mensaje, str) else "",
+                                  huella if isinstance(huella, str) else None)
+        return {"ok": True, "sha": sha, "espacio": _vista_espacio(rec)}
+    return _con_espacio(conv_id, hacer)
+
+
+def publicar_espacio_git(conv_id, titulo, cuerpo):
+    def hacer(rec):
+        r = espacios_git.publicar(rec, titulo if isinstance(titulo, str) else "",
+                                  cuerpo if isinstance(cuerpo, str) else "")
+        _actualizar_espacio(conv_id, pr_url=r["url"], publicado=int(time.time()))
+        rec.update(pr_url=r["url"], publicado=int(time.time()))
+        return {"ok": True, **r, "espacio": _vista_espacio(rec)}
+    return _con_espacio(conv_id, hacer)
+
+
+def diff_espacio_git(conv_id, ruta):
+    rec = _espacio_o_404(conv_id)
+    try:
+        return espacios_git.diff(rec, ruta)
+    except mejor_de_n.ErrorEspacio as e:
+        raise ErrorPeticion(400, str(e))
+
+
+def cerrar_espacio_git(conv_id, borrar_rama=False):
+    def hacer(rec):
+        espacios_git.cerrar(rec, borrar_rama=borrar_rama)
+        reg = registro_espacios()
+        with candado_espacios:
+            reg.datos.pop(str(conv_id), None)
+            reg.guardar()
+        return {"ok": True}
+    rec = _espacio_o_404(conv_id)
+    if not espacios_git.existe(rec):        # ya no está en el disco: basta con olvidarlo
+        reg = registro_espacios()
+        with candado_espacios:
+            reg.datos.pop(str(conv_id), None)
+            reg.guardar()
+        return {"ok": True}
+    return _con_espacio(conv_id, hacer)
+
+
 def _mejor(id_, ia=None):
     with candado_mejores:
         m = mejores.get(str(id_ or ""))
@@ -3656,7 +3850,7 @@ LOGOS_IA = {f"/iconos/ias/{n}.svg": f"{n}.svg" for n in ("claude", "gemini", "co
 SCRIPTS_PROPIOS = frozenset({
     "tema-inicial.js", "app.js", "panel-documentos.js",
     "avisos-uso.js", "apariencia.js", "skills-fijas.js", "quien-chips.js", "i18n.js",
-    "skills-carpetas.js", "microfono.js", "pwa.js", "diff-vista.js",
+    "skills-carpetas.js", "microfono.js", "pwa.js", "diff-vista.js", "espacio-git.js",
 })
 
 # Archivos estáticos públicos de la PWA (sin datos privados): el navegador los pide sin cookie
@@ -3859,7 +4053,8 @@ class Manejador(BaseHTTPRequestHandler):
             self._descarga(p) if p else self._error(404, "No existe.")
         elif ruta not in ("/estado", "/ias", "/diagnostico", "/skills", "/modelos", "/conversaciones", "/ronda/eventos",
                           "/cuotas", "/documento", "/documentos/arbol", "/actualizacion", "/mcps",
-                          "/costo", "/contexto", "/tareas", "/doctor", "/mejor-de-n/diff"):
+                          "/costo", "/contexto", "/tareas", "/doctor", "/mejor-de-n/diff",
+                          "/espacio-git", "/espacio-git/diff"):
             self._error(404, "No existe.")
         elif not self._autorizado():
             self._error(403, "Falta la clave de esta sesión. Recarga la página del chat.")
@@ -3914,6 +4109,13 @@ class Manejador(BaseHTTPRequestHandler):
             self._json(control_gasto.contexto(mensajes, MAX_HISTORIAL))
         elif ruta == "/tareas":
             self._json({"tareas": tareas_en_marcha()})
+        elif ruta == "/espacio-git":
+            q = parse_qs(urlsplit(self.path).query)
+            rec = espacio_de(q.get("conv", [""])[0])
+            self._json({"espacio": _vista_espacio(rec) if rec else None})
+        elif ruta == "/espacio-git/diff":
+            q = parse_qs(urlsplit(self.path).query)
+            self._json(diff_espacio_git(q.get("conv", [""])[0], q.get("ruta", [""])[0]))
         elif ruta == "/mejor-de-n/diff":
             q = parse_qs(urlsplit(self.path).query)
             self._json(diff_mejor_de_n(q.get("id", [""])[0], q.get("ia", [""])[0], q.get("ruta", [""])[0]))
@@ -4235,6 +4437,16 @@ class Manejador(BaseHTTPRequestHandler):
             r = ronda_de(id_)
             if r and not r.terminada:
                 raise ErrorPeticion(409, "Hay una ronda en curso en esa conversación. Párala (⏹) o espera.")
+            rec_eg = espacio_de(id_)
+            if rec_eg and espacios_git.existe(rec_eg) and not datos.get("descartar_cambios"):
+                try:
+                    pendientes = len(espacios_git.cambios(rec_eg))
+                except (mejor_de_n.ErrorEspacio, OSError, subprocess.SubprocessError):
+                    pendientes = 0
+                if pendientes:
+                    raise ErrorPeticion(409, f"Su rama tiene {pendientes} cambio(s) sin commit. Haz el commit o "
+                                             "cierra el espacio antes de borrar la conversación.",
+                                        tipo="cambios_sin_commit")
             with candado:
                 carpeta_convs = carpeta_conversaciones()
                 try:
@@ -4245,6 +4457,11 @@ class Manejador(BaseHTTPRequestHandler):
                     raise ErrorPeticion(500, f"No pude borrarla: {e}")
                 conversaciones.pop(id_, None)
                 _eliminar_indice_conv(carpeta_convs, id_)
+            if espacio_de(id_):      # el worktree se quita; la rama se queda (puede tener trabajo sin subir)
+                try:
+                    cerrar_espacio_git(id_)
+                except ErrorPeticion:
+                    pass
             self._json({"ok": True})
         elif ruta == "/mover-conversacion":
             proyecto = " ".join(str(datos.get("proyecto") or "").split())[:80]   # sin saltos de línea
@@ -4362,6 +4579,18 @@ class Manejador(BaseHTTPRequestHandler):
                 self._json(r)
         elif ruta == "/mejor-de-n/descartar":
             self._json(descartar_mejor_de_n(datos.get("id")))
+        elif ruta == "/espacio-git":
+            with candado:
+                conv = self._conversacion(datos, crear=False)
+            if not conv:
+                raise ErrorPeticion(400, "Falta la conversación. Escribe un mensaje primero.")
+            self._json({"ok": True, "espacio": crear_espacio_git(conv, datos.get("proyecto"), datos.get("nombre"))})
+        elif ruta == "/espacio-git/commit":
+            self._json(commit_espacio_git(str(datos.get("conv", "")), datos.get("mensaje"), datos.get("huella")))
+        elif ruta == "/espacio-git/pr":
+            self._json(publicar_espacio_git(str(datos.get("conv", "")), datos.get("titulo"), datos.get("cuerpo")))
+        elif ruta == "/espacio-git/cerrar":
+            self._json(cerrar_espacio_git(str(datos.get("conv", "")), borrar_rama=datos.get("borrar_rama") is True))
         elif ruta == "/ronda/revertir/estado":
             with candado:
                 try:
@@ -4599,15 +4828,10 @@ class Manejador(BaseHTTPRequestHandler):
         solo_texto = [validas[i]["nombre"] for i in ias if i in IAS_SOLO_TEXTO]
         if solo_texto:
             raise ErrorPeticion(400, f"{', '.join(solo_texto)} no puede editar archivos: elige IAs que sí puedan.")
-        rel = datos.get("proyecto")
-        raiz = TRABAJO.resolve()
-        proyecto = (raiz / rel.strip()).resolve() if isinstance(rel, str) and rel.strip() and "\x00" not in rel else None
-        try:
-            partes = proyecto.relative_to(raiz).parts if proyecto else ()
-        except ValueError:
-            partes = ()
-        if not partes or any(x.startswith(".") for x in partes) or not proyecto.is_dir():
-            raise ErrorPeticion(400, "Elige una carpeta de proyecto que exista dentro de la carpeta de trabajo.")
+        proyecto = carpeta_proyecto(datos.get("proyecto"))
+        if espacio_de(conv["id"]):
+            raise ErrorPeticion(409, "Esta conversación trabaja en un espacio Git. Ciérralo o usa otro chat para "
+                                     "Mejor de N.")
         _exigir_sin_ronda_activa(conv["id"])
         ronda = Ronda(conv["id"], ias, "libre")
         with candado_rondas:

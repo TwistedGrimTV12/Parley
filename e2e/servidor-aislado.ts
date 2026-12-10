@@ -217,6 +217,7 @@ export const test = base.extend<{
         CHAT_IAS_SIN_AISLAMIENTO: "1",   // las IAs falsas viven en /tmp, que bwrap oculta
         CHAT_IAS_TRABAJO: carpetaTrabajo,
         CHAT_IAS_CONVERSACIONES: carpetaConversaciones,
+        CHAT_IAS_ESPACIOS: path.join(baseTmp, 'espacios'),   // worktrees de Espacios Git, nunca en el XDG real
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
