@@ -242,12 +242,58 @@ class TestInstantaneaUnidad(unittest.TestCase):
                          ("abcdef012345", "ok.txt\x00")):
             self.assertIsNone(documentos.ruta_version(self.trabajo, tok, rel), (tok, rel))
 
+    def test_concurrencia_creador_cierra_primero_no_contamina_otro_chat(self):
+        foto_a = documentos.Instantanea(self.trabajo)
+        foto_b = documentos.Instantanea(self.trabajo)
+        foto_b.registrar_herramienta("Bash", texto="ffmpeg -i Demo_Parley.mkv Demo_Parley.mp4", escritura=True, shell=True)
+        (self.trabajo / "Demo_Parley.mp4").write_bytes(b"mp4")
+
+        docs_b = foto_b.cerrar(texto_final="Listo Demo_Parley.mp4")
+        docs_a = foto_a.cerrar(texto_final="Hola")
+        self.assertEqual([d["ruta"] for d in docs_b], ["Demo_Parley.mp4"])
+        self.assertEqual(docs_a, [])
+        self.assertNotIn(self.trabajo.resolve(), documentos._ACTIVAS)
+
+    def test_concurrencia_espectador_cierra_primero_no_roba_archivo_de_otro_chat(self):
+        foto_a = documentos.Instantanea(self.trabajo)
+        foto_b = documentos.Instantanea(self.trabajo)
+        foto_b.registrar_herramienta("Bash", texto="ffmpeg -i Demo_Parley.mkv Demo_Parley.mp4", escritura=True, shell=True)
+        (self.trabajo / "Demo_Parley.mp4").write_bytes(b"mp4")
+
+        docs_a = foto_a.cerrar(texto_final="Respondido en chat")
+        docs_b = foto_b.cerrar(texto_final="Convertido Demo_Parley.mp4")
+        self.assertEqual(docs_a, [])
+        self.assertEqual([d["ruta"] for d in docs_b], ["Demo_Parley.mp4"])
+
+    def test_turno_solo_lectura_ignora_cambios_externos(self):
+        foto = documentos.Instantanea(self.trabajo)
+        foto.registrar_herramienta("read_file", escritura=False)
+        (self.trabajo / "externo.txt").write_text("ajeno\n", encoding="utf-8")
+
+        self.assertEqual(foto.cerrar(), [])
+
+    def test_turno_solo_edicion_directa_ignora_otro_archivo_concurrente(self):
+        (self.trabajo / "spec.md").write_text("v1\n", encoding="utf-8")
+        foto_a = documentos.Instantanea(self.trabajo)
+        foto_b = documentos.Instantanea(self.trabajo)
+
+        foto_a.registrar_herramienta("edit_file", ruta="spec.md", escritura=True)
+        _tocar_distinto(self.trabajo / "spec.md", "v2\n")
+        foto_b.registrar_herramienta("Bash", texto="ffmpeg -i in.mkv video.mp4", escritura=True, shell=True)
+        (self.trabajo / "video.mp4").write_bytes(b"mp4")
+
+        docs_a = foto_a.cerrar()
+        docs_b = foto_b.cerrar()
+        self.assertEqual([d["ruta"] for d in docs_a], ["spec.md"])
+        self.assertEqual([d["ruta"] for d in docs_b], ["video.mp4"])
+
 
 class TestDocumentosIntegracionServidor(Base):
     def setUp(self):
         super().setUp()
         self._claude_orig = servidor.CLAUDE
         self._agy_orig = servidor.AGY
+        self._codex_orig = servidor.CODEX
         shutil.rmtree(servidor.TRABAJO, ignore_errors=True)
         servidor.TRABAJO.mkdir(parents=True, exist_ok=True)
         servidor.ADJUNTOS = servidor.TRABAJO / "adjuntos"
@@ -255,6 +301,7 @@ class TestDocumentosIntegracionServidor(Base):
     def tearDown(self):
         servidor.CLAUDE = self._claude_orig
         servidor.AGY = self._agy_orig
+        servidor.CODEX = self._codex_orig
 
     def _ndjson(self, cuerpo):
         return [json.loads(l) for l in cuerpo.decode("utf-8").splitlines() if l.strip()]
@@ -528,6 +575,48 @@ class TestDocumentosIntegracionServidor(Base):
         for mala in ("../", "/etc", ".git", "node_modules", "link-dir", "readme.md", "no-existe"):
             st_m, _, _ = self.pedir("GET", "/documentos/arbol?" + urlencode({"ruta": mala}), cabeceras=h)
             self.assertEqual(st_m, 404, mala)
+
+    def test_turnos_concurrentes_en_servidor_no_mezclan_documentos(self):
+        h = self.propias()
+        servidor.guardar_config({**servidor.leer_config(), "recursos": "sin_limites"})
+        marca = TMP / "codex-listo-concurrente"
+        marca.unlink(missing_ok=True)
+
+        servidor.CODEX = programa_falso_py(
+            "codex-concurrente",
+            "import sys, time, json\nfrom pathlib import Path\n"
+            "sys.stdin.read()\n"
+            "time.sleep(0.05)\n"
+            "Path('Demo_Parley.mp4').write_bytes(b'mp4')\n"
+            f"Path({str(marca)!r}).write_text('ok', encoding='utf-8')\n"
+            "print(json.dumps({'type': 'item.completed', 'item': {'id': 'c1', 'type': 'command_execution', 'command': 'ffmpeg -i Demo_Parley.mkv Demo_Parley.mp4'}}), flush=True)\n"
+            "print(json.dumps({'type': 'item.completed', 'item': {'id': 'm1', 'type': 'agent_message', 'text': 'Convertido Demo_Parley.mp4'}}), flush=True)\n",
+        )
+        servidor.AGY = programa_falso_py(
+            "agy-concurrente",
+            "import sys, time, json\nfrom pathlib import Path\n"
+            "sys.stdin.readline()\n"
+            "print(json.dumps({'event': 'step_update', 'step_update': {'step_type': 'tool', 'step_index': 0, 'tool_name': 'read_file', 'tool_info': {'parameters': {'Path': 'notas.txt'}}}}), flush=True)\n"
+            f"t0 = time.monotonic()\nwhile not Path({str(marca)!r}).exists() and time.monotonic() - t0 < 5:\n    time.sleep(0.02)\n"
+            "time.sleep(0.05)\n"
+            "print(json.dumps({'event': 'step_update', 'step_update': {'step_type': 'agent_response', 'text_delta': 'Respuesta Gemini'}}), flush=True)\n"
+            "print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS'}}), flush=True)\n",
+        )
+
+        conv_gemini = self.nueva(h, "chat gemini")
+        conv_codex = self.nueva(h, "chat codex")
+        self.assertEqual(self.pedir("POST", "/ronda", {"ias": ["gemini"], "conv": conv_gemini}, h)[0], 200)
+        self.assertEqual(self.pedir("POST", "/ronda", {"ias": ["codex"], "conv": conv_codex}, h)[0], 200)
+
+        st_g, ev_g, _ = self.pedir("GET", f"/ronda/eventos?conv={conv_gemini}&desde=0", cabeceras=h)
+        st_c, ev_c, _ = self.pedir("GET", f"/ronda/eventos?conv={conv_codex}&desde=0", cabeceras=h)
+        self.assertEqual(st_g, 200)
+        self.assertEqual(st_c, 200)
+
+        fin_g = [e for e in self._ndjson(ev_g) if e["t"] == "fin"][0]
+        fin_c = [e for e in self._ndjson(ev_c) if e["t"] == "fin"][0]
+        self.assertEqual(fin_g["documentos"], [])
+        self.assertEqual([d["ruta"] for d in fin_c["documentos"]], ["Demo_Parley.mp4"])
 
 
 if __name__ == "__main__":
