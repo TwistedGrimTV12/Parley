@@ -249,11 +249,13 @@
   document.addEventListener("parley:config", e => {
     if (!e.detail || !("skills_carpetas" in e.detail)) return;
     const mapa = e.detail.skills_carpetas;
-    carpetas = (mapa && typeof mapa === "object" && !Array.isArray(mapa)) ? clonar(mapa) : {};
+    const nuevo = (mapa && typeof mapa === "object" && !Array.isArray(mapa)) ? clonar(mapa) : {};
+    if (JSON.stringify(nuevo) === JSON.stringify(carpetas)) return;
+    carpetas = nuevo;
     editando = null;
     dibujar();
   });
 
-  document.addEventListener("parley:skills", () => dibujar());
+  document.addEventListener("parley:skills", () => poblarOpciones());
   dibujar();
 })();
