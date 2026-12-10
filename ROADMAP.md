@@ -27,24 +27,25 @@ Al pasar el cursor sobre una celda de una tabla generada por una IA, la tabla pa
 
 ## Esfuerzo medio
 
-### Skills fijas activables o desactivables — M
+### Skills fijas activables o desactivables — M (hecho)
 Poder dejar una skill activada para que se aplique en todos los prompts, y apagarla cuando se quiera.
-- Hoy `skills_en()` en `servidor.py` solo detecta `/skill` dentro del último mensaje.
-- Por decidir: si la lista de skills activas es global o por conversación, y cómo se inyecta junto al prompt.
+- Hecho en la UI clásica (`skills-fijas.js`, `skills-carpetas.js`), con arreglos de carreras en los PR #29 y #31.
+- Pendiente: comprobar que el test de `skills-fijas.js` discrimina de verdad (ver debilidades conocidas del PR #31).
 
-### Selector de modelos y de quién responde — M
+### Selector de modelos y de quién responde — M (hecho en la UI clásica)
 Mejorar visualmente el cambio de modelo de cada IA y la elección de qué IA responde. Hoy son `<select>` y botones simples.
-- Por decidir: hacerlo directamente en Angular para no construirlo dos veces.
+- Hecho en la UI clásica con `quien-chips.js` (rediseño, PR #27).
+- Pendiente: llevarlo a Angular si la migración sigue adelante.
 
-### Cambio de idioma — M
-- Angular ya tiene una base en `web/src/app/i18n/es.ts`; la UI clásica tiene los textos en español dentro del código.
-- Por decidir: si el cambio cubre solo Angular o también la UI clásica, y si afecta al idioma en que responden las IAs o solo a la interfaz.
+### Cambio de idioma — M (hecho en la UI clásica)
+- La UI clásica usa `i18n.js`; Angular tiene su base en `web/src/app/i18n/es.ts`.
+- Pendiente: traducir el panel de documentos (`panel-documentos.js`) y decidir si el cambio afecta al idioma en que responden las IAs o solo a la interfaz.
 
 ## Funciones grandes
 
-### Micrófono con selector de dispositivo — L
+### Micrófono con selector de dispositivo — L (hecho en la UI clásica)
 Dictar mensajes y elegir qué micrófono se usa.
-- No hay soporte de audio hoy.
+- Hecho: `microfono.js` ya existe en la UI clásica. Hay un fallo intermitente conocido en `e2e/microfono-y-skills-carpetas`.
 - La Web Speech API suele fallar en Linux con Chromium o Brave y no siempre respeta el dispositivo elegido. La opción más fiable es `navigator.mediaDevices.enumerateDevices()` + `getUserMedia` con `deviceId`, más transcripción local (por ejemplo `faster-whisper` o `whisper.cpp`).
 - Por decidir: qué motor de transcripción usar y si se acepta esa dependencia.
 

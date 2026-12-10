@@ -2,6 +2,25 @@
 
 Todos los cambios relevantes de Parley se anotan aquí, agrupados por bloque. Formato inspirado en *Keep a Changelog*. Cada bloque se sube como una rama y un PR; se fusiona cuando Gemini lo aprueba.
 
+## Sin publicar (próxima versión)
+
+Cambios ya fusionados en `main` desde la 0.2.5. `VERSION` sigue en 0.2.5 hasta preparar el release.
+
+**Cambiado**
+- Rediseño de la interfaz, PWA y filtrado de MCP ([PR #27](https://github.com/TwistedGrimTV12/Parley/pull/27)).
+- Accesibilidad de imágenes y sección «Acerca de / Legal» ([PR #26](https://github.com/TwistedGrimTV12/Parley/pull/26)).
+
+**Corregido**
+- Ayuda de MCP y fallo intermitente en `mcp.spec.ts` ([PR #28](https://github.com/TwistedGrimTV12/Parley/pull/28)).
+- Contador, carreras y errores en skills fijas y panel de documentos ([PR #29](https://github.com/TwistedGrimTV12/Parley/pull/29)).
+- Errores HTTP, carreras al cambiar de chat y atajos en `app.js` ([PR #30](https://github.com/TwistedGrimTV12/Parley/pull/30)).
+- Carreras pendientes de cambio de chat, reintentar y cola de skills ([PR #31](https://github.com/TwistedGrimTV12/Parley/pull/31)).
+- `enviar()` ya no invalida el chat, y los `POST /config` van en cola para que un `/estado` lento no pise la configuración ([PR #32](https://github.com/TwistedGrimTV12/Parley/pull/32)).
+
+**Limitaciones conocidas**
+- Si otra ventana cambia la configuración mientras carga `/estado`, la carga inicial puede aplicar datos viejos.
+- El test de la cola de guardados depende de un margen de 1 s; si falla, no detecta la regresión, pero no da falsos rojos.
+
 ## 0.2.5
 
 **Cambiado**
