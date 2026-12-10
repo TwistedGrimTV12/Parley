@@ -16,6 +16,7 @@ Cambios ya fusionados en `main` desde la 0.2.5. `VERSION` sigue en 0.2.5 hasta p
 - Errores HTTP, carreras al cambiar de chat y atajos en `app.js` ([PR #30](https://github.com/TwistedGrimTV12/Parley/pull/30)).
 - Carreras pendientes de cambio de chat, reintentar y cola de skills ([PR #31](https://github.com/TwistedGrimTV12/Parley/pull/31)).
 - `enviar()` ya no invalida el chat, y los `POST /config` van en cola para que un `/estado` lento no pise la configuración ([PR #32](https://github.com/TwistedGrimTV12/Parley/pull/32)).
+- Al renombrar una carpeta de skills, se conserva el texto si termina de cargar la lista de skills o vuelve a llegar la misma configuración.
 
 **Limitaciones conocidas**
 - Si otra ventana cambia la configuración mientras carga `/estado`, la carga inicial puede aplicar datos viejos.
