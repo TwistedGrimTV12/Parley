@@ -16,6 +16,7 @@ Novedades:
 """
 
 import base64
+import contextvars
 import hashlib
 from contextlib import nullcontext
 from datetime import datetime
@@ -46,6 +47,9 @@ import procesos  # noqa: E402
 import recursos  # noqa: E402
 import actualizador  # noqa: E402
 import aislamiento  # noqa: E402
+import registro_ias  # noqa: E402
+import control_gasto  # noqa: E402
+import mejor_de_n  # noqa: E402
 import instalador_ias  # noqa: E402
 
 PUERTO = int(os.environ.get("CHAT_IAS_PUERTO", "8765"))
@@ -90,6 +94,15 @@ def carpeta_estado():
 
 
 ESTADO = carpeta_estado()
+_CUPOS = {}
+_candado_cupos = threading.Lock()
+
+
+def cupo_pago():
+    """Cupo de llamadas de pago (control_gasto.Cupo) guardado en <estado>/cupo.json, uno por carpeta de estado."""
+    ruta = ESTADO / "cupo.json"
+    with _candado_cupos:
+        return _CUPOS.setdefault(str(ruta), control_gasto.Cupo(ruta))
 
 
 def _escribir_privado(ruta, texto, exclusivo=False):
@@ -245,6 +258,8 @@ CONFIG_INICIAL = {
     "skills_carpetas": {},       # carpetas virtuales {nombre_carpeta: [skill1, skill2]} para organizar el menú /
     "idioma_ias": "",            # "" = responden en el idioma en que les escribes; "en" = piden responder en inglés
     "mcp_permitidos": [],        # nombres de servidores MCP que Claude/Gemini pueden usar (vacío = ninguno). Se guarda en config.json; el aviso de Ajustes explica que la IA puede ver sus credenciales
+    "ias_personalizadas": [],    # IAs que añade el usuario (cualquier CLI). Solo se cambian por /ias/* (ver registro_ias.py)
+    "ias_inactivas": [],         # ids que no aparecen en «Quién responde» (integradas o personalizadas)
     "consentimiento_terceros": False,   # True = aceptas enviar el texto de la conversación a proveedores externos (OpenRouter/Google vía OmniRoute). Permiso POR SESIÓN: no se guarda en config.json (ver CLAVES_PERMISOS)
 }
 MAX_SKILLS_FIJAS = 8             # más haría el prompt largo y las skills se pisarían entre sí
@@ -261,6 +276,7 @@ CLAVES_PERMISOS = frozenset(("claude_puede_editar", "gemini_puede_editar",
                             "codex_puede_editar", "acceso_pc", "sin_permisos",
                             "windows_permitir_shell", "consentimiento_terceros"))
 PERMISOS_SESION = {k: CONFIG_INICIAL[k] for k in CLAVES_PERMISOS}
+CLAVES_REGISTRO = frozenset(("ias_personalizadas", "ias_inactivas"))
 
 # Uso acumulado + límites que informa Claude Code (no existen para agy ni codex). Se guarda en uso.json para
 # sobrevivir a los reinicios. "tope" de Gemini es solo la referencia de la barra (editable a mano en uso.json).
@@ -438,6 +454,15 @@ en_marcha = {}               # id -> {"proc": Popen | None, "detenido": bool}
 candado_proc = threading.Lock()
 rondas = {}                  # id -> Ronda (la última de cada conversación)
 candado_rondas = threading.Lock()
+# Mejor de N: carpeta de trabajo del turno en curso (el espacio aislado de esa IA). Es por hilo, así que
+# las demás conversaciones siguen trabajando en TRABAJO.
+_TRABAJO_TURNO = contextvars.ContextVar("trabajo_turno", default=None)
+mejores = {}                 # id -> {"conv", "proyecto", "espacios": {ia: Espacio}, "mensajes": {ia: índice}}
+candado_mejores = threading.Lock()
+
+
+def trabajo_turno():
+    return _TRABAJO_TURNO.get() or TRABAJO
 RE_ID_CONVERSACION = re.compile(r"^\d{10,15}$")
 _candado_indice = threading.Lock()
 _candado_actualizar = threading.Lock()
@@ -610,12 +635,12 @@ def contexto_para_llevar(conv, ia=""):
     lineas = [f"[{m['autor']}]: {m['texto'].strip()}" for m in conv["mensajes"]]
     reciente = recortar_historial(lineas, MAX_TRAMO_LLEVADO)
     recortado = len("\n\n".join(lineas)) > MAX_TRAMO_LLEVADO
-    nombres_ia = {"claude": "Claude", "gemini": "Gemini", "codex": "Codex",
-                  "deepseek": "OpenRouter", "aistudio": "Gemini AI Studio"}
+    nombres_ia = {**{k: v for k, v in NOMBRES_IA.items()}, "deepseek": "OpenRouter",
+                  **{d["id"]: d["nombre"] for d in registro_ias.todas(leer_config()) if not d["integrada"]}}
     destino = (" con todas las IAs activas" if ia == "todos" else
                f" con {nombres_ia[ia]}" if ia in nombres_ia else "")
     intro = f"Continúo{destino} una conversación que empecé en otro chat de Parley."
-    if ia in ("deepseek", "aistudio"):   # solo texto: no pueden abrir el .md
+    if sin_herramientas(ia):   # solo texto: no pueden abrir el .md
         if recortado:
             intro += " Abajo va solo el tramo más reciente."
     else:                                # con «todos» también llega a IAs que sí abren archivos
@@ -695,6 +720,23 @@ def respondiendo():
         return [id_ for id_, t in turnos.items() if t.locked()]
 
 
+def tareas_en_marcha():
+    """Para /tareas: qué IA responde en cada conversación, desde cuándo y si lleva rato sin señales."""
+    ahora = time.monotonic()
+    with candado_proc:
+        vivas = [(id_, dict(m)) for id_, m in en_marcha.items()]
+    titulos = {c.get("id"): c.get("titulo") for c in listar_conversaciones()} if vivas else {}
+    res = []
+    for id_, m in vivas:
+        ia = m.get("ia")
+        vigia = m.get("vigia")
+        res.append({"conv": id_, "titulo": titulos.get(id_) or "", "ia": ia, "nombre": nombre_ia(ia) or ia,
+                    "segundos": round(ahora - m.get("t_inicio", ahora), 1),
+                    "silencio_s": int(ahora - vigia.ultima) if vigia else 0,
+                    "lanzada": m.get("proc") is not None, "detenida": bool(m.get("detenido"))})
+    return res
+
+
 def parar(id_):
     """Corta a la IA que responde en esa conversación (y a los comandos que haya lanzado). Devuelve si había una."""
     ronda = ronda_de(id_)
@@ -732,16 +774,19 @@ def pid_grupo_seguro(proc):
     return pid
 
 
+ESPERA_DETENER = 0.8   # segundos entre SIGTERM y SIGKILL: ⏹ tiene que cortar en menos de 2 s
+
+
 def matar(proc):
     """Termina el árbol entero del proceso en Windows (Job Object / taskkill) y POSIX (grupo de procesos)."""
     if proc is None:
         return
     if procesos.es_windows():
-        procesos.matar_arbol(proc, espera=2.0, bloqueante=False, es_windows=True)
+        procesos.matar_arbol(proc, espera=ESPERA_DETENER, bloqueante=False, es_windows=True)
         return
     if pid_grupo_seguro(proc) is None:
         return
-    procesos.matar_arbol(proc, espera=2.0, bloqueante=False, es_windows=False)
+    procesos.matar_arbol(proc, espera=ESPERA_DETENER, bloqueante=False, es_windows=False)
 
 
 def parar_todas_las_ias():
@@ -968,6 +1013,8 @@ def validar_config(nueva):
     for clave, valor in nueva.items():
         if clave not in CONFIG_INICIAL:
             continue
+        if clave in CLAVES_REGISTRO:     # se ignoran aquí (la interfaz manda la config entera): solo cambian por /ias/*
+            continue
         if clave == "skills_fijas":
             if (not isinstance(valor, list) or not all(isinstance(x, str) for x in valor)
                     or len(set(valor)) != len(valor)):
@@ -1040,7 +1087,7 @@ def guardar_config(nueva):
     with candado:
         config = leer_config()
         for clave in CONFIG_INICIAL:
-            if clave in nueva:
+            if clave in nueva and clave not in CLAVES_REGISTRO:
                 config[clave] = nueva[clave]
         persistente = {k: v for k, v in config.items() if k not in CLAVES_PERMISOS}
         _escribir_privado_atomico(ARCHIVO_CONFIG, json.dumps(persistente, indent=2, ensure_ascii=False))
@@ -1115,7 +1162,7 @@ def roles_de_modo(modo, ias):
         if len(ias) < 2:
             return [None] * len(ias)
         roles = ["revisor"] * len(ias)
-        if ias[0] not in IAS_SOLO_TEXTO:
+        if not sin_herramientas(ias[0]):
             roles[0] = "ejecutor"
         else:
             roles[0] = "consejero"
@@ -1203,9 +1250,10 @@ def pauta_subagentes_claude(quien, config, rol=None):
 def armar_prompt(quien, config, mensajes, proyecto=None, rol=None, equipo=None, continuacion=None):
     """`equipo`: participantes de esta ronda, incluso uno solo, en orden de intervención.
     Sin selección explícita se conserva el contexto general del chat."""
-    solo_texto = quien in SOLO_TEXTO     # sin herramientas: no ve archivos, ni skills, ni imágenes
+    propias = [d["nombre"] for d in registro_ias.todas(config) if d["tipo"] == "personalizada" and d["activa"]]
+    solo_texto = quien in SOLO_TEXTO or quien in propias     # sin herramientas: no ve archivos, ni skills, ni imágenes
     # DeepSeek entra en la conversación solo si hay clave: sin ella, las otras IAs no deben esperar su respuesta.
-    participantes = ["Claude", "Gemini", "Codex", NOMBRE_OPENROUTER, NOMBRE_AISTUDIO]   # los dos últimos van por OmniRoute
+    participantes = ["Claude", "Gemini", "Codex", NOMBRE_OPENROUTER, NOMBRE_AISTUDIO, *propias]   # OpenRouter y AI Studio van por OmniRoute
     if equipo:
         participantes = list(dict.fromkeys(x for x in equipo if x in participantes))
         if quien not in participantes:
@@ -1216,7 +1264,8 @@ def armar_prompt(quien, config, mensajes, proyecto=None, rol=None, equipo=None, 
              if len(participantes) > 1 else participantes[0])
     nota_equipo = ""
     if equipo:
-        fuera = [x for x in ["Claude", "Gemini", "Codex", NOMBRE_OPENROUTER, NOMBRE_AISTUDIO] if x not in participantes]
+        fuera = [x for x in ["Claude", "Gemini", "Codex", NOMBRE_OPENROUTER, NOMBRE_AISTUDIO, *propias]
+                 if x not in participantes]
         nota_equipo = (f"El usuario eligió para esta ronda a: {', '.join(participantes)}."
                        + (f" {', '.join(fuera)} no interviene{'n' if len(fuera) > 1 else ''} ahora: no esperes su respuesta "
                           f"ni le asignes trabajo." if fuera else "") + "\n")
@@ -1290,7 +1339,12 @@ def armar_prompt(quien, config, mensajes, proyecto=None, rol=None, equipo=None, 
             + (f"Esta conversación es del proyecto «{proyecto}».\n" if proyecto else ""))
     else:
         pauta = recursos.pauta_para_ia(config.get("recursos"), recursos.memoria_disponible_mb())
-        entorno = (f"Trabajan en la carpeta {TRABAJO}: puedes leer, crear y editar archivos ahí.\n"
+        espacio = _TRABAJO_TURNO.get()
+        entorno = ((f"MEJOR DE N: varias IAs hacen esta misma tarea por separado y el usuario elegirá una propuesta. "
+                    f"Trabaja solo en tu copia aislada del proyecto, {espacio}: puedes leer, crear y editar archivos ahí. "
+                    f"No crees, edites ni borres nada fuera de ella.\n")
+                   if espacio else f"Trabajan en la carpeta {TRABAJO}: puedes leer, crear y editar archivos ahí.\n")
+        entorno = (entorno +
                    f"{acceso}{contexto_proyecto(proyecto)}{skills}{pauta_subagentes_claude(quien, config, rol)}{pauta}")
     if not solo_texto:   # el mensaje de ↪ puede salir del historial recortado: la ruta del archivo no
         for m in mensajes:
@@ -1301,7 +1355,8 @@ def armar_prompt(quien, config, mensajes, proyecto=None, rol=None, equipo=None, 
                 break
     if config.get("idioma_ias") == "en":
         entorno += "Idioma: el usuario prefiere English. Responde en inglés, salvo que te pida expresamente otro idioma.\n"
-    de_texto = [x + (" (modelo variable)" if x == NOMBRE_OPENROUTER else "") for x in otros if x in SOLO_TEXTO]
+    de_texto = [x + (" (modelo variable)" if x == NOMBRE_OPENROUTER else "") for x in otros
+                if x in SOLO_TEXTO or x in propias]
     if len(de_texto) == 1:
         nota_deepseek = (f"- {de_texto[0]} es un colega de solo texto: opina, razona y revisa, pero no tiene herramientas ni "
                          "puede leer o editar archivos. Si necesita ver algo, pégaselo en tu mensaje; los cambios en "
@@ -1376,7 +1431,7 @@ def entorno_ias(config=None):
     la configuración global de claude-mem no se toca."""
     entorno = aislamiento.limpiar_entorno(os.environ)   # sin el secreto de acceso ni otras variables internas
     propias = ajustes_claude_mem()
-    nuestra = f"{TRABAJO}/**"
+    nuestra = f"{trabajo_turno()}/**"
     entorno["CLAUDE_MEM_EXCLUDED_PROJECTS"] = f"{propias},{nuestra}" if propias.strip() else nuestra
     entorno.update(recursos.entorno_hilos((config or leer_config()).get("recursos")))   # tope de hilos según el perfil
     return entorno
@@ -1476,8 +1531,10 @@ def aislar(comando, ia, config, solo_lectura, mcp_config=None):
     # no el resto de ~/.claude (credenciales, historial, datos de plugins).
     skills = [Path(s["ruta"]).parent for s in INFO_SKILLS] if ia in ("gemini", "codex") else []
     return aislamiento.envolver_comando(
-        comando, ia=ia, trabajo=TRABAJO, carpeta_programa=CARPETA, solo_lectura=solo_lectura,
-        acceso_pc=bool(config.get("acceso_pc")), pc_solo_lectura=False, home=HOME, lectura_extra=skills,
+        comando, ia=ia, trabajo=trabajo_turno(), carpeta_programa=CARPETA, solo_lectura=solo_lectura,
+        # en un espacio de Mejor de N nunca se monta $HOME en escritura: anularía el aislamiento entre copias
+        acceso_pc=bool(config.get("acceso_pc")) and not _TRABAJO_TURNO.get(), pc_solo_lectura=False, home=HOME,
+        lectura_extra=skills + ([ADJUNTOS] if _TRABAJO_TURNO.get() and ADJUNTOS.is_dir() else []),
         mcp_config=mcp_config)
 
 
@@ -1503,7 +1560,7 @@ def correr(comando, entrada, enviar, interpretar_linea, avisos=None, marcha=None
             proc = subprocess.Popen(
                 comando, stdin=subprocess.PIPE if entrada is not None else subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=errores, text=True, encoding="utf-8",
-                errors="replace", cwd=TRABAJO, bufsize=1, env=entorno_ias(config),
+                errors="replace", cwd=trabajo_turno(), bufsize=1, env=entorno_ias(config),
                 **extra_popen,   # grupo propio en POSIX; Job Object + CREATE_NO_WINDOW en Windows
             )
         except OSError as e:
@@ -1521,6 +1578,12 @@ def correr(comando, entrada, enviar, interpretar_linea, avisos=None, marcha=None
             matar(proc)
         vigilante = threading.Timer(TIEMPO_MAXIMO, cortar_por_tiempo)
         vigilante.start()
+        vigia = None
+        if callable(marcha.get("al_silencio")):
+            def tam_errores():
+                return os.fstat(errores.fileno()).st_size
+            vigia = control_gasto.VigiaSilencio(marcha["al_silencio"], otra_actividad=tam_errores).empezar()
+            marcha["vigia"] = vigia
         try:
             if entrada is not None:
                 proc.stdin.write(entrada)
@@ -1529,6 +1592,8 @@ def correr(comando, entrada, enviar, interpretar_linea, avisos=None, marcha=None
             marcha["lineas_salida"] = 0
             for linea in proc.stdout:
                 t_linea = time.monotonic()
+                if vigia:
+                    vigia.actividad()
                 if "t_primera_linea" not in marcha:
                     marcha["t_primera_linea"] = t_linea
                 try:
@@ -1542,6 +1607,9 @@ def correr(comando, entrada, enviar, interpretar_linea, avisos=None, marcha=None
             proc.wait()
         finally:
             vigilante.cancel()
+            if vigia:
+                vigia.parar()
+                marcha.pop("vigia", None)
             marcha["codigo_salida"] = proc.returncode
             procesos._cerrar_job_windows(proc)
             for tubo in (proc.stdin, proc.stdout):   # el servidor vive horas: no dejar descriptores abiertos
@@ -1670,6 +1738,10 @@ def capacidades(ia, config, diag=None):
     if ia in ("deepseek", "aistudio"):
         return {"lee": False, "edita": False, "ejecuta": False, "aislado": True,
                 "motivo": "Solo texto: no tiene herramientas, no toca archivos ni ejecuta nada."}
+    if es_personalizada(ia):
+        return {"lee": False, "edita": False, "ejecuta": False, "aislado": False, "segun_programa": True,
+                "motivo": "Programa tuyo: Parley no le da herramientas, pero corre con tus permisos en la carpeta "
+                          "de trabajo y sin el aislamiento de Parley. Lo que haga depende de ese programa."}
     if ia == "claude":
         edita = sin or bool(config.get("claude_puede_editar"))
         ejecuta = sin and not bloqueada
@@ -2023,7 +2095,7 @@ def responder_codex(config, enviar, mensajes, marcha=None, proyecto=None, rol=No
         CODEX, "exec", "--json", "--ephemeral", "--skip-git-repo-check",
         "--ignore-user-config", "--ignore-rules",
         "--disable", "hooks", "--disable", "plugins", "--disable", "apps",
-        "-C", str(TRABAJO),
+        "-C", str(trabajo_turno()),
     ]
     if config.get("codex_modelo"):
         comando += ["-m", config["codex_modelo"]]
@@ -2735,6 +2807,8 @@ def _pedir_modelos_codex():
 
 def modelos(ia, refrescar=False):
     """Lista de modelos de una IA, consultada al cliente real (con caché corta)."""
+    if ia not in _modelos:          # IA personalizada: el modelo va dentro de su comando
+        return []
     hora, lista = _modelos[ia]
     if lista and not refrescar and time.time() - hora < CACHE_MODELOS:
         return lista
@@ -2764,10 +2838,209 @@ def todos_los_modelos(refrescar=False):
     return res
 
 
-IAS_VALIDAS = ("claude", "gemini", "codex", "deepseek", "aistudio")
-NOMBRES_IA = {"claude": "Claude", "gemini": "Gemini", "codex": "Codex",
-              "deepseek": NOMBRE_OPENROUTER, "aistudio": NOMBRE_AISTUDIO}
-IAS_SOLO_TEXTO = ("deepseek", "aistudio")
+IAS_VALIDAS = registro_ias.IDS_INTEGRADAS          # solo las integradas; las de ahora: ias_validas()
+NOMBRES_IA = {d["id"]: d["nombre"] for d in registro_ias.INTEGRADAS}
+IAS_SOLO_TEXTO = ("deepseek", "aistudio")          # por OmniRoute: HTTP ligero y piden consentimiento_terceros
+MAX_IAS_RONDA = 10                                 # las rondas son en serie: una IA a la vez
+
+
+def ias_registradas(config=None):
+    """{id: definición} de todas las IAs (registro_ias.py es la única fuente de verdad)."""
+    return registro_ias.por_id(config if config is not None else leer_config())
+
+
+def ias_validas(config=None):
+    return tuple(ias_registradas(config))
+
+
+def nombre_ia(ia, config=None):
+    d = ias_registradas(config).get(ia)
+    return d["nombre"] if d else None
+
+
+def nombres_conocidos(config=None):
+    """Nombres de autor que pueden aparecer en un historial: los de ahora y los de las integradas."""
+    return set(NOMBRES_IA.values()) | {d["nombre"] for d in ias_registradas(config).values()}
+
+
+def es_personalizada(ia):
+    return isinstance(ia, str) and ia.startswith("p-") and ia not in registro_ias.IDS_INTEGRADAS
+
+
+def sin_herramientas(ia):
+    """No puede tocar archivos por encargo de Parley (nunca es «ejecutor»)."""
+    return ia in IAS_SOLO_TEXTO or es_personalizada(ia)
+
+
+def ruta_ejecutable(primero):
+    """Ruta absoluta del programa, o None. Nunca uno de la carpeta de trabajo: ahí escriben las IAs y podrían
+    dejar un ejecutable con el mismo nombre (en Windows la búsqueda puede empezar por la carpeta actual)."""
+    ruta = shutil.which(primero)
+    if not ruta and os.path.isabs(primero) and os.path.isfile(primero) and os.access(primero, os.X_OK):
+        ruta = primero
+    if not ruta:
+        return None
+    ruta = os.path.realpath(ruta)
+    try:
+        Path(ruta).relative_to(Path(TRABAJO).resolve())
+        return None
+    except ValueError:
+        return ruta
+
+
+def argv_personalizado(d, prompt):
+    """(argv con el programa ya resuelto a ruta absoluta, stdin). Lanza registro_ias.ErrorRegistro."""
+    argv, entrada = registro_ias.construir_argv(d, prompt)
+    ruta = ruta_ejecutable(argv[0])
+    if not ruta:
+        raise registro_ias.ErrorRegistro(f"No encuentro «{argv[0]}». Revisa que funcione en una terminal.")
+    return [ruta, *argv[1:]], entrada
+
+
+def ejecutable_disponible(comando):
+    """¿Existe el programa de un comando personalizado? Sin lanzarlo."""
+    try:
+        primero = registro_ias.partir_comando(comando, "stdin" if registro_ias.MARCADOR not in comando
+                                              else "argumento")[0]
+    except registro_ias.ErrorRegistro:
+        return False
+    return ruta_ejecutable(primero) is not None
+
+
+def _secretos_parley():
+    return tuple(s for s in (SECRETO_ACCESO, CLAVE, cookie_de_sesion()[1], leer_clave_deepseek()) if s and len(s) >= 8)
+
+
+def ias_para_interfaz(config):
+    """La lista del contrato (docs/registro-ias.md) con «disponible»: si su programa o servicio responde."""
+    vivo = omniroute_vivo()
+    hay = {"claude": bool(CLAUDE), "gemini": bool(AGY), "codex": bool(CODEX), "deepseek": vivo,
+           "aistudio": vivo and aistudio_conectado()}
+    return [{**d, "disponible": hay[d["id"]] if d["integrada"] else ejecutable_disponible(d["comando"])}
+            for d in registro_ias.todas(config)]
+
+
+PROMPT_PRUEBA = "Esto es una prueba de Parley. Responde solo: OK"
+TIEMPO_PRUEBA = 45
+
+
+def _guardar_registro(cambios):
+    """Escribe ias_personalizadas / ias_inactivas (ya validadas). /config no puede: ver CLAVES_REGISTRO."""
+    with candado:
+        config = leer_config()
+        config.update(cambios)
+        persistente = {k: v for k, v in config.items() if k not in CLAVES_PERMISOS}
+        _escribir_privado_atomico(ARCHIVO_CONFIG, json.dumps(persistente, indent=2, ensure_ascii=False))
+    return ias_para_interfaz(config)
+
+
+def probar_comando(comando, entrada):
+    """Lanza el comando una vez con un mensaje de prueba (sin shell, con límite de tiempo) y dice qué contestó."""
+    try:
+        argv, stdin = argv_personalizado({"comando": comando, "entrada": entrada}, PROMPT_PRUEBA)
+        argv = procesos.resolver_comando_seguro(argv)
+    except (registro_ias.ErrorRegistro, procesos.ErrorComandoInseguro) as e:
+        return {"ok": False, "error": str(e)}
+    _carpeta_privada(TRABAJO)
+    config = leer_config()
+    try:
+        proc = subprocess.Popen(argv, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                                errors="replace", cwd=TRABAJO, env=entorno_ias(config),
+                                **procesos.kwargs_subproceso())
+    except (OSError, ValueError) as e:
+        return {"ok": False, "error": f"No pude abrir el programa: {e}"}
+    procesos.vincular_job_windows(proc)
+    try:
+        salida, errores = proc.communicate(stdin, timeout=TIEMPO_PRUEBA)
+    except subprocess.TimeoutExpired:
+        procesos.matar_arbol(proc, bloqueante=True)
+        return {"ok": False, "error": f"No contestó en {TIEMPO_PRUEBA} segundos."}
+    finally:
+        procesos._cerrar_job_windows(proc)
+    secretos = _secretos_parley()
+    salida = redactar_secretos((salida or "").strip(), secretos)
+    errores = redactar_secretos(errores or "", secretos)
+    if proc.returncode != 0:
+        return {"ok": False, "error": ((errores or "").strip()[-400:] or f"terminó con código {proc.returncode}"),
+                "salida": salida[:400]}
+    if not salida:
+        return {"ok": False, "error": "El programa terminó sin escribir nada."}
+    return {"ok": True, "salida": salida[:400]}
+
+
+def gestionar_ias(ruta, datos):
+    """POST /ias/agregar | /ias/editar | /ias/activar | /ias/quitar | /ias/probar (contrato: docs/registro-ias.md)."""
+    if not isinstance(datos, dict):
+        raise ErrorPeticion(400, "Se esperaba un objeto JSON.")
+    config = leer_config()
+    propias = registro_ias.personalizadas_validas(config.get("ias_personalizadas"))
+    inactivas = [i for i in (config.get("ias_inactivas") or []) if isinstance(i, str)]
+    ia = datos.get("id")
+    try:
+        if ruta == "/ias/probar":
+            return probar_comando(datos.get("comando"), datos.get("entrada", "argumento"))
+        if ruta == "/ias/agregar":
+            nueva = registro_ias.normalizar_personalizada(datos, propias)
+            lista = _guardar_registro({"ias_personalizadas": [*propias, nueva]})
+            return {"ok": True, "ia": next(d for d in lista if d["id"] == nueva["id"]), "ias": lista}
+        if ruta == "/ias/editar":
+            actual = next((p for p in propias if p["id"] == ia), None)
+            if not actual:
+                raise ErrorPeticion(404 if es_personalizada(ia) else 400,
+                                    "Solo se pueden editar las IAs que añadiste tú." if not es_personalizada(ia)
+                                    else "Esa IA ya no existe.")
+            editada = registro_ias.normalizar_personalizada({**actual, **{k: v for k, v in datos.items() if k != "id"}},
+                                                           propias, id_editado=ia)
+            return {"ok": True, "ias": _guardar_registro(
+                {"ias_personalizadas": [editada if p["id"] == ia else p for p in propias]})}
+        if ruta == "/ias/activar":
+            if ia not in ias_validas(config) or not isinstance(datos.get("activa"), bool):
+                raise ErrorPeticion(400, "Hace falta «id» de una IA y «activa» (true o false).")
+            resto = [i for i in inactivas if i != ia]
+            return {"ok": True, "ias": _guardar_registro(
+                {"ias_inactivas": resto if datos["activa"] else [*resto, ia]})}
+        if ruta == "/ias/quitar":
+            if not any(p["id"] == ia for p in propias):
+                raise ErrorPeticion(400, "Solo se pueden quitar las IAs que añadiste tú; las demás, desactívalas.")
+            return {"ok": True, "ias": _guardar_registro({
+                "ias_personalizadas": [p for p in propias if p["id"] != ia],
+                "ias_inactivas": [i for i in inactivas if i != ia]})}
+    except registro_ias.ErrorRegistro as e:
+        raise ErrorPeticion(400, str(e))
+    raise ErrorPeticion(404, "No existe.")
+
+
+def responder_personalizada(ia, config, enviar, mensajes, marcha=None, proyecto=None, rol=None, equipo=None,
+                            continuacion=None):
+    """Una IA que añadió el usuario: su CLI recibe el prompt (como argumento aparte o por stdin) y lo que escribe
+    en stdout es la respuesta. Sin shell: registro_ias.construir_argv parte el comando antes de meter el mensaje."""
+    d = ias_registradas(config).get(ia)
+    if not d:
+        return "", "Esta IA ya no está en la lista de IAs conectadas.", None
+    secretos = _secretos_parley()
+    with candado:
+        ocultos = [{**m, "texto": redactar_secretos(m["texto"], secretos)} for m in mensajes]
+    prompt = redactar_secretos(armar_prompt(d["nombre"], config, ocultos, proyecto, rol, equipo, continuacion), secretos)
+    try:
+        comando, entrada = argv_personalizado(d, prompt)
+    except registro_ias.ErrorRegistro as e:
+        return "", str(e), None
+    partes = []
+
+    def interpretar(linea):
+        partes.append(linea)
+        enviar({"t": "texto", "v": linea})
+
+    try:
+        error = correr(comando, entrada, enviar, interpretar, marcha=marcha, ia=None)
+    except ValueError as e:      # argumento que el sistema no acepta (p. ej. demasiado largo)
+        error = f"No pude abrir el programa: {e}"
+    error = redactar_secretos(error, secretos) if error else error
+    texto = "".join(partes).strip()
+    if not error and not texto:
+        error = "El programa terminó sin escribir respuesta."
+    return texto, error, None
 
 
 # Reintentos automáticos: solo ante fallos transitorios (saturación, 429, 5xx, silencio) y solo si la IA aún
@@ -2781,10 +3054,10 @@ def es_transitorio(error):
     return bool(error) and bool(TRANSITORIO.search(error))
 
 
-def correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, continuacion=None):
+def correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, continuacion=None, historial_hasta=None):
     """Hace hablar a una IA en la conversación y guarda su mensaje. `enviar(evento)` recibe los eventos en vivo
     (inicio, texto, chip, fin…). Devuelve {"texto", "detenido", "error", "documentos", "tiempo_agotado"}. Una IA a la vez por conversación."""
-    quien = NOMBRES_IA.get(ia, "Gemini")
+    quien = nombre_ia(ia) or NOMBRES_IA.get(ia, "Gemini")
     id_ = conv["id"]
     chips = []
     contenido = [False]     # ¿la IA ya emitió texto, razonamiento o herramientas en este intento?
@@ -2815,7 +3088,12 @@ def correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, conti
         else:
             enviar({"t": "cola", "motivo": "procesos", "posicion": posicion, "activos": a, "tope": b})
     with turno_de(id_):
-        marcha = {"proc": None, "detenido": False}
+        marcha = {"proc": None, "detenido": False, "ia": ia, "t_inicio": time.monotonic()}
+
+        def al_silencio(segundos):
+            marcha["silencio_s"] = segundos
+            enviar({"t": "silencio", "segundos": segundos})
+        marcha["al_silencio"] = al_silencio
         with candado_proc:
             en_marcha[id_] = marcha
         try:
@@ -2824,6 +3102,7 @@ def correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, conti
             if propias:
                 config["skills_fijas"] = list(dict.fromkeys([*(config.get("skills_fijas") or []), *propias]))
             pedido = (config.get("aistudio_modelo") or MODELO_AISTUDIO) if quien == NOMBRE_AISTUDIO else \
+                "comando propio" if es_personalizada(ia) else \
                 config.get(f"{ia}_modelo") or (MODELO_DEEPSEEK if quien == NOMBRE_OPENROUTER else "por defecto")
             esfuerzo = ESFUERZOS.get(config.get(f"{ia}_esfuerzo", ""), "") if ia in ("claude", "codex") else ""
             extra = f" · esfuerzo {esfuerzo}" if esfuerzo else ""
@@ -2843,9 +3122,10 @@ def correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, conti
             elif quien == "Codex" and not CODEX:
                 texto, error = "", "No encuentro Codex CLI. Revisa que `codex --version` funcione en una terminal."
             else:
-                funcion = {"Claude": responder_claude, "Codex": responder_codex,
-                           NOMBRE_OPENROUTER: responder_deepseek,
-                           NOMBRE_AISTUDIO: responder_aistudio}.get(quien, responder_gemini)
+                funcion = ((lambda *a, **k: responder_personalizada(ia, *a, **k)) if es_personalizada(ia) else
+                           {"Claude": responder_claude, "Codex": responder_codex,
+                            NOMBRE_OPENROUTER: responder_deepseek,
+                            NOMBRE_AISTUDIO: responder_aistudio}.get(quien, responder_gemini))
                 for intento in range(len(ESPERAS_REINTENTO) + 1):
                     contenido[0] = False
                     marcas.clear()
@@ -2870,25 +3150,38 @@ def correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, conti
                         if not plaza:           # ⏹ mientras esperaba: no se lanza nada
                             texto, error, real = "", None, None
                             break
+                        de_pago = (ias_registradas(config).get(ia) or {}).get("plan") == "pago"
+                        ticket_cupo = None
+                        if de_pago:
+                            permitida, est_cupo, ticket_cupo = cupo_pago().reservar()
+                            if not permitida:       # la llamada nunca llega a lanzarse
+                                enviar({"t": "cupo_agotado", **est_cupo})
+                                texto, error, real = control_gasto.texto_cupo_agotado(est_cupo, quien), None, None
+                                break
                         for k in ("t_primera_linea", "t_lanzado", "codigo_salida", "entrada_caracteres", "tiempo_agotado",
                                   "procesado_s", "lineas_salida"):
                             marcha.pop(k, None)     # un reintento no hereda las marcas del anterior
                         t_plaza = time.monotonic()
                         texto = error = real = None
                         try:
-                            foto = documentos.Instantanea(TRABAJO) if quien not in SOLO_TEXTO else None
+                            # en un espacio de Mejor de N no se toca TRABAJO: la foto se hace al aplicar
+                            foto = (documentos.Instantanea(TRABAJO)
+                                    if quien not in SOLO_TEXTO and not _TRABAJO_TURNO.get() else None)
                         except OSError:
                             foto = None
                         if foto is not None:
                             marcha["foto"] = foto
                         fallo_exc = False
                         try:
-                            texto, error, real = funcion(config, enviar, conv["mensajes"], marcha, conv.get("proyecto"), **extra_rol)
+                            historial = conv["mensajes"] if historial_hasta is None else conv["mensajes"][:historial_hasta]
+                            texto, error, real = funcion(config, enviar, historial, marcha, conv.get("proyecto"), **extra_rol)
                         except Exception as exc:
                             fallo_exc = True
                             error = exc     # se registra solo la categoría, nunca el mensaje
                             raise           # conservar la excepción original del proveedor
                         finally:    # también si el proveedor lanza una excepción: queda el intento registrado
+                            if de_pago and "t_lanzado" not in marcha:
+                                cupo_pago().devolver(ticket_cupo)   # el programa no llegó a arrancar: no se gastó nada
                             marcha.pop("foto", None)
                             if foto is not None:
                                 if fallo_exc:
@@ -2953,7 +3246,8 @@ def correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, conti
         modelo = (f"✓ {real}" if real else pedido) + extra
         imagenes = imagenes_de(texto)
         segundos = round(max(0.0, time.monotonic() - inicio_t - espera_cola[0]), 1)
-        mensaje = {"autor": quien, "texto": texto, "chips": chips, "modelo": modelo,
+        indice = None
+        mensaje = {"autor": quien, "ia": ia, "texto": texto, "chips": chips, "modelo": modelo,
                    "modelo_real": bool(real), "imagenes": imagenes, "segundos": segundos}
         if marcha.get("razonamiento"):
             mensaje["razonamiento"] = marcha["razonamiento"]
@@ -2969,13 +3263,14 @@ def correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, conti
                 guardar(conv)
                 if al_guardar:     # dentro del candado: /reanudar no ve el mensaje sin ver también este aviso
                     al_guardar()
+                indice = len(conv["mensajes"]) - 1   # Mejor de N le adjunta luego lo que se aplique
             tiempos = tiempos_de(conv)
     enviar({"t": "fin", "texto": texto, "modelo": modelo, "real": bool(real), "imagenes": imagenes,
             "error": bool(error and texto.startswith("⚠️")), "detenido": detenido, "conv": id_,
             "documentos": docs,
             "segundos": segundos, "tiempos": tiempos})
     return {"texto": texto, "detenido": detenido, "error": bool(error), "documentos": len(docs),
-            "tiempo_agotado": tiempo_agotado}
+            "tiempo_agotado": tiempo_agotado, "indice": indice}
 
 
 def aviso_tiempo_agotado(quien):
@@ -3013,7 +3308,7 @@ class Ronda:
         self.conv, self.ias = conv, list(ias)
         self.modo = modo if modo in MODOS else "libre"
         self.roles = roles_de_modo(self.modo, self.ias)
-        self.equipo = [NOMBRES_IA[x] for x in self.ias]
+        self.equipo = [nombre_ia(x) or x for x in self.ias]
         self.reintento = False
         self.eventos = []
         self.terminada = False
@@ -3116,6 +3411,166 @@ def ejecutar_ronda(ronda, conv):
         ronda.emitir({"t": "error", "v": f"La ronda falló: {e}"})
         motivo = "error"
     ronda.terminar(motivo)
+
+
+def ejecutar_mejor_de_n(ronda, conv, id_, espacios, proyecto):
+    """Las IAs hacen la misma tarea una detrás de otra, cada una en su espacio y sin ver las respuestas de las
+    demás. Al final se ofrecen las propuestas terminadas; ⏹ corta la IA en curso y deja las ya hechas."""
+    motivo = "fin"
+    hechas = {}
+    with candado:
+        hasta = len(conv["mensajes"])      # todas ven el historial hasta el mensaje del usuario, no más
+    try:
+        # Sin bubblewrap (Windows, sin bwrap o desactivado) y con las IAs propias, que no pasan por el sandbox,
+        # la copia separa el trabajo pero nada impide escribir fuera de ella: que el usuario lo sepa.
+        sin_barrera = ronda.ias if not aislamiento.diagnostico().get("activo") else \
+            [i for i in ronda.ias if es_personalizada(i)]
+        if sin_barrera:
+            ronda.emitir({"t": "aviso_aislamiento", "ias": sin_barrera})
+        for n, ia in enumerate(ronda.ias):
+            if ronda.parar:
+                motivo = "parada"
+                break
+            esp = espacios[ia]
+            with ronda.cond:
+                ronda.desde_turno = len(ronda.eventos)
+            ronda.emitir({"t": "espacio", "ia": ia, "tipo": esp.tipo})
+            ronda.emitir({"t": "turno", "ia": ia, "n": n, "de": len(ronda.ias), "rol": ""})
+            marca = _TRABAJO_TURNO.set(esp.ruta)
+            try:
+                r = correr_turno(conv, ia, ronda.emitir, al_guardar=ronda.turno_guardado, equipo=ronda.equipo,
+                                 historial_hasta=hasta)
+            finally:
+                _TRABAJO_TURNO.reset(marca)
+            if r["detenido"] or ronda.parar:     # lo que dejó a medias no se ofrece
+                motivo = "parada"
+                break
+            hechas[ia] = r.get("indice")
+        propuestas = []
+        for ia in hechas:
+            try:
+                propuestas.append({"ia": ia, "cambios": mejor_de_n.diferencias(espacios[ia])})
+            except (OSError, mejor_de_n.ErrorEspacio) as e:
+                ronda.emitir({"t": "error", "v": f"No pude leer la propuesta de {nombre_ia(ia) or ia}: {e}"})
+        for ia, esp in espacios.items():
+            if ia not in hechas:
+                mejor_de_n.limpiar(esp)
+        if propuestas:
+            with candado_mejores:
+                mejores[id_] = {"conv": conv["id"], "proyecto": proyecto,
+                                "espacios": {ia: espacios[ia] for ia in hechas}, "mensajes": hechas}
+            ronda.emitir({"t": "mejor_de_n_listo", "id": id_, "propuestas": propuestas})
+    except Exception as e:   # no dejar la ronda colgada ni espacios huérfanos
+        for esp in espacios.values():
+            mejor_de_n.limpiar(esp)
+        with candado_mejores:
+            mejores.pop(id_, None)
+        ronda.emitir({"t": "error", "v": f"Mejor de N falló: {e}"})
+        motivo = "error"
+    ronda.terminar(motivo)
+
+
+def _mejor(id_, ia=None):
+    with candado_mejores:
+        m = mejores.get(str(id_ or ""))
+    if not m:
+        raise ErrorPeticion(404, "Esa comparación ya no existe: se aplicó, se descartó o se reinició Parley.")
+    if ia is not None and ia not in m["espacios"]:
+        raise ErrorPeticion(404, "Esa IA no tiene propuesta en esta comparación.")
+    return m
+
+
+LIMITE_DIFF = 200 * 1024
+
+
+def _lado_diff(raiz, ruta):
+    """(texto, tamaño); texto None si es binario, no UTF-8 o pasa de LIMITE_DIFF."""
+    leido = mejor_de_n._leer_seguro(raiz, ruta)
+    if leido is None:
+        return "", 0
+    datos = leido[0]
+    if len(datos) > LIMITE_DIFF or b"\0" in datos:
+        return None, len(datos)
+    try:
+        return datos.decode("utf-8"), len(datos)
+    except UnicodeDecodeError:
+        return None, len(datos)
+
+
+def diff_mejor_de_n(id_, ia, ruta):
+    m = _mejor(id_, ia)
+    esp = m["espacios"][ia]
+    if ruta not in {c["ruta"] for c in mejor_de_n.diferencias(esp)}:
+        raise ErrorPeticion(404, "Ese archivo no cambió en esta propuesta.")
+    try:
+        (antes, t_antes), (despues, t_despues) = _lado_diff(m["proyecto"], ruta), _lado_diff(esp.ruta, ruta)
+    except mejor_de_n.ErrorEspacio as e:
+        raise ErrorPeticion(400, str(e))
+    if antes is None or despues is None:   # se aplicaría igual: la interfaz debe decirlo y dar el tamaño
+        return {"binario": True, "tamano_antes": t_antes, "tamano_despues": t_despues}
+    return {"antes": antes, "despues": despues}
+
+
+def aplicar_mejor_de_n(id_, ia, forzar=False):
+    """Devuelve {"conflictos": [...]} sin tocar nada si el usuario cambió esos archivos y no se fuerza."""
+    with candado_mejores:      # se reclama: un segundo aplicar o un descartar a la vez ven 404
+        m = mejores.pop(str(id_ or ""), None)
+    if not m:
+        raise ErrorPeticion(404, "Esa comparación ya no existe: se aplicó, se descartó o se reinició Parley.")
+    devolver = True
+    try:
+        if ia not in m["espacios"]:
+            raise ErrorPeticion(404, "Esa IA no tiene propuesta en esta comparación.")
+        _exigir_sin_ronda_activa(m["conv"])
+        esp = m["espacios"][ia]
+        with turno_de(m["conv"]):     # mientras se aplica no empieza ningún turno en esta conversación
+            try:
+                foto = documentos.Instantanea(TRABAJO)
+            except OSError:
+                foto = None
+            try:
+                cambios = mejor_de_n.aplicar(esp, m["proyecto"], forzar=forzar)
+            except mejor_de_n.ErrorConflicto as e:
+                if foto is not None:
+                    foto.descartar()
+                return {"conflictos": e.choques}
+            except mejor_de_n.ErrorEspacio as e:
+                if foto is not None:
+                    foto.descartar()
+                raise ErrorPeticion(400, str(e))
+            except Exception:
+                if foto is not None:
+                    foto.descartar()
+                raise
+            docs = []
+            if foto is not None:
+                try:
+                    docs = foto.cerrar()
+                except Exception:
+                    foto.descartar()
+        devolver = False
+        indice = m["mensajes"].get(ia)
+        if docs and indice is not None:      # así «revertir ronda» deshace también lo aplicado
+            with candado:
+                conv = conversaciones.get(m["conv"])
+                if conv and indice < len(conv["mensajes"]) and conv["mensajes"][indice].get("ia") == ia:
+                    conv["mensajes"][indice]["documentos"] = docs
+                    guardar(conv, tocar=False)
+        for e in m["espacios"].values():
+            mejor_de_n.limpiar(e)
+        return {"ok": True, "cambios": cambios, "documentos": docs}
+    finally:
+        if devolver:
+            with candado_mejores:
+                mejores.setdefault(str(id_), m)
+
+
+def descartar_mejor_de_n(id_):
+    with candado_mejores:
+        m = mejores.pop(str(id_ or ""), None)
+    for esp in (m or {}).get("espacios", {}).values():
+        mejor_de_n.limpiar(esp)
+    return {"ok": True}
 
 
 def ocultar(texto, clave):
@@ -3402,21 +3857,21 @@ class Manejador(BaseHTTPRequestHandler):
                 return self._error(403, "Solo desde la página del chat.")
             p = documentos.ruta_segura(TRABAJO, parse_qs(urlsplit(self.path).query).get("ruta", [""])[0])
             self._descarga(p) if p else self._error(404, "No existe.")
-        elif ruta not in ("/estado", "/diagnostico", "/skills", "/modelos", "/conversaciones", "/ronda/eventos",
-                          "/cuotas", "/documento", "/documentos/arbol", "/actualizacion", "/mcps"):
+        elif ruta not in ("/estado", "/ias", "/diagnostico", "/skills", "/modelos", "/conversaciones", "/ronda/eventos",
+                          "/cuotas", "/documento", "/documentos/arbol", "/actualizacion", "/mcps",
+                          "/costo", "/contexto", "/tareas", "/doctor", "/mejor-de-n/diff"):
             self._error(404, "No existe.")
         elif not self._autorizado():
             self._error(403, "Falta la clave de esta sesión. Recarga la página del chat.")
         elif ruta == "/estado":
             # Ya no hay historial «del servidor»: cada ventana pide el de su conversación con /reanudar.
             config_actual, diag_aisl = leer_config(), aislamiento.diagnostico()
-            self._json({"claude": bool(CLAUDE), "gemini": bool(AGY), "codex": bool(CODEX),
-                        "deepseek": omniroute_vivo(),
-                        "aistudio": omniroute_vivo() and aistudio_conectado(),
+            lista_ias = ias_para_interfaz(config_actual)
+            self._json({**{d["id"]: d["disponible"] for d in lista_ias if d["integrada"]},   # formato antiguo
+                        "ias": lista_ias,
                         "config": config_actual, "respondiendo": respondiendo(),
                         "aislamiento": diag_aisl,
-                        "capacidades": {ia: capacidades(ia, config_actual, diag_aisl)
-                                        for ia in ("claude", "gemini", "codex", "deepseek", "aistudio")},
+                        "capacidades": {d["id"]: capacidades(d["id"], config_actual, diag_aisl) for d in lista_ias},
                         "uso": {ia: dict(USO[ia]) for ia in ("claude", "gemini", "codex", "deepseek", "aistudio")}})
         elif ruta == "/diagnostico":
             refrescar = "refrescar=1" in self.path
@@ -3442,6 +3897,32 @@ class Manejador(BaseHTTPRequestHandler):
                 self._json({"actual": getattr(e, "actual", "desconocida"), "hay_nueva": False, "error": str(e)})
         elif ruta == "/cuotas":
             self._json(todas_las_cuotas(forzar="refrescar=1" in self.path))
+        elif ruta == "/costo":
+            with candado_uso:
+                uso = {ia: dict(v) for ia, v in USO.items()}
+            self._json({"cupo": cupo_pago().estado(), "uso": uso})
+        elif ruta == "/contexto":
+            id_c = parse_qs(urlsplit(self.path).query).get("conv", [""])[0]
+            with candado:
+                try:
+                    conv = obtener(id_c)
+                except ConversacionDesconocida:
+                    conv = None
+                mensajes = list(conv["mensajes"]) if conv else None
+            if mensajes is None:
+                raise ErrorPeticion(404, "Esa conversación ya no existe.")
+            self._json(control_gasto.contexto(mensajes, MAX_HISTORIAL))
+        elif ruta == "/tareas":
+            self._json({"tareas": tareas_en_marcha()})
+        elif ruta == "/mejor-de-n/diff":
+            q = parse_qs(urlsplit(self.path).query)
+            self._json(diff_mejor_de_n(q.get("id", [""])[0], q.get("ia", [""])[0], q.get("ruta", [""])[0]))
+        elif ruta == "/doctor":
+            config_actual = leer_config()
+            self._json(control_gasto.doctor(
+                trabajo=TRABAJO, ias=registro_ias.todas(config_actual),
+                binarios={"claude": CLAUDE, "gemini": AGY, "codex": CODEX},
+                aislamiento=aislamiento.diagnostico(), cupo=cupo_pago().estado()))
         elif ruta == "/documento":
             q = parse_qs(urlsplit(self.path).query)
             v = documentos.vista(TRABAJO, q.get("ruta", [""])[0], q.get("version", [""])[0], q.get("antes", [""])[0])
@@ -3457,6 +3938,9 @@ class Manejador(BaseHTTPRequestHandler):
             self._json(a) if a is not None else self._error(404, "Esa carpeta ya no existe.")
         elif ruta == "/mcps":
             self._json(listar_mcps())
+        elif ruta == "/ias":
+            self._json({"ias": ias_para_interfaz(leer_config()), "max_personalizadas": registro_ias.MAX_PERSONALIZADAS,
+                        "colores": list(registro_ias.COLORES)})
         elif ruta == "/skills":
             self._json({"skills": [{k: s[k] for k in ("nombre", "descripcion", "origen")} for s in INFO_SKILLS]})
         else:   # /modelos
@@ -3660,6 +4144,8 @@ class Manejador(BaseHTTPRequestHandler):
             if problema:
                 raise ErrorPeticion(400, problema)
             self._json(guardar_config(datos))
+        elif ruta.startswith("/ias/"):
+            self._json(gestionar_ias(ruta, datos))
         elif ruta == "/skills-conversacion":
             nombres = datos.get("skills")
             if (not isinstance(nombres, list) or not all(isinstance(x, str) for x in nombres)
@@ -3683,6 +4169,15 @@ class Manejador(BaseHTTPRequestHandler):
             self._json({"ok": True, "conv": None})
         elif ruta == "/parar":
             self._json({"parado": parar(datos.get("conv"))})
+        elif ruta == "/cupo":
+            if not isinstance(datos, dict) or "autorizadas" not in datos:   # sin el campo NO se quita el límite
+                raise ErrorPeticion(400, "Falta «autorizadas» (un número, o null para no limitar).")
+            try:
+                self._json(cupo_pago().ajustar(datos["autorizadas"], reiniciar=datos.get("reiniciar") is True))
+            except ValueError as e:
+                raise ErrorPeticion(400, str(e))
+            except OSError:
+                raise ErrorPeticion(500, "No pude guardar el cupo.")
         elif ruta == "/reanudar":
             with candado:
                 try:
@@ -3856,6 +4351,17 @@ class Manejador(BaseHTTPRequestHandler):
             self._responder(datos)
         elif ruta == "/ronda":
             self._iniciar_ronda(datos)
+        elif ruta == "/mejor-de-n":
+            self._iniciar_mejor_de_n(datos)
+        elif ruta == "/mejor-de-n/aplicar":
+            r = aplicar_mejor_de_n(datos.get("id"), datos.get("ia"), forzar=datos.get("forzar") is True)
+            if "conflictos" in r:
+                self._json({"error": "Cambiaste estos archivos mientras trabajaban las IAs: "
+                            + ", ".join(r["conflictos"][:10]), "codigo": "conflicto", "conflictos": r["conflictos"]}, 409)
+            else:
+                self._json(r)
+        elif ruta == "/mejor-de-n/descartar":
+            self._json(descartar_mejor_de_n(datos.get("id")))
         elif ruta == "/ronda/revertir/estado":
             with candado:
                 try:
@@ -3959,8 +4465,11 @@ class Manejador(BaseHTTPRequestHandler):
             if not conv:
                 raise ErrorPeticion(400, "Falta la conversación. Escribe un mensaje primero.")
         ia = datos.get("ia")
-        if ia not in IAS_VALIDAS:
+        config_reg = leer_config()
+        if ia not in ias_validas(config_reg):
             raise ErrorPeticion(400, "La IA no es válida.")
+        if not ias_registradas(config_reg)[ia]["activa"]:
+            raise ErrorPeticion(400, f"{nombre_ia(ia, config_reg)} está desactivada. Actívala en Ajustes › IAs conectadas.")
         exigir_consentimiento_terceros([ia])
         modo = datos.get("modo") or "libre"
         if modo not in MODOS:
@@ -3970,7 +4479,7 @@ class Manejador(BaseHTTPRequestHandler):
         # El historial conserva esta protección también después de reiniciar el servidor.
         with candado:
             ultimo_ia = next((m for m in reversed(conv["mensajes"])
-                              if m.get("autor") in NOMBRES_IA.values()), {})
+                              if m.get("autor") in nombres_conocidos()), {})
         if (actual and (not actual.terminada or actual.modo != "libre")) or ultimo_ia.get("rol"):
             raise ErrorPeticion(409, "Esta conversación usa roles. Continúa mediante /ronda para conservarlos.")
         if modo == "revisar":
@@ -3992,12 +4501,20 @@ class Manejador(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _escribir_evento(self, evento):
+        linea = (json.dumps(evento, ensure_ascii=False) + "\n").encode("utf-8")
         try:
-            self.wfile.write((json.dumps(evento, ensure_ascii=False) + "\n").encode("utf-8"))
-            self.wfile.flush()
+            with self._candado_eventos():      # el hilo lector y el vigía de silencio escriben en el mismo flujo
+                self.wfile.write(linea)
+                self.wfile.flush()
             return True
         except OSError:
             return False   # el navegador se cerró
+
+    def _candado_eventos(self):
+        c = self.__dict__.get("_candado_ev")
+        if c is None:
+            c = self.__dict__.setdefault("_candado_ev", threading.Lock())
+        return c
 
     def _iniciar_ronda(self, datos):
         with candado:
@@ -4005,8 +4522,14 @@ class Manejador(BaseHTTPRequestHandler):
             if not conv:
                 raise ErrorPeticion(400, "Falta la conversación. Escribe un mensaje primero.")
         ias = datos.get("ias")
-        if not isinstance(ias, list) or not ias or len(ias) > 6 or not all(i in IAS_VALIDAS for i in ias):
-            raise ErrorPeticion(400, "«ias» tiene que ser una lista de claude, gemini, codex, deepseek o aistudio.")
+        config_reg = leer_config()
+        validas = ias_registradas(config_reg)
+        if not isinstance(ias, list) or not ias or len(ias) > MAX_IAS_RONDA or not all(
+                isinstance(i, str) and i in validas for i in ias):
+            raise ErrorPeticion(400, f"«ias» tiene que ser una lista de hasta {MAX_IAS_RONDA} ids de GET /ias.")
+        apagadas = [validas[i]["nombre"] for i in ias if not validas[i]["activa"]]
+        if apagadas and not datos.get("reintentar"):
+            raise ErrorPeticion(400, f"{', '.join(apagadas)} está desactivada. Actívala en Ajustes › IAs conectadas.")
         if len(set(ias)) != len(ias):
             raise ErrorPeticion(400, "Cada IA puede aparecer una sola vez en «ias».")
         reintentar = bool(datos.get("reintentar"))
@@ -4014,7 +4537,7 @@ class Manejador(BaseHTTPRequestHandler):
             with candado:
                 ultimo = conv["mensajes"][-1] if conv["mensajes"] else None
             regenerar = bool(datos.get("regenerar"))   # ↻ sobre una respuesta correcta (no solo un error)
-            if len(ias) != 1 or not ultimo or ultimo.get("autor") != NOMBRES_IA[ias[0]] \
+            if len(ias) != 1 or not ultimo or ultimo.get("autor") != validas[ias[0]]["nombre"] \
                     or (not regenerar and not str(ultimo.get("texto", "")).startswith("⚠️")):
                 raise ErrorPeticion(400, "Solo se puede reintentar si el último mensaje es un error de esa IA.")
             if regenerar and ultimo.get("rol"):
@@ -4029,9 +4552,9 @@ class Manejador(BaseHTTPRequestHandler):
                 raise ErrorPeticion(400, "No se reconoce el rol del turno fallido. Inicia una ronda nueva.")
             modo = ("revisar" if rol_original in ("ejecutor", "revisor") else
                     "consejo" if rol_original in ROLES_SOLO_LECTURA else "libre")
-        elif modo == "revisar" and ias[0] in IAS_SOLO_TEXTO:
+        elif modo == "revisar" and sin_herramientas(ias[0]):
             raise ErrorPeticion(400, "Para ejecutar y revisar, elige primero Claude, Gemini o Codex; "
-                                    "OpenRouter free y AI Studio no pueden ejecutar cambios.")
+                                    "las IAs de solo texto no pueden ejecutar cambios.")
         exigir_consentimiento_terceros(ias)   # tras los errores de petición (400), antes de crear la ronda
         ronda = Ronda(conv["id"], ias, modo)
         if reintentar:
@@ -4039,7 +4562,7 @@ class Manejador(BaseHTTPRequestHandler):
             ronda.reintento = True
             equipo_original = ultimo.get("equipo")
             if isinstance(equipo_original, list) and equipo_original and all(
-                    isinstance(x, str) and x in NOMBRES_IA.values() for x in equipo_original):
+                    isinstance(x, str) and x in nombres_conocidos(config_reg) for x in equipo_original):
                 ronda.equipo = list(equipo_original)
         with candado_rondas:
             actual = rondas.get(conv["id"])
@@ -4058,6 +4581,48 @@ class Manejador(BaseHTTPRequestHandler):
                     conv["mensajes"] = mensajes
         threading.Thread(target=ejecutar_ronda, args=(ronda, conv), daemon=True).start()
         self._json({"ok": True, "conv": conv["id"], "ias": ias, "modo": modo})
+
+    def _iniciar_mejor_de_n(self, datos):
+        with candado:
+            conv = self._conversacion(datos, crear=False)
+            if not conv:
+                raise ErrorPeticion(400, "Falta la conversación. Escribe un mensaje primero.")
+        ias = datos.get("ias")
+        validas = ias_registradas(leer_config())
+        if not isinstance(ias, list) or not 2 <= len(ias) <= 4 or not all(isinstance(i, str) and i in validas for i in ias):
+            raise ErrorPeticion(400, "Mejor de N necesita entre 2 y 4 IAs de GET /ias.")
+        if len(set(ias)) != len(ias):
+            raise ErrorPeticion(400, "Cada IA puede aparecer una sola vez en «ias».")
+        apagadas = [validas[i]["nombre"] for i in ias if not validas[i]["activa"]]
+        if apagadas:
+            raise ErrorPeticion(400, f"{', '.join(apagadas)} está desactivada. Actívala en Ajustes › IAs conectadas.")
+        solo_texto = [validas[i]["nombre"] for i in ias if i in IAS_SOLO_TEXTO]
+        if solo_texto:
+            raise ErrorPeticion(400, f"{', '.join(solo_texto)} no puede editar archivos: elige IAs que sí puedan.")
+        rel = datos.get("proyecto")
+        raiz = TRABAJO.resolve()
+        proyecto = (raiz / rel.strip()).resolve() if isinstance(rel, str) and rel.strip() and "\x00" not in rel else None
+        try:
+            partes = proyecto.relative_to(raiz).parts if proyecto else ()
+        except ValueError:
+            partes = ()
+        if not partes or any(x.startswith(".") for x in partes) or not proyecto.is_dir():
+            raise ErrorPeticion(400, "Elige una carpeta de proyecto que exista dentro de la carpeta de trabajo.")
+        _exigir_sin_ronda_activa(conv["id"])
+        ronda = Ronda(conv["id"], ias, "libre")
+        with candado_rondas:
+            actual = rondas.get(conv["id"])
+            if actual and not actual.terminada:
+                raise ErrorPeticion(409, "Ya hay una ronda en marcha en esa conversación.")
+            rondas[conv["id"]] = ronda      # reservada: ⏹ y /ronda/eventos ya la ven
+        try:
+            espacios = {e.ia: e for e in mejor_de_n.preparar(proyecto, ias, raiz_permitida=TRABAJO)}
+        except (mejor_de_n.ErrorEspacio, OSError, subprocess.SubprocessError) as e:
+            ronda.terminar("error")
+            raise ErrorPeticion(400, str(e))
+        id_ = secrets.token_hex(6)
+        threading.Thread(target=ejecutar_mejor_de_n, args=(ronda, conv, id_, espacios, proyecto), daemon=True).start()
+        self._json({"ok": True, "id": id_, "conv": conv["id"], "ias": ias})
 
     def _eventos_ronda(self):
         """Stream NDJSON de la ronda desde el evento «desde». Se puede cortar y volver a pedir:

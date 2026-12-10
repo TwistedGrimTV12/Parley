@@ -41,6 +41,16 @@ describe('limitesDeCuotas', () => {
     expect(limitesDeCuotas(null)).toEqual([]);
     expect(limitesDeCuotas({ claude: { ok: false, limites: [] } })).toEqual([]);
   });
+
+  it('extrae cuotas de IAs adicionales con formato estándar de límites', () => {
+    const lista = limitesDeCuotas({
+      codex: {
+        ok: true,
+        limites: [{ nombre: 'Sesión actual (5 h)', usado: 92, reinicia: 4000 }],
+      },
+    });
+    expect(lista).toEqual([{ ia: 'codex', tipo: 'sesion', usado: 92, reinicia: 4000 }]);
+  });
 });
 
 describe('decidirAvisos', () => {
@@ -98,5 +108,15 @@ describe('textoAviso', () => {
   it('omite la frase de reinicio cuando no hay hora', () => {
     const texto = textoAviso({ ia: 'claude', tipo: 'sesion', usado: 91, reinicia: null }, TEXTOS);
     expect(texto).toBe('Claude: llevas el 91 % de la sesión de 5 h.');
+  });
+
+  it('usa el mapa de nombres dinámicos para IAs personalizadas', () => {
+    const texto = textoAviso(
+      { ia: 'p-ollama', tipo: 'sesion', usado: 93, reinicia: null },
+      TEXTOS,
+      Date.now(),
+      { 'p-ollama': 'Ollama local' },
+    );
+    expect(texto).toBe('Ollama local: llevas el 93 % de la sesión de 5 h.');
   });
 });

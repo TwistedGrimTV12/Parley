@@ -60,3 +60,49 @@ Un botón que prepare el contexto completo del chat para llevarlo a uno nuevo.
 - Hecho en la UI clásica: el botón `↪` (`.hist-llevar` en `app.js`) abre un chat nuevo con la transcripción adjunta (`contexto_*.md`) y la IA elegida.
 - Pendiente: si el chat es de desarrollo o diseño, incluir también los archivos trabajados en una carpeta exportable y controlar el tamaño al importarlos.
 - Por decidir: cómo se registran los archivos que toca cada chat y qué límite de tamaño aplicar.
+
+## Funciones inspiradas en DevAgents
+
+Inventario hecho el 2026-12-10 sobre DevAgents (commit `28fb9fa`, Apache-2.0, atribución en `NOTICE`). Se reescriben desde cero en Python y JS; no se copia código. Lo que solo existe en Windows nativo (WebView2, AppContainer, Job Object, DPAPI, Authenticode) no es portable y queda fuera.
+
+Estado: **hecho**, **parcial** (Parley ya tiene una parte) o **pendiente**.
+
+### Paquetes en orden
+1. **Control de gasto y turnos — hecho.** Cupo de llamadas de pago, `/costo`, `/contexto`, `/tareas`, `/doctor`, Detener en menos de 2 s y aviso de silencio a los 15 s (`control_gasto.py`, `docs/control-gasto.md`).
+2. **Mejor de N — M, servidor hecho; falta cerrar la prueba e2e real de la interfaz.** N IAs resuelven la misma tarea, cada una en su propia copia (worktree de Git o copia temporal), y el usuario compara y elige cuál aplicar. Trae su propio aislamiento y no depende del punto 3.
+3. **Espacios Git y entrega — L, pendiente.** Cada tarea en su rama; commit y PR solo tras aprobación.
+4. **Orquestado con auditoría cruzada — L, pendiente.** Planificador que reparte tareas; un auditor de otro proveedor devuelve PASS o FAIL con citas `archivo:línea` comprobadas en disco. Incluye prompts por departamento (Auditoría, Programación, Testing, Documentación, Corrección), que son S, y el grafo de la orden (L).
+5. **Modo Estudiante — L, pendiente.** Ruta de estudio desde una carpeta, lecciones con fragmentos de las fuentes, examen de nivel, prácticas, laboratorio, repaso espaciado y tutor ligado a la lección.
+6. **Navegador del agente y Parley como servidor MCP — L, pendiente.** Herramientas de navegador con aprobación por sitio; Parley expuesto por MCP a IDEs externas.
+
+### Resto del inventario
+| Función | Estado | Esfuerzo |
+|---|---|---|
+| Revertir por tramos (hunks), no solo por documento o ronda | parcial | M |
+| Menú `/` completo y paleta de comandos | parcial | S |
+| CLI de órdenes (`order`, `chat`, `models`, `health`…) | parcial | M |
+| Reintento con cambio de modelo y router con sonda de salud | parcial | M |
+| Búsqueda web (DuckDuckGo; Tavily o Brave con clave) | pendiente | M |
+| Búsqueda de texto en el proyecto | pendiente | M |
+| Memoria entre sesiones y mapa del repositorio | pendiente | L |
+| Varias cuentas por CLI con rotación al agotar cuota | parcial | L |
+| Montar carpetas de otros proyectos (agentes, skills, MCP) y reglas por proyecto | parcial | S |
+| Detectar si cada CLI va por suscripción o por API | parcial | S |
+| Política de comandos y aprobación por comando durante el turno | pendiente | M |
+| Raíz de trabajo por proyecto (estrechar la carpeta) | parcial | S |
+| Sandbox en Windows (en Linux ya hay bubblewrap) | parcial | M |
+| Claves guardadas cifradas | parcial | M |
+| Registro de auditoría verificable (recibo con hash encadenado) | pendiente | M |
+| Modos de gasto gratis/pagado/híbrido, coste por modelo y tope por orden | parcial | S |
+| Acceso remoto desde el móvil (token, Origin/Host, túnel) | pendiente | L |
+| Webhooks firmados con HMAC y notificaciones de escritorio | parcial | M |
+| Layout de ventanas guardado | parcial | S |
+| Editor de código con diff | pendiente | L |
+| Terminal integrada | pendiente | L |
+| Búsqueda en el árbol de archivos | parcial | M |
+| LSP (diagnósticos y navegación) | pendiente | L |
+| Monitor de actividad en vivo | parcial | M |
+| Archivar chats sin borrarlos | parcial | S |
+| Más proveedores por API (NVIDIA, Groq, Cohere…), Ollama y OpenCode | parcial | M/S |
+
+Ya los tenía Parley: consumir MCP externos, consentimiento para terceros, acceso local con clave, tema/fuente/idioma, adjuntos, panel de documentos con versiones, Claude Code/Gemini/Codex, selección de modelo y esfuerzo, actualizador e instalador.

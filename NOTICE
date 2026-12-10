@@ -1,0 +1,18 @@
+Parley
+
+Ideas de diseño de terceros
+---------------------------
+
+El control de gasto y turnos (control_gasto.py: cupo de llamadas de pago que se
+reserva antes de lanzar la IA, aviso cuando una IA lleva 15 s sin dar señales,
+Detener en menos de 2 s y los comandos /costo, /contexto, /tareas y /doctor) se
+inspira en el proyecto DevAgents, igual que Mejor de N (mejor_de_n.py: cada IA trabaja
+en su propio worktree o copia y el usuario elige qué propuesta aplicar):
+
+  DevAgents — Copyright 2026 Jesús Rafael Calderón Mejía (Ad Astra)
+  https://github.com/ItlaStudent/DevAgents
+  Licencia Apache, versión 2.0
+
+Parley no incluye código de DevAgents: estas funciones están reescritas desde
+cero en Python. «DevAgents» y «Ad Astra» son nombres de su titular y aquí solo se
+citan para indicar el origen de las ideas.

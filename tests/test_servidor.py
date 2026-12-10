@@ -1340,7 +1340,7 @@ class IntegracionProcesosWindows(unittest.TestCase):
         with mock.patch.object(servidor.procesos, "es_windows", return_value=True), \
              mock.patch.object(servidor.procesos, "matar_arbol") as matar_arbol:
             servidor.matar(proc)
-        matar_arbol.assert_called_once_with(proc, espera=2.0, bloqueante=False, es_windows=True)
+        matar_arbol.assert_called_once_with(proc, espera=servidor.ESPERA_DETENER, bloqueante=False, es_windows=True)
 
     def test_omniroute_vivo_usa_timeout_corto_en_loopback(self):
         from unittest import mock

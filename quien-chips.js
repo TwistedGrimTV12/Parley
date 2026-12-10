@@ -14,19 +14,12 @@
   const cont = document.getElementById("quien-chips");
   if (!sel || !cont) return;
 
-  const IAS = ["claude", "gemini", "codex", "deepseek", "aistudio"];       // orden canónico
-  const SOLO_TEXTO = ["deepseek", "aistudio"];                              // sin herramientas: nunca ejecutan
-  const LOGO = {
-    claude: "/iconos/ias/claude.svg", gemini: "/iconos/ias/gemini.svg",
-    codex: "/iconos/ias/codex.svg", deepseek: "/iconos/ias/openrouter.svg", aistudio: "/iconos/ias/aistudio.svg",
-  };
-  const ETIQUETA = { claude: "Claude", gemini: "Gemini", codex: "Codex", deepseek: "OpenRouter", aistudio: "AI Studio" };
   const CLAVE = "parley-equipo";
 
   let equipo = [];            // IAs elegidas, en orden de turno
   let tocado = false;         // ¿el usuario ya eligió en esta sesión? Si no, se aplica lo guardado de la última vez
 
-  const disponibles = () => IAS.filter(v => {
+  const disponibles = () => TODAS_IAS.filter(v => {
     const op = [...sel.options].find(o => o.value === v);
     return op && !op.hidden && !op.disabled;
   });
@@ -35,7 +28,7 @@
   function guardado() {
     try {
       const g = JSON.parse(localStorage.getItem(CLAVE) || "null");
-      return Array.isArray(g) ? [...new Set(g.filter(v => IAS.includes(v)))] : [];
+      return Array.isArray(g) ? [...new Set(g.filter(v => TODAS_IAS.includes(v)))] : [];
     } catch { return []; }
   }
   function guardar() {
@@ -46,9 +39,9 @@
   }
 
   function desdeValor(v, disp) {
-    if (v === "todos") return disp;
+    if (v === "todos") return disp.slice(0, 10);
     if (v === "ambos") return ["claude", "gemini"].filter(x => disp.includes(x));
-    return IAS.includes(v) ? [v] : [];
+    return TODAS_IAS.includes(v) ? [v] : [];
   }
   // El valor más sencillo que describe a `lista`: así el resto de la app (y las pruebas) siguen viendo «todos», «ambos»…
   function valorDe(lista, disp) {
@@ -82,7 +75,7 @@
     if (!tocado) {
       const g = guardado();
       lista = g.length ? g.filter(v => disp.includes(v)) : [];      // solo lo guardado explícitamente; nunca preselecciona
-    } else if (sel.value === "seleccion") {
+    } else if (sel.value === "seleccion" || sel.value === "todos") {
       lista = equipo.filter(v => disp.includes(v));
     } else {
       lista = desdeValor(sel.value, disp).filter(v => disp.includes(v));
@@ -98,7 +91,7 @@
     if (lista.length < 2) return roles;
     if (modo === "revisar") {
       roles.fill("revisa");
-      roles[0] = SOLO_TEXTO.includes(lista[0]) ? "aconseja" : "ejecuta";
+      roles[0] = (fichaIa(lista[0])?.solo_texto ?? ["deepseek", "aistudio"].includes(lista[0])) ? "aconseja" : "ejecuta";
     } else if (modo === "consejo") {
       roles.fill("opina");
       roles[roles.length - 1] = "resume";
@@ -108,10 +101,11 @@
   function resumen() {
     const modo = document.getElementById("modo")?.value || "libre";
     if (!disponibles().length) return "No hay ninguna IA conectada todavía.";
+    if (modo === "mejor-de-n") return "Elige de 2 a 4 IAs. Cada una trabaja por turno en su propia copia.";
     if (!equipo.length) return "Elige al menos una IA para responder.";
-    if (equipo.length === 1) return `Responde solo ${ETIQUETA[equipo[0]]}.`;
-    if (modo === "libre") return "Trabajan juntas: " + equipo.map(v => ETIQUETA[v]).join(" + ") + ".";
-    return rolesDe(equipo, modo).map((r, i) => `${ETIQUETA[equipo[i]]} ${r}`).join(" · ") + ".";
+    if (equipo.length === 1) return `Responde solo ${NOMBRES_IA[equipo[0]]}.`;
+    if (modo === "libre") return "Trabajan juntas: " + equipo.map(v => NOMBRES_IA[v]).join(" + ") + ".";
+    return rolesDe(equipo, modo).map((r, i) => `${NOMBRES_IA[equipo[i]]} ${r}`).join(" · ") + ".";
   }
 
   function dibujar() {
@@ -130,11 +124,12 @@
       b.setAttribute("role", "checkbox");
       b.setAttribute("aria-checked", String(activo));
       b.title = activo
-        ? `${ETIQUETA[v]} trabaja en esta ronda (pulsa para quitarla)`
-        : `Pulsa para que ${ETIQUETA[v]} trabaje en esta ronda`;
-      const img = document.createElement("img");
-      img.src = LOGO[v]; img.alt = ""; img.width = 14; img.height = 14;
-      b.append(img, Object.assign(document.createElement("span"), { textContent: ETIQUETA[v] }));
+        ? `${NOMBRES_IA[v]} trabaja en esta ronda (pulsa para quitarla)`
+        : `Pulsa para que ${NOMBRES_IA[v]} trabaje en esta ronda`;
+      const ficha = fichaIa(v);
+      if (ficha) b.dataset.iaColor = ficha.color;
+      b.disabled = !activo && equipo.length >= 10;
+      b.append(monograma(ficha, NOMBRES_IA[v]), Object.assign(document.createElement("span"), { textContent: NOMBRES_IA[v] }));
       if (activo && equipo.length > 1) {
         b.append(Object.assign(document.createElement("span"), { className: "orden", textContent: String(pos + 1) }));
       }
@@ -157,16 +152,14 @@
     if (logos) {
       logos.textContent = "";
       equipo.forEach(v => {
-        const img = document.createElement("img");
-        img.src = LOGO[v]; img.alt = ""; img.width = 14; img.height = 14;
-        logos.append(img);
+        logos.append(monograma(fichaIa(v), NOMBRES_IA[v]));
       });
       logos.hidden = !equipo.length;
     }
     if (txt) {
       txt.textContent = !disponibles().length ? "Sin IAs"
         : !equipo.length ? "Elegir IAs"
-        : equipo.map(v => ETIQUETA[v]).join(", ") + (equipo.length > 1 ? ` (${equipo.length})` : "");
+        : equipo.map(v => NOMBRES_IA[v]).join(", ") + (equipo.length > 1 ? ` (${equipo.length})` : "");
     }
   }
   function abrirPopover(abrir) {

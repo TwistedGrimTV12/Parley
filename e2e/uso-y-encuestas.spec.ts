@@ -430,6 +430,7 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
       await r.fulfill({
         json: {
           ...d,
+          ias: d.ias.map((ia: { id: string }) => ({ ...ia, disponible: ia.id !== 'codex' })),
           claude: true,
           gemini: true,
           codex: false,
@@ -480,7 +481,7 @@ test.describe('UI clásica: uso de la sesión y respuestas a encuestas', () => {
     });
     const msg = page.locator('.msg.Gemini-AI-Studio');
     await expect(msg).toBeVisible();
-    await expect(msg.locator('.avatar img')).toHaveAttribute('src', '/iconos/ias/aistudio.svg');
+    await expect(msg.locator('.avatar .ia-mono')).toHaveText('A');
 
     // Ajustes: elegir modelo y esfuerzo para AI Studio y guardar
     await clicChip(page, 'aistudio');

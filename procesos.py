@@ -235,6 +235,17 @@ def matar_arbol(proc, *, espera: float = 2.0, bloqueante: bool = False, es_windo
         except Exception:
             pass
 
+    def _rematar_grupo(sig):
+        """SIGKILL al grupo aunque el líder ya haya muerto: un hijo que ignore SIGTERM seguiría vivo y con stdout
+        abierto, y el turno no terminaría. Mientras quede un miembro, el pgid no se puede reutilizar (POSIX)."""
+        pid = _pid_seguro(getattr(proc, "pid", None))
+        if pid is None or not hasattr(os, "killpg") or pid in (os.getpgrp(), os.getpid()):
+            return
+        try:
+            os.killpg(pid, sig)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+
     sigterm = getattr(signal, "SIGTERM", 15)
     sigkill = getattr(signal, "SIGKILL", sigterm)
     _enviar(sigterm)
@@ -249,11 +260,13 @@ def matar_arbol(proc, *, espera: float = 2.0, bloqueante: bool = False, es_windo
                 proc.wait(timeout=1.5)
             except Exception:
                 pass
+        _rematar_grupo(sigkill)
     else:
         def _forzar_posix():
             try:
                 if proc.poll() is None:
                     _enviar(sigkill)
+                _rematar_grupo(sigkill)
             except Exception:
                 pass
         t = threading.Timer(espera, _forzar_posix)

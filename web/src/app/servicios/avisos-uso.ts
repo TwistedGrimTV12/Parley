@@ -29,13 +29,21 @@ export interface LimiteGemini {
   reinicia?: number | null;
 }
 
+export interface CuotaGenericaIa {
+  ok: boolean;
+  limites?: LimiteClaude[];
+}
+
 export interface RespuestaCuotas {
   claude?: { ok: boolean; limites?: LimiteClaude[] };
   gemini?: { ok: boolean; grupos?: { grupo: string; limites: LimiteGemini[] }[] };
+  [iaId: string]:
+    | { ok: boolean; limites?: LimiteClaude[]; grupos?: { grupo: string; limites: LimiteGemini[] }[] }
+    | undefined;
 }
 
 export interface LimiteAviso {
-  ia: 'claude' | 'gemini';
+  ia: string;
   tipo: 'sesion' | 'semana';
   usado: number;
   reinicia: number | null;
@@ -83,6 +91,16 @@ export function limitesDeCuotas(d: RespuestaCuotas | null | undefined): LimiteAv
     if (sem) salida.push({ ia: 'gemini', tipo: 'semana', usado: sem.usado, reinicia: sem.reinicia ?? null });
   }
 
+  if (d) {
+    for (const [iaId, datos] of Object.entries(d)) {
+      if (iaId === 'claude' || iaId === 'gemini' || !datos?.ok || !Array.isArray(datos.limites)) continue;
+      const ses = datos.limites.find((l) => l.nombre === SESION_CLAUDE);
+      const sem = masUsado(datos.limites.filter((l) => String(l.nombre).startsWith(SEMANA_CLAUDE_PREFIJO)));
+      if (ses) salida.push({ ia: iaId, tipo: 'sesion', usado: ses.usado, reinicia: ses.reinicia ?? null });
+      if (sem) salida.push({ ia: iaId, tipo: 'semana', usado: sem.usado, reinicia: sem.reinicia ?? null });
+    }
+  }
+
   return salida;
 }
 
@@ -121,9 +139,14 @@ export interface TextosAvisos {
 }
 
 /** Texto del aviso. Las plantillas vienen de i18n (TEXTOS_ES.avisos). */
-export function textoAviso(a: LimiteAviso, textos: TextosAvisos, ahora: number = Date.now()): string {
+export function textoAviso(
+  a: LimiteAviso,
+  textos: TextosAvisos,
+  ahora: number = Date.now(),
+  nombres?: Record<string, string>,
+): string {
   const vars = {
-    ia: NOMBRES[a.ia] ?? a.ia,
+    ia: nombres?.[a.ia] ?? NOMBRES[a.ia] ?? a.ia,
     pct: String(Math.round(a.usado)),
     cuando: a.reinicia ? hasta(a.reinicia, ahora) : '',
   };

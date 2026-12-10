@@ -119,7 +119,7 @@
       <h2 id="aj-titulo">Ajustes</h2>
       <span class="aj-cargando" id="aj-cargando" hidden>Consultando modelos disponibles…</span>
     </div>
-    <span class="aj-nota-cab">Apariencia se aplica al instante · el resto, al pulsar Guardar</span>
+    <span class="aj-nota-cab">Apariencia e IAs conectadas se guardan al instante. Para los demás ajustes, pulsa Guardar.</span>
   </div>
 
   <div class="aj-rejilla">
@@ -249,6 +249,29 @@
       <div id="mcp-lista"></div>
     </section>
 
+    <section class="aj-tarjeta" aria-labelledby="titulo-cupo">
+      <h3 id="titulo-cupo">Control de gasto</h3>
+      <fieldset id="cupo-controles" disabled>
+        <label for="cupo-limite">Límite de llamadas de pago</label>
+        <input id="cupo-limite" class="aj-ias-buscar" type="number" min="0" max="100000" step="1" placeholder="Sin límite" aria-describedby="cupo-ayuda">
+        <p class="aj-ayuda" id="cupo-ayuda">Deja el campo vacío para permitir llamadas ilimitadas. Con 0 solo responderán las IAs gratuitas.</p>
+        <button id="cupo-guardar" class="aj-act-pri" type="button">Guardar límite</button>
+        <button id="cupo-reiniciar" class="aj-ias-agregar" type="button">Poner contador a cero</button>
+        <div id="cupo-confirmacion" hidden>
+          <p class="aj-ayuda">¿Poner a cero las llamadas usadas y conservar el límite guardado?</p>
+          <button id="cupo-confirmar" class="aj-act-pri" type="button">Sí, reiniciar</button>
+          <button id="cupo-cancelar" class="aj-ias-agregar" type="button">Cancelar</button>
+        </div>
+      </fieldset>
+      <p id="cupo-estado" role="status" class="aj-ayuda"></p>
+    </section>
+
+    <section class="aj-tarjeta aj-ancha" aria-labelledby="titulo-registro">
+      <div class="aj-ias-cab"><h3 id="titulo-registro">IAs conectadas</h3>
+        <button id="agregar-ia" class="aj-ias-agregar" type="button">Agregar IA</button></div>
+      <input id="buscar-ia" class="aj-ias-buscar" type="search" aria-label="Buscar IA" placeholder="Buscar IA o comando…">
+      <div id="registro-lista" class="aj-ias-lista"></div>
+    </section>
     <section class="aj-tarjeta aj-ancha aj-modelos" aria-labelledby="aj-t-modelos">
       <h3 id="aj-t-modelos"><svg class="aj-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.4 4.9 5.4.8-3.9 3.8.9 5.4L12 14.4l-4.8 2.5.9-5.4-3.9-3.8 5.4-.8z"/></svg> Modelos por defecto</h3>
       <p class="aj-ayuda">Lo mismo que el selector de cada IA en la barra del chat, más versiones anteriores y modelos por ID.</p>
@@ -426,7 +449,11 @@
               <option value="libre">Modo libre</option>
               <option value="revisar">Ejecutar y revisar</option>
               <option value="consejo">Consejo (nadie edita)</option>
+              <option value="mejor-de-n">Mejor de N</option>
             </select>
+            <label id="proyecto-n-campo" hidden>Carpeta del proyecto
+              <input id="proyecto-n" placeholder="Ej. proyectos/mi-app" autocomplete="off">
+            </label>
             <button id="debatir" type="button" title="Que cada uno opine sobre lo que dijo el otro">Que conversen entre ellos</button>
             <p id="equipo-resumen" class="equipo-resumen" aria-live="polite"></p>
           </div>
@@ -534,6 +561,29 @@
 <script src="/panel-documentos.js"></script>
 <script src="/i18n.js"></script>
 <script src="/avisos-uso.js"></script>
+<dialog id="quitar-ia" aria-labelledby="titulo-quitar-ia">
+  <form method="dialog" class="modal-ia">
+    <h2 id="titulo-quitar-ia"></h2>
+    <div class="modal-ia-acciones"><button value="cancelar" autofocus>Cancelar</button><button value="quitar">Quitar</button></div>
+  </form>
+</dialog>
+<dialog id="editor-ia" aria-labelledby="titulo-editor-ia">
+  <form class="modal-ia" id="form-ia">
+    <header class="modal-ia-cab"><h2 id="titulo-editor-ia">Agregar IA</h2></header>
+    <label class="modal-ia-campo">Nombre<input name="nombre" maxlength="40" required type="text"></label>
+    <label class="modal-ia-campo">Comando<input name="comando" class="mono" required type="text" placeholder="mi-ia {prompt}"></label>
+    <label>Entrada del mensaje <select name="entrada"><option value="argumento">Argumento {prompt}</option><option value="stdin">Entrada estándar</option></select></label>
+    <p class="modal-ia-seguro">El comando se ejecuta con tus permisos de usuario fuera del sandbox.</p>
+    <p class="modal-ia-ayuda" id="entrada-ia-ayuda"></p>
+    <label>Plan <select name="plan"><option value="gratuita">Gratuita</option><option value="pago">De pago</option></select></label>
+    <div class="modal-ia-campo"><span id="titulo-color" class="modal-ia-etiqueta">Color del monograma</span>
+      <input type="hidden" name="color"><div class="modal-ia-colores" id="colores-ia" role="group" aria-labelledby="titulo-color"></div>
+    </div>
+    <button id="probar-ia" type="button">Probar comando</button>
+    <output id="resultado-ia" role="status"></output>
+    <div class="modal-ia-acciones"><button id="cancelar-ia" type="button">Cancelar</button><button type="submit">Guardar</button></div>
+  </form>
+</dialog>
 <script src="/app.js"></script>
 <script src="/apariencia.js"></script>
 <script src="/skills-fijas.js"></script>

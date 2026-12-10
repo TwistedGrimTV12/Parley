@@ -194,8 +194,18 @@ export const test = base.extend<{
       name: `parley_${puerto}`,
       value: crypto.createHash('sha256').update(`parley-sesion:${secreto}`).digest('hex'),
     };
-    const proc = spawn('python3', [path.join(RAIZ_REPO, 'servidor.py')], {
-      cwd: RAIZ_REPO,
+    // El servidor guarda config.json y uso.json junto a servidor.py.
+    const programa = path.join(baseTmp, 'programa');
+    fs.mkdirSync(programa);
+    for (const archivo of fs.readdirSync(RAIZ_REPO)) {
+      if (/\.(py|js|css|html|webmanifest)$/.test(archivo) || archivo === 'VERSION') {
+        fs.copyFileSync(path.join(RAIZ_REPO, archivo), path.join(programa, archivo));
+      }
+    }
+    fs.cpSync(path.join(RAIZ_REPO, 'iconos'), path.join(programa, 'iconos'), { recursive: true });
+    fs.cpSync(path.join(RAIZ_REPO, 'web/dist'), path.join(programa, 'web/dist'), { recursive: true });
+    const proc = spawn('python3', [path.join(programa, 'servidor.py')], {
+      cwd: programa,
       env: {
         ...process.env,
         PATH: `${carpetaBin}${path.delimiter}${process.env.PATH ?? ''}`,
