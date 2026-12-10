@@ -294,6 +294,23 @@
     "Tu navegador no soporta dictado por voz (Web Speech API).":
       "Your browser does not support voice dictation (Web Speech API).",
     "Escuchando…": "Listening…",
+    "Creado": "Created",
+    "Modificado": "Modified",
+    "Adjunto": "Attached",
+    "Archivo": "File",
+    "Abierto en el panel": "Shown in the panel",
+    "Abrir en el panel": "Open in the panel",
+    "línea": "line",
+    "líneas": "lines",
+    "No hay vista previa de este tipo de archivo. Puedes descargarlo con el botón inferior.": "There is no preview for this file type. You can download it with the button below.",
+    "Este archivo no es de texto.": "This file is not text.",
+    "Sin cambios de texto.": "No text changes.",
+    "No hay versión anterior para comparar (archivo nuevo o demasiado grande).": "There is no earlier version to compare (new or too large a file).",
+    "Copiar": "Copy",
+    "Copiado": "Copied",
+    "No se pudo copiar al portapapeles": "Could not copy to the clipboard",
+    "Cargando…": "Loading…",
+    "No se pudo abrir.": "Could not open it.",
   };
 
   const norm = s => s.replace(/\s+/g, " ").trim();
