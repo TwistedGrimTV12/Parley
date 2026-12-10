@@ -878,6 +878,49 @@ class Parar(Base):
             self.assertFalse(json.loads(c)["parado"])
 
 
+class LlevarContexto(Base):
+    def _chat_largo(self):
+        return {"mensajes": [{"autor": "Tú" if i % 2 else "Claude", "texto": f"M{i:03d} " + "x" * 800, "chips": []}
+                             for i in range(1, 61)]}
+
+    def test_el_mensaje_trasladado_cabe_sin_recortarse(self):
+        r = servidor.contexto_para_llevar(self._chat_largo(), "gemini")
+        self.assertNotIn("recortado…", r["texto"])
+        self.assertLessEqual(len(r["texto"]) + 600, servidor.MAX_HISTORIAL)   # sitio para la petición nueva
+        self.assertIn("M060", r["texto"])
+
+    def test_la_ruta_del_adjunto_sobrevive_al_segundo_turno(self):
+        r = servidor.contexto_para_llevar(self._chat_largo(), "gemini")
+        mensajes = [{"autor": "Tú", "texto": r["texto"] + "pide A", "chips": [], "archivos": [r["adjunto"]]},
+                    {"autor": "Gemini", "texto": "y" * 3000, "chips": []},
+                    {"autor": "Tú", "texto": "z" * 3000 + " pide B", "chips": []},
+                    {"autor": "Gemini", "texto": "w" * 3000, "chips": []},
+                    {"autor": "Tú", "texto": "q" * 3000 + " pide C", "chips": []}]
+        p = servidor.armar_prompt("Gemini", {}, mensajes)
+        self.assertIn("mensajes anteriores omitidos", p)      # el primero ya salió del historial
+        self.assertIn(str(servidor.ADJUNTOS / r["adjunto"]), p)
+
+    def test_las_ias_de_solo_texto_no_reciben_una_ruta_que_no_pueden_abrir(self):
+        r = servidor.contexto_para_llevar(self._chat_largo())
+        m = [{"autor": "Tú", "texto": "hola", "chips": [], "archivos": [r["adjunto"]]}]
+        p = servidor.armar_prompt(servidor.NOMBRE_OPENROUTER, {}, m)
+        self.assertNotIn("continúa otra de Parley", p)
+
+    def test_el_primer_mensaje_para_ias_de_solo_texto_no_manda_leer_el_archivo(self):
+        for ia in ("deepseek", "aistudio"):
+            t = servidor.contexto_para_llevar(self._chat_largo(), ia)["texto"]
+            self.assertNotIn("adjunta", t, ia)
+            self.assertNotIn("lee el archivo", t, ia)
+            self.assertIn("tramo más reciente", t, ia)
+        for ia in ("todos", "gemini", ""):
+            t = servidor.contexto_para_llevar(self._chat_largo(), ia)["texto"]
+            self.assertIn("lee el archivo", t, ia)
+
+    def test_archivos_null_en_un_mensaje_no_rompe_el_prompt(self):
+        m = [{"autor": "Tú", "texto": "hola", "chips": [], "archivos": None}]
+        self.assertIn("hola", servidor.armar_prompt("Claude", {}, m))
+
+
 class Prompt(Base):
     def test_las_ias_saben_proponer_opciones_y_no_mezclar_otras_sesiones(self):
         p = servidor.armar_prompt("Claude", {}, [{"autor": "Tú", "texto": "hola", "chips": []}])
