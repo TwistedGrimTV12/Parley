@@ -58,6 +58,9 @@ MAX_CONTINUACIONES_TIEMPO = 3  # continuaciones automáticas tras agotar el tiem
 # Caracteres de historial que se envían en cada turno (más = más tokens). agy recibe todo el prompt como
 # un solo argumento y Linux no acepta argumentos de más de 128 KiB: 15 000 caracteres quedan muy por debajo.
 MAX_HISTORIAL = 15000
+# Tramo que ↪ «llevar contexto» pega en el primer mensaje: deja sitio a la intro y a lo que escriba el usuario
+# para que ese mensaje no pase de MAX_HISTORIAL y recortar_historial() no lo corte.
+MAX_TRAMO_LLEVADO = 6000
 MAX_CUERPO = 5_000_000       # bytes máximos de una petición JSON (mensajes, ajustes)
 MAX_ADJUNTO = 200 * 1024 * 1024   # bytes máximos de un archivo adjunto (llega tal cual y se escribe por trozos)
 # Clave nueva en cada arranque. Va dentro de la página y el servidor la exige en cada petición:
@@ -587,7 +590,7 @@ def exportar_todas(formato, ids):
 def contexto_para_llevar(conv, ia=""):
     """Prepara «llevar este chat a otra IA»: guarda la transcripción COMPLETA como adjunto y devuelve
     {"adjunto", "tamano", "texto", "recortado"}. `texto` es el primer mensaje del chat nuevo: la intro más el
-    tramo reciente (hasta MAX_HISTORIAL) y, si hubo recorte, la ruta del archivo con todo."""
+    tramo reciente (hasta MAX_TRAMO_LLEVADO) y, si hubo recorte, la ruta del archivo con todo."""
     completo = exportar_conversacion(conv, "md")
     base = re.sub(r"[^\w\-]", "_", Path(completo["nombre"]).stem)[:60] or "conversacion"
     nombre = f"{next(_IDS)}_contexto_{base}.md"
@@ -595,8 +598,8 @@ def contexto_para_llevar(conv, ia=""):
     ruta = ADJUNTOS / nombre
     _escribir_privado_atomico(ruta, completo["contenido"])
     lineas = [f"[{m['autor']}]: {m['texto'].strip()}" for m in conv["mensajes"]]
-    reciente = recortar_historial(lineas)
-    recortado = len("\n\n".join(lineas)) > MAX_HISTORIAL
+    reciente = recortar_historial(lineas, MAX_TRAMO_LLEVADO)
+    recortado = len("\n\n".join(lineas)) > MAX_TRAMO_LLEVADO
     nombres_ia = {"claude": "Claude", "gemini": "Gemini", "codex": "Codex",
                   "deepseek": "OpenRouter", "aistudio": "Gemini AI Studio"}
     destino = (" con todas las IAs activas" if ia == "todos" else
@@ -1275,6 +1278,13 @@ def armar_prompt(quien, config, mensajes, proyecto=None, rol=None, equipo=None, 
         pauta = recursos.pauta_para_ia(config.get("recursos"), recursos.memoria_disponible_mb())
         entorno = (f"Trabajan en la carpeta {TRABAJO}: puedes leer, crear y editar archivos ahí.\n"
                    f"{acceso}{contexto_proyecto(proyecto)}{skills}{pauta_subagentes_claude(quien, config, rol)}{pauta}")
+    if not solo_texto:   # el mensaje de ↪ puede salir del historial recortado: la ruta del archivo no
+        for m in mensajes:
+            ctx = next((n for n in m.get("archivos", []) if RE_CONTEXTO.match(n)), None)
+            if ctx:
+                entorno += (f"Esta conversación continúa otra de Parley. La transcripción completa del chat anterior "
+                            f"está en {ADJUNTOS / ctx}: léela si necesitas lo anterior.\n")
+                break
     if config.get("idioma_ias") == "en":
         entorno += "Idioma: el usuario prefiere English. Responde en inglés, salvo que te pida expresamente otro idioma.\n"
     de_texto = [x + (" (modelo variable)" if x == NOMBRE_OPENROUTER else "") for x in otros if x in SOLO_TEXTO]
