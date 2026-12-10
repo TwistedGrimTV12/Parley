@@ -348,6 +348,15 @@ MODELO_AISTUDIO = "gemini/gemini-3.1-flash-lite"
 NOMBRE_OPENROUTER = "OpenRouter free"
 NOMBRE_AISTUDIO = "Gemini AI Studio"
 SOLO_TEXTO = (NOMBRE_OPENROUTER, NOMBRE_AISTUDIO)     # colegas sin herramientas: no ven archivos ni skills ni imágenes
+_HERRAMIENTAS_ESCRITURA_CLAUDE = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
+_HERRAMIENTAS_LECTURA_CLAUDE = frozenset({
+    "Read", "Glob", "Grep", "LS", "WebFetch", "WebSearch", "Skill", "TodoRead", "TodoWrite", "AskUserQuestion",
+})
+_HERRAMIENTAS_ESCRITURA_GEMINI = frozenset({"write_file", "edit_file"})
+_HERRAMIENTAS_LECTURA_GEMINI = frozenset({
+    "read_file", "search_web", "list_resources", "read_resource", "update_steps", "ask_question",
+    "batch_search", "read_slices", "quick_outline",
+})
 SIN_DATOS_DEEPSEEK = 120     # segundos sin recibir ni un byte (ni siquiera «keep-alive») antes de darla por colgada
 CARPETAS_SKILLS = [p for p in (HOME / ".claude" / "skills", HOME / ".claude" / "plugins") if p.exists()]
 
@@ -1816,6 +1825,23 @@ def responder_claude(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
                 elif bloque.get("type") == "tool_use":
                     nombre = bloque.get("name", "?")
                     entrada = bloque.get("input", {}) or {}
+                    foto = marcha.get("foto") if marcha else None
+                    if foto:
+                        if nombre == "Skill" or nombre in _HERRAMIENTAS_LECTURA_CLAUDE:
+                            foto.registrar_herramienta(nombre, escritura=False)
+                        elif nombre in _HERRAMIENTAS_ESCRITURA_CLAUDE:
+                            foto.registrar_herramienta(
+                                nombre,
+                                ruta=entrada.get("file_path") or entrada.get("notebook_path"),
+                                escritura=True,
+                            )
+                        else:
+                            foto.registrar_herramienta(
+                                nombre,
+                                texto=str(entrada.get("command") or entrada),
+                                escritura=True,
+                                shell=True,
+                            )
                     if nombre == "Skill":
                         enviar({"t": "chip", "tipo": "skill", "v": str(entrada.get("skill", "skill"))})
                     else:
@@ -1935,6 +1961,23 @@ def responder_gemini(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
                 estado["pasos"].add(paso.get("step_index"))
                 nombre = paso.get("tool_name") or "herramienta"
                 params = (paso.get("tool_info") or {}).get("parameters") or {}
+                foto = marcha.get("foto") if marcha else None
+                if foto:
+                    if nombre in _HERRAMIENTAS_LECTURA_GEMINI:
+                        foto.registrar_herramienta(nombre, escritura=False)
+                    elif nombre in _HERRAMIENTAS_ESCRITURA_GEMINI:
+                        foto.registrar_herramienta(
+                            nombre,
+                            ruta=params.get("Path") or params.get("path"),
+                            escritura=True,
+                        )
+                    else:
+                        foto.registrar_herramienta(
+                            nombre,
+                            texto=str(params.get("CommandLine") or params),
+                            escritura=True,
+                            shell=True,
+                        )
                 detalle = next((str(v) for v in params.values() if isinstance(v, str) and v.strip()), "")
                 if detalle and ("\\" in detalle or "/" in detalle) and " " not in detalle and "\n" not in detalle:
                     detalle = Path(detalle).name or detalle
@@ -2036,15 +2079,30 @@ def responder_codex(config, enviar, mensajes, marcha=None, proyecto=None, rol=No
                     enviar({"t": "razonamiento", "v": rtxt})
             elif itipo == "command_execution":
                 cmd = re.sub(r"^(?:(?:/usr)?/bin/)?(?:ba)?sh\s+-lc\s+", "", str(item.get("command") or "").strip())
+                foto = marcha.get("foto") if marcha else None
+                if foto:
+                    foto.registrar_herramienta("Bash", texto=cmd, escritura=True, shell=True)
                 emitir_chip(iid, f"Bash: {cmd}" if cmd else "Bash")
             elif itipo == "file_change":
-                archivos = [Path(str(c.get("path", ""))).name for c in (item.get("changes") or [])
+                cambios = item.get("changes") or []
+                foto = marcha.get("foto") if marcha else None
+                if foto:
+                    for c in cambios:
+                        if isinstance(c, dict) and c.get("path"):
+                            foto.registrar_herramienta("file_change", ruta=c.get("path"), escritura=True)
+                archivos = [Path(str(c.get("path", ""))).name for c in cambios
                             if isinstance(c, dict) and c.get("path")]
                 emitir_chip(iid, f"Archivo: {', '.join(archivos)}" if archivos else "Archivo")
             elif itipo == "mcp_tool_call":
+                foto = marcha.get("foto") if marcha else None
+                if foto:
+                    foto.registrar_herramienta("mcp", texto=str(item), escritura=True, shell=True)
                 nombre = item.get("tool") or item.get("server") or "mcp"
                 emitir_chip(iid, f"MCP: {nombre}")
             elif itipo == "web_search":
+                foto = marcha.get("foto") if marcha else None
+                if foto:
+                    foto.registrar_herramienta("web_search", escritura=False)
                 q = str(item.get("query") or "").strip()
                 emitir_chip(iid, f"Web: {q}" if q else "Web")
             elif itipo == "error" and item.get("message"):
@@ -2776,10 +2834,7 @@ def correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, conti
                 extra = " · sin razonamiento" if razon == "none" else f" · razonamiento {razon}"
             enviar({"t": "inicio", "modelo": pedido + extra})
             real = None
-            try:
-                foto = documentos.Instantanea(TRABAJO) if quien not in SOLO_TEXTO else None
-            except OSError:
-                foto = None
+            docs = []
             if quien == "Claude" and not CLAUDE:
                 texto, error = "", "No encuentro Claude Code. Revisa que `claude --version` funcione en una terminal."
             elif quien == "Gemini" and not AGY:
@@ -2820,11 +2875,30 @@ def correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, conti
                         t_plaza = time.monotonic()
                         texto = error = real = None
                         try:
+                            foto = documentos.Instantanea(TRABAJO) if quien not in SOLO_TEXTO else None
+                        except OSError:
+                            foto = None
+                        if foto is not None:
+                            marcha["foto"] = foto
+                        fallo_exc = False
+                        try:
                             texto, error, real = funcion(config, enviar, conv["mensajes"], marcha, conv.get("proyecto"), **extra_rol)
                         except Exception as exc:
+                            fallo_exc = True
                             error = exc     # se registra solo la categoría, nunca el mensaje
                             raise           # conservar la excepción original del proveedor
                         finally:    # también si el proveedor lanza una excepción: queda el intento registrado
+                            marcha.pop("foto", None)
+                            if foto is not None:
+                                if fallo_exc:
+                                    foto.descartar()
+                                else:
+                                    try:
+                                        docs_intento = foto.cerrar(texto_final=texto or "")
+                                        if docs_intento:
+                                            docs = docs_intento
+                                    except Exception:
+                                        foto.descartar()
                             registrar_rendimiento({
                                 "fecha": time.strftime("%Y-%m-%dT%H:%M:%S"), "turno": id_turno, "conv": id_conv,
                                 "ia": ia, "intento": intento + 1,
@@ -2857,10 +2931,6 @@ def correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, conti
         finally:
             with candado_proc:
                 en_marcha.pop(id_, None)
-        try:
-            docs = foto.cerrar() if foto else []
-        except Exception:      # un fallo al detectar archivos nunca debe perder la respuesta de la IA
-            docs = []
         detenido = marcha["detenido"]
         tiempo_agotado = bool(marcha.get("tiempo_agotado") and not detenido)
         if detenido:

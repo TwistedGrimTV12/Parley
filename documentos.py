@@ -11,12 +11,13 @@ from collections import deque
 import os
 import secrets
 import shutil
+import threading
 import time
 from pathlib import Path
 
 import extractores
 
-MAX_ARCHIVOS = 5000                 # archivos que se miran en la carpeta de trabajo
+MAX_ARCHIVOS = 20000                # archivos que se miran en la carpeta de trabajo
 MAX_COPIA = 2 * 1024 * 1024         # solo se copian (para el diff) los archivos de hasta 2 MB
 MAX_COPIA_TOTAL = 64 * 1024 * 1024  # y como mucho 64 MB por instantánea
 MAX_DOCUMENTOS = 30                 # tarjetas por turno
@@ -27,6 +28,20 @@ MAX_NODOS_LIMITE = 2000             # cota máxima aceptada por parámetro
 DIRS_IGNORADOS = {"node_modules", "__pycache__", "venv", "env", "archivos modificados"}
 CARPETA_VERSIONES = ".versiones"
 CARPETA_MODIFICADOS = "archivos modificados"
+
+_CANDADO_ACTIVAS = threading.Lock()
+_ACTIVAS = {}
+
+
+def _menciona(evidencias, rel, nombre):
+    rel_norm = rel.replace("\\", "/")
+    for ev in evidencias:
+        if not ev:
+            continue
+        s = str(ev).replace("\\", "/")
+        if rel_norm in s or (nombre and nombre in s):
+            return True
+    return False
 
 
 def _ignorado(nombre):
@@ -53,9 +68,16 @@ def _recorrer(trabajo):
 class Instantanea:
     def __init__(self, trabajo):
         self.trabajo = Path(trabajo)
+        self._trabajo_real = self.trabajo.resolve()
         self.meta = {}                                   # ruta -> (mtime_ns, tamaño)
         self.token = secrets.token_hex(6)
         self.tmp = self.trabajo / CARPETA_VERSIONES / f"_tmp-{self.token}"
+        self._registrada = False
+        self.vio_herramientas = False
+        self.uso_escritura = False
+        self.uso_shell = False
+        self.rutas_escritura = set()
+        self.evidencia_escritura = []
         copiado = 0
         for rel, p in _recorrer(self.trabajo):
             try:
@@ -71,35 +93,137 @@ class Instantanea:
                     copiado += st.st_size
                 except OSError:
                     pass
+        with _CANDADO_ACTIVAS:
+            _ACTIVAS.setdefault(self._trabajo_real, []).append(self)
+            self._registrada = True
+
+    def _desregistrar(self):
+        with _CANDADO_ACTIVAS:
+            lista = _ACTIVAS.get(self._trabajo_real)
+            if lista and self in lista:
+                lista.remove(self)
+                if not lista:
+                    _ACTIVAS.pop(self._trabajo_real, None)
+            self._registrada = False
+
+    def registrar_herramienta(self, nombre, ruta=None, texto="", escritura=False, shell=False):
+        with _CANDADO_ACTIVAS:
+            self.vio_herramientas = True
+            if escritura:
+                self.uso_escritura = True
+            if shell:
+                self.uso_shell = True
+            if ruta and escritura:
+                try:
+                    p = Path(ruta)
+                    if not p.is_absolute():
+                        p = self.trabajo / p
+                    rel = p.resolve().relative_to(self._trabajo_real).as_posix()
+                    if rel and not any(part.startswith(".") for part in Path(rel).parts):
+                        self.rutas_escritura.add(rel)
+                except (OSError, ValueError):
+                    pass
+                self.evidencia_escritura.append(str(ruta))
+            if texto and escritura:
+                self.evidencia_escritura.append(str(texto))
+
+    def _pertenece_a_este_turno(self, rel, nombre, otras, texto_final):
+        if rel in self.rutas_escritura:
+            return True
+        if any(rel in o.rutas_escritura for o in otras):
+            return False
+        if self.vio_herramientas and not self.uso_escritura:
+            return False
+        if self.rutas_escritura and not self.uso_shell:
+            return False
+        if otras:
+            self_menciona = _menciona(self.evidencia_escritura, rel, nombre) or _menciona(
+                [texto_final] if texto_final else [], rel, nombre
+            )
+            otra_menciona = any(_menciona(o.evidencia_escritura, rel, nombre) for o in otras)
+            if otra_menciona and not self_menciona:
+                return False
+            if not self.vio_herramientas and any(o.uso_escritura for o in otras) and not self_menciona:
+                return False
+        return True
 
     def descartar(self):
+        self._desregistrar()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def cerrar(self):
+    def cerrar(self, texto_final=""):
         """Compara con el estado actual y devuelve la lista de documentos (dicts para guardar en el mensaje)."""
         try:
-            return self._comparar()
+            return self._comparar(texto_final=texto_final)
         finally:
             self.descartar()
 
-    def _comparar(self):
+    def _comparar(self, texto_final=""):
         docs = []
-        cambios = []
-        for rel, p in _recorrer(self.trabajo):
+        candidatos = []
+        vistos = set()
+
+        def _evaluar(rel, p):
             try:
                 st = p.stat()
             except OSError:
-                continue
+                return
             antes = self.meta.get(rel)
             if antes is None:
                 if rel.startswith("adjuntos/"):
-                    continue               # subidas del usuario, no creaciones de la IA
-                cambios.append((rel, p, "creado"))
+                    return               # subidas del usuario, no creaciones de la IA
+                candidatos.append((rel, p, "creado", st.st_mtime_ns, st.st_size))
             elif antes != (st.st_mtime_ns, st.st_size):
-                cambios.append((rel, p, "modificado"))
+                candidatos.append((rel, p, "modificado", st.st_mtime_ns, st.st_size))
+
+        for rel, p in _recorrer(self.trabajo):
+            vistos.add(rel)
+            _evaluar(rel, p)
+
+        with _CANDADO_ACTIVAS:
+            rutas_extra = [r for r in self.rutas_escritura if r not in vistos]
+
+        for rel in rutas_extra:
+            p = self.trabajo / rel
+            try:
+                partes = Path(rel).parts
+                if (not partes or any(_ignorado(parte) for parte in partes)
+                        or p.is_symlink() or not p.is_file()):
+                    continue
+                if p.resolve().relative_to(self._trabajo_real).as_posix() != rel:
+                    continue
+            except (OSError, ValueError):
+                continue
+            _evaluar(rel, p)
+
+        with _CANDADO_ACTIVAS:
+            otras = [s for s in _ACTIVAS.get(self._trabajo_real, []) if s is not self]
+            cambios = [
+                c for c in candidatos
+                if self._pertenece_a_este_turno(c[0], c[1].name, otras, texto_final)
+            ]
+            for rel, p, _, mtime_ns, size in cambios:
+                if rel.startswith("adjuntos/"):
+                    continue
+                for o in otras:
+                    o.meta[rel] = (mtime_ns, size)
+                    if o.tmp.is_dir() and size <= MAX_COPIA:
+                        try:
+                            dest_o = o.tmp / rel
+                            dest_o.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copy2(p, dest_o)
+                        except OSError:
+                            pass
+            lista = _ACTIVAS.get(self._trabajo_real)
+            if lista and self in lista:
+                lista.remove(self)
+                if not lista:
+                    _ACTIVAS.pop(self._trabajo_real, None)
+            self._registrada = False
+
         cambios.sort(key=lambda c: c[0])
         guardado = self.trabajo / CARPETA_VERSIONES / self.token
-        for rel, p, estado in cambios[:MAX_DOCUMENTOS]:
+        for rel, p, estado, _, _ in cambios[:MAX_DOCUMENTOS]:
             try:
                 doc = self._documento(rel, p, estado, guardado)
             except OSError:
