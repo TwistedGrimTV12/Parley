@@ -44,8 +44,8 @@ const DOC_MD = {
   diff: null,
 };
 
-test.describe('08 · Panel de documento', () => {
-  test('abre diff desde la tarjeta, cambia de pestaña, copia y cierra con Esc devolviendo el foco', async ({
+for (const idioma of ['es', 'en']) {
+  test(`Panel de documento (${idioma}) · abre diff desde la tarjeta, cambia de pestaña, copia y cierra con Esc devolviendo el foco`, async ({
     page,
     servidor,
   }) => {
@@ -100,9 +100,10 @@ test.describe('08 · Panel de documento', () => {
       await route.fulfill({ json: ruta.includes('resumen.md') ? DOC_MD : DOC_DIFF });
     });
 
-    await page.addInitScript((id) => {
+    await page.addInitScript(({ id, idioma }) => {
+      localStorage.setItem('idioma', idioma);
       sessionStorage.setItem('conv', id);
-    }, CONV_ID);
+    }, { id: CONV_ID, idioma });
 
     await page.goto(`${servidor.url}/?chat=1`);
 
@@ -119,6 +120,14 @@ test.describe('08 · Panel de documento', () => {
     await expect(panel).toBeVisible();
     await expect(page.locator('body')).toHaveClass(/\bcon-panel\b/);
     await expect(tarjetaDiff).toHaveClass(/\babierto\b/);
+
+    if (idioma === 'en') {
+      await expect(panel.locator('#doc-copiar')).toHaveAttribute('title', 'Copy content');
+      await expect(panel.locator('#doc-copiar')).toHaveAttribute('aria-label', 'Copy content');
+      await expect(panel.getByRole('button', { name: 'Close document panel' })).toBeVisible();
+      await expect(panel.getByRole('tablist', { name: 'Document view' })).toBeVisible();
+      await expect(panel.locator('#doc-estado')).toContainText('Modified');
+    }
 
     const tabCambios = panel.locator('[data-doc-vista="cambios"]');
     const tabTexto = panel.locator('[data-doc-vista="texto"]');
@@ -146,7 +155,7 @@ test.describe('08 · Panel de documento', () => {
     const pieCopiar = page.locator('#doc-pie-copiar');
     await expect(pieCopiar).toBeVisible();
     await pieCopiar.click();
-    await expect(pieCopiar).toHaveText('Copiado');
+    await expect(pieCopiar).toHaveText(idioma === 'en' ? 'Copied' : 'Copiado');
 
     // Escape cierra el panel, quita body.con-panel y .abierto, y devuelve foco a la tarjeta
     await page.keyboard.press('Escape');
@@ -163,4 +172,4 @@ test.describe('08 · Panel de documento', () => {
     await expect(panel.locator('.doc-md h3')).toHaveText('Resumen');
     await expect(panel.locator('.doc-md strong')).toHaveText('prueba');
   });
-});
+}
