@@ -89,7 +89,18 @@
   function rolesDe(lista, modo) {
     const roles = lista.map(() => "");
     if (lista.length < 2) return roles;
-    if (modo === "revisar") {
+    if (modo === "orquestado" || modo === "auditado") {
+      roles.fill("ejecuta");
+      roles[0] = "planifica";
+      if (modo === "auditado") roles[roles.length - 1] = "audita";
+    } else if (modo === "colmena" || modo === "colmena-auditada") {
+      roles.fill("construye");
+      roles[0] = "planifica";
+      if (modo === "colmena-auditada") roles[roles.length - 1] = "audita";
+    } else if (modo === "delegado") {
+      roles.fill("ayuda");
+      roles[0] = "coordina";
+    } else if (modo === "revisar") {
       roles.fill("revisa");
       roles[0] = (fichaIa(lista[0])?.solo_texto ?? ["deepseek", "aistudio"].includes(lista[0])) ? "aconseja" : "ejecuta";
     } else if (modo === "consejo") {
@@ -101,6 +112,11 @@
   function resumen() {
     const modo = document.getElementById("modo")?.value || "libre";
     if (!disponibles().length) return "No hay ninguna IA conectada todavía.";
+    if (modo === "auditado" && equipo.length < 3) return "Elige quién planifica, quién ejecuta y quién audita.";
+    if (modo === "orquestado" && equipo.length < 2) return "Elige quién planifica y luego quién ejecuta cada tarea.";
+    if (modo === "colmena" && equipo.length < 3) return "Elige quién planifica y 2 o 3 que construyan a la vez.";
+    if (modo === "colmena-auditada" && equipo.length < 4) return "Elige quién planifica, 2 o 3 que construyan a la vez y quién audita.";
+    if (modo === "delegado" && equipo.length < 2) return "Elige quién coordina y de 1 a 3 ayudantes.";
     if (modo === "mejor-de-n") return "Elige de 2 a 4 IAs. Cada una trabaja por turno en su propia copia.";
     if (!equipo.length) return "Elige al menos una IA para responder.";
     if (equipo.length === 1) return `Responde solo ${NOMBRES_IA[equipo[0]]}.`;

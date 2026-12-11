@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parley · Grafo de la ronda</title>
+<meta name="chat-token" content="__CHAT_TOKEN__">
+<link rel="icon" href="/icono.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/grafo.css">
+<script src="/tema-inicial.js"></script>
+</head>
+<body>
+<main class="app">
+  <header class="cab">
+    <h1>Grafo de la ronda</h1>
+    <span class="chip" id="modo"></span>
+    <span class="chip" id="progreso" aria-live="polite"></span>
+    <span class="espacio"></span>
+    <button type="button" id="refrescar" class="boton" title="Volver a pedir el estado al servidor">Actualizar</button>
+  </header>
+  <p class="aviso" id="aviso" role="status" hidden></p>
+  <div class="tablero">
+    <section class="lienzo-wrap" aria-label="Turnos de la ronda">
+      <div id="vistas" role="group" aria-label="Vista de la ronda" hidden>
+        <button class="boton" type="button" id="ver-turnos" aria-pressed="true">Turnos</button>
+        <button class="boton" type="button" id="ver-dependencias" aria-pressed="false">Dependencias</button>
+      </div>
+      <ol id="dependencias" aria-label="Dependencias de las tareas" hidden></ol>
+      <ol class="flujo" id="flujo"></ol>
+      <ul class="leyenda" aria-label="Leyenda de estados">
+        <li><i class="s-ok">✓</i>Terminó</li>
+        <li><i class="s-curso">●</i>Hablando</li>
+        <li><i class="s-error">✕</i>Falló</li>
+        <li><i class="s-detenido">■</i>Detenido</li>
+        <li><i class="s-espera">○</i>Esperando turno</li>
+        <li><i class="s-omitido">–</i>Omitido</li>
+      </ul>
+    </section>
+    <aside class="detalle" aria-label="Detalle del nodo">
+      <h2 id="det-titulo">Detalle</h2>
+      <dl id="det-lista"></dl>
+      <p class="vacio" id="det-vacio">Elige un nodo para ver su modelo, su duración y su nota.</p>
+    </aside>
+  </div>
+</main>
+<script src="/grafo.js"></script>
+</body>
+</html>

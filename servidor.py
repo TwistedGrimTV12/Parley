@@ -49,6 +49,7 @@ import actualizador  # noqa: E402
 import aislamiento  # noqa: E402
 import registro_ias  # noqa: E402
 import control_gasto  # noqa: E402
+import orquestado  # noqa: E402
 import mejor_de_n  # noqa: E402
 import espacios_git  # noqa: E402
 import instalador_ias  # noqa: E402
@@ -739,14 +740,14 @@ def turno_de(id_):
 def respondiendo():
     """Ids de las conversaciones donde ahora mismo responde una IA."""
     with candado:
-        return [id_ for id_, t in turnos.items() if t.locked()]
+        return sorted({id_.partition("#")[0] for id_, t in turnos.items() if t.locked()})
 
 
 def tareas_en_marcha():
     """Para /tareas: qué IA responde en cada conversación, desde cuándo y si lleva rato sin señales."""
     ahora = time.monotonic()
     with candado_proc:
-        vivas = [(id_, dict(m)) for id_, m in en_marcha.items()]
+        vivas = [(id_.partition("#")[0], dict(m)) for id_, m in en_marcha.items()]
     titulos = {c.get("id"): c.get("titulo") for c in listar_conversaciones()} if vivas else {}
     res = []
     for id_, m in vivas:
@@ -765,23 +766,23 @@ def parar(id_):
     en_ronda = bool(ronda and not ronda.terminada)
     if en_ronda:
         ronda.parar = True      # no empieza ningún turno más
+    clave = str(id_ or "")
     with candado_proc:
-        marcha = en_marcha.get(str(id_ or ""))
-        proc = marcha and marcha["proc"]
-        cortar = marcha and marcha.get("cortar")   # IAs sin proceso (DeepSeek): cierra su conexión
-        if proc and proc.poll() is None:
-            marcha["detenido"] = True
-        elif cortar:
-            marcha["detenido"] = True
-            proc = None
-        elif marcha:
+        # Una ronda de Colmena tiene varias IAs a la vez en la misma conversación: sus claves son «id#subtarea».
+        marchas = [m for k, m in en_marcha.items() if k == clave or k.startswith(clave + "#")]
+        a_matar, a_cortar = [], []
+        for marcha in marchas:
+            proc, cortar = marcha["proc"], marcha.get("cortar")   # IAs sin proceso (DeepSeek): cierra su conexión
             marcha["detenido"] = True    # entre reintentos no hay proceso ni conexión: basta marcarlo para cortar la espera
-            return True
-        else:
+            if proc and proc.poll() is None:
+                a_matar.append(proc)
+            elif cortar:
+                a_cortar.append(cortar)
+        if not marchas:
             return en_ronda
-    if proc:
+    for proc in a_matar:
         matar(proc)
-    else:
+    for cortar in a_cortar:
         cortar()
     return True
 
@@ -1172,14 +1173,32 @@ def recortar_historial(lineas, maximo=None):
 # Un modo reparte ROLES entre las IAs de la ronda. «libre» = sin roles (como siempre).
 MODOS = {
     "libre": "Cada IA responde a su manera",
+    "auditado": "La última IA audita el trabajo con citas comprobadas",
+    "orquestado": "La primera IA planifica y las demás ejecutan sus tareas por turno",
+    "colmena": "La primera IA planifica y 2 o 3 constructores trabajan a la vez en tareas independientes",
+    "delegado": "La primera IA coordina: reparte tareas a 1-3 ayudantes, que trabajan a la vez, y luego integra sus resultados",
     "revisar": "La primera hace el trabajo y las demás lo revisan (solo si hubo cambios)",
     "consejo": "Nadie edita: cada IA opina y la última resume y recomienda",
 }
-ROLES_SOLO_LECTURA = ("revisor", "consejero", "sintesis")
+MODOS_ORQUESTADOS = ("orquestado", "auditado", "colmena", "delegado")   # los que reparten un plan JSON entre constructores
+MODOS_PARALELOS = ("colmena", "delegado")                           # los que corren sus constructores a la vez
+MAX_COLMENA = 3                                              # constructores a la vez (RAM y CPU del equipo)
+hilos_colmena = threading.BoundedSemaphore(MAX_COLMENA)      # tope real, también con varias conversaciones a la vez
+ROLES_SOLO_LECTURA = ("revisor", "consejero", "sintesis", "planificador", "auditor", "integrador")
 
 
-def roles_de_modo(modo, ias):
+def roles_de_modo(modo, ias, auditor=False):
     """Un rol por IA (None = sin rol). OpenRouter free y Gemini AI Studio no tienen herramientas: nunca son «ejecutor»."""
+    if modo == "auditado" and len(ias) >= 3:
+        return ["planificador"] + ["constructor"] * (len(ias) - 2) + ["auditor"]
+    if modo == "delegado" and len(ias) >= 3:      # la lista ya trae al coordinador repetido al final (ver Ronda)
+        return ["planificador"] + ["constructor"] * (len(ias) - 2) + ["integrador"]
+    if modo == "colmena" and len(ias) >= 2:
+        if auditor and len(ias) >= 3:
+            return ["planificador"] + ["constructor"] * (len(ias) - 2) + ["auditor"]
+        return ["planificador"] + ["constructor"] * (len(ias) - 1)
+    if modo == "orquestado" and ias:
+        return ["planificador"] + ["constructor"] * (len(ias) - 1)
     if modo == "revisar":
         if len(ias) < 2:
             return [None] * len(ias)
@@ -1385,6 +1404,33 @@ def armar_prompt(quien, config, mensajes, proyecto=None, rol=None, equipo=None, 
                 break
     if config.get("idioma_ias") == "en":
         entorno += "Idioma: el usuario prefiere English. Responde en inglés, salvo que te pida expresamente otro idioma.\n"
+    if rol == "planificador":
+        entorno += ("PLANIFICACIÓN DE SOLO LECTURA. Divide el pedido en una tarea por participante de esta lista, "
+                    f"en este orden: {', '.join(config.get('_constructores', otros))}. Responde solo con un array JSON. Cada objeto tiene "
+                    f'"departamento" (uno de {", ".join(orquestado.DEPARTAMENTOS)}), '
+                    '"tarea" (texto concreto, hasta 1200 caracteres) y "depende_de" (lista de números de tareas '
+                    'anteriores imprescindibles, numeradas desde 1). Ejemplo para una tarea: '
+                    '[{"departamento":"Programación","tarea":"Implementar el cambio pedido","depende_de":[]}]. No ejecutes las tareas.\n')
+        if config.get("_delegado"):
+            entorno += ("Eres el COORDINADOR: reparte el trabajo entre tus ayudantes y, cuando terminen, hablarás otra vez "
+                        "para integrar sus resultados. Pide a cada uno algo concreto y comprobable.\n")
+        if config.get("_paralelo") and (not config.get("_delegado") or len(config.get("_constructores", ())) > 1):
+            entorno += ("Los constructores trabajarán A LA VEZ en las mismas carpetas. Reparte tareas que no toquen los mismos "
+                        "archivos; si dos tareas necesitan editar el mismo archivo, la segunda debe depender de la primera "
+                        'en "depende_de". Las tareas sin dependencias se ejecutan en paralelo.\n')
+    elif rol == "auditor":
+        entorno += ("AUDITORÍA DE SOLO LECTURA. Contrasta el pedido con los archivos que trabajaron los constructores. "
+                    'Responde solo con un objeto JSON con "veredicto" ("PASS" o "FAIL"), "motivo" y "citas": '
+                    'de 1 a 8 objetos con "archivo" (ruta relativa a tu carpeta de trabajo), "linea" (desde 1) '
+                    'y "texto" (contenido literal de esa línea, no vacía). No edites archivos.\n')
+    elif rol == "integrador":
+        entorno += ("INTEGRACIÓN DE SOLO LECTURA. Delegaste tareas y tus ayudantes ya respondieron arriba. Estado de cada una:\n"
+                    f"{config.get('_resumen_delegacion') or '(sin datos)'}\n"
+                    "Lee lo que hicieron (puedes mirar los archivos, sin editarlos) y responde al usuario: qué se logró, qué "
+                    "falló o quedó sin hacer, y el siguiente paso. No des por hecho nada que no esté comprobado ni lo que "
+                    "falló. No edites archivos ni ejecutes comandos.\n")
+    elif rol == "constructor":
+        entorno += f"Ejecuta esta parte del pedido del usuario: {config['_tarea_orquestada']}\n"
     de_texto = [x + (" (modelo variable)" if x == NOMBRE_OPENROUTER else "") for x in otros
                 if x in SOLO_TEXTO or x in propias]
     if len(de_texto) == 1:
@@ -3085,11 +3131,11 @@ def es_transitorio(error):
     return bool(error) and bool(TRANSITORIO.search(error))
 
 
-def correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, continuacion=None, historial_hasta=None):
+def correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, continuacion=None, historial_hasta=None, tarea=None, sub=None):
     """Como _correr_turno, pero si la conversación tiene un espacio Git la IA trabaja en su worktree."""
     rec = None if _TRABAJO_TURNO.get() else espacio_de(conv["id"])
     if rec is None:
-        return _correr_turno(conv, ia, salida, al_guardar, rol, equipo, continuacion, historial_hasta)
+        return _correr_turno(conv, ia, salida, al_guardar, rol, equipo, continuacion, historial_hasta, tarea, sub)
     if not espacios_git.existe(rec):     # nunca caer a TRABAJO: la IA tocaría la copia del usuario
         salida({"t": "error", "v": "El espacio Git de esta conversación ya no existe en el disco. "
                                    "Ciérralo en el panel de la rama para seguir."})
@@ -3097,13 +3143,13 @@ def correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, conti
     m1 = _TRABAJO_TURNO.set(espacios_git.carpeta_ia(rec))
     m2 = _ESPACIO_GIT.set(rec)
     try:
-        return _correr_turno(conv, ia, salida, al_guardar, rol, equipo, continuacion, historial_hasta)
+        return _correr_turno(conv, ia, salida, al_guardar, rol, equipo, continuacion, historial_hasta, tarea, sub)
     finally:
         _ESPACIO_GIT.reset(m2)
         _TRABAJO_TURNO.reset(m1)
 
 
-def _correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, continuacion=None, historial_hasta=None):
+def _correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, continuacion=None, historial_hasta=None, tarea=None, sub=None):
     """Hace hablar a una IA en la conversación y guarda su mensaje. `enviar(evento)` recibe los eventos en vivo
     (inicio, texto, chip, fin…). Devuelve {"texto", "detenido", "error", "documentos", "tiempo_agotado"}. Una IA a la vez por conversación."""
     quien = nombre_ia(ia) or NOMBRES_IA.get(ia, "Gemini")
@@ -3123,7 +3169,8 @@ def _correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, cont
                 marcas.setdefault("primer_texto", time.monotonic())
         if evento.get("t") == "chip":
             chips.append({"tipo": evento["tipo"], "v": evento["v"]})
-        salida(evento)
+        if rol != "auditor" or evento.get("t") != "texto":
+            salida(evento)  # el informe del auditor se publica en fin, después de comprobar las citas
 
     enviar = enviar_y_anotar
     inicio_t = time.monotonic()
@@ -3136,7 +3183,8 @@ def _correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, cont
             enviar({"t": "cola", "motivo": "memoria", "libre_mb": a, "minimo_mb": b})
         else:
             enviar({"t": "cola", "motivo": "procesos", "posicion": posicion, "activos": a, "tope": b})
-    with turno_de(id_):
+    clave = id_ if sub is None else f"{id_}#{sub}"   # `sub`: un turno paralelo de Colmena no espera a los demás
+    with turno_de(clave):
         marcha = {"proc": None, "detenido": False, "ia": ia, "t_inicio": time.monotonic()}
 
         def al_silencio(segundos):
@@ -3144,9 +3192,16 @@ def _correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, cont
             enviar({"t": "silencio", "segundos": segundos})
         marcha["al_silencio"] = al_silencio
         with candado_proc:
-            en_marcha[id_] = marcha
+            en_marcha[clave] = marcha
         try:
             config = leer_config()
+            if rol == "constructor":
+                config = dict(config, _tarea_orquestada=tarea)
+            elif rol == "planificador":
+                config = dict(config, _constructores=tarea, _paralelo=isinstance(tarea, _ConstructoresEnParalelo),
+                              _delegado=isinstance(tarea, _AyudantesDelegados))
+            elif rol == "integrador":
+                config = dict(config, _resumen_delegacion=tarea)
             propias = conv.get("skills_fijas") or []   # skills fijas de esta conversación: se suman a las globales
             if propias:
                 config["skills_fijas"] = list(dict.fromkeys([*(config.get("skills_fijas") or []), *propias]))
@@ -3205,6 +3260,7 @@ def _correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, cont
                             permitida, est_cupo, ticket_cupo = cupo_pago().reservar()
                             if not permitida:       # la llamada nunca llega a lanzarse
                                 enviar({"t": "cupo_agotado", **est_cupo})
+                                marcha["cupo_agotado"] = True
                                 texto, error, real = control_gasto.texto_cupo_agotado(est_cupo, quien), None, None
                                 break
                         for k in ("t_primera_linea", "t_lanzado", "codigo_salida", "entrada_caracteres", "tiempo_agotado",
@@ -3273,7 +3329,7 @@ def _correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, cont
                         break
         finally:
             with candado_proc:
-                en_marcha.pop(id_, None)
+                en_marcha.pop(clave, None)
         detenido = marcha["detenido"]
         tiempo_agotado = bool(marcha.get("tiempo_agotado") and not detenido)
         if detenido:
@@ -3287,8 +3343,17 @@ def _correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, cont
                          else aviso_limite_continuaciones(quien, max_cont))
             else:
                 aviso = aviso_tiempo_agotado(quien)
+            if rol in ("planificador", "constructor", "auditor", "integrador") and (not max_cont or (continuacion and continuacion[0] >= max_cont)):
+                aviso = "Se agotó el tiempo de esta tarea. Inicia otra ronda orquestada para retomarla."
             texto = (texto + "\n\n" if texto else "") + aviso
             error = None        # ya explicado: no mostrar además el «interrupted» crudo del programa
+        if rol == "auditor" and not (error or detenido or tiempo_agotado or marcha.get("cupo_agotado")
+                                     or texto.lstrip().startswith("❓")):
+            try:
+                texto = orquestado.comprobar_auditoria(texto, trabajo_turno())
+            except ValueError as e:
+                error = str(e)
+                texto = ""
         if error and not texto:
             texto = f"⚠️ {quien} devolvió un error:\n{error}"
         # "✓" = el modelo lo confirmó la propia IA; sin ✓ es solo el que pediste.
@@ -3319,7 +3384,7 @@ def _correr_turno(conv, ia, salida, al_guardar=None, rol=None, equipo=None, cont
             "documentos": docs,
             "segundos": segundos, "tiempos": tiempos})
     return {"texto": texto, "detenido": detenido, "error": bool(error), "documentos": len(docs),
-            "tiempo_agotado": tiempo_agotado, "indice": indice}
+            "tiempo_agotado": tiempo_agotado, "indice": indice, "cupo_agotado": bool(marcha.get("cupo_agotado"))}
 
 
 def aviso_tiempo_agotado(quien):
@@ -3353,13 +3418,22 @@ def tiempos_de(conv):
 class Ronda:
     """Una ronda de turnos que corre en el servidor. Guarda sus eventos en memoria para que cualquier
     ventana (también tras recargar) se pueda reenganchar con `esperar(desde)`."""
-    def __init__(self, conv, ias, modo="libre"):
+    def __init__(self, conv, ias, modo="libre", auditor=False):
         self.conv, self.ias = conv, list(ias)
         self.modo = modo if modo in MODOS else "libre"
-        self.roles = roles_de_modo(self.modo, self.ias)
-        self.equipo = [nombre_ia(x) or x for x in self.ias]
+        if self.modo == "delegado" and self.ias:
+            self.ias.append(self.ias[0])     # el coordinador vuelve a hablar al final, para integrar los resultados
+        self.roles = roles_de_modo(self.modo, self.ias, auditor)
+        self.paralelos = {}       # n -> inicio (monotonic) de los constructores de Colmena que trabajan ahora
+        self.equipo = [nombre_ia(x) or x for x in dict.fromkeys(self.ias)]   # el coordinador cuenta una sola vez
         self.reintento = False
         self.eventos = []
+        self.nodos = [{"n": n, "ia": ia, "nombre": nombre_ia(ia) or ia,
+                       "estado": "espera", "segundos": 0.0, "continuaciones": 0,
+                       "herramientas": 0, "modelo": "", "nota": ""}
+                      for n, ia in enumerate(self.ias)]
+        self.nodo_actual = None
+        self.inicio_turno = 0.0
         self.terminada = False
         self.motivo = ""          # fin | pregunta | parada | error
         self.parar = False
@@ -3369,6 +3443,7 @@ class Ronda:
     def emitir(self, ev):
         with self.cond:
             self.eventos.append(ev)
+            self._actualizar_grafo(ev)
             self.cond.notify_all()
 
     def esperar(self, desde, tiempo):
@@ -3382,6 +3457,39 @@ class Ronda:
         with self.cond:
             self.motivo, self.terminada = motivo, True
             self.eventos.append({"t": "ronda_fin", "motivo": motivo})
+            if self.nodo_actual is not None:
+                self._cerrar_nodo("detenido")
+            for n in list(self.paralelos):
+                self.nodos[n]["estado"] = "detenido"
+                self.paralelos.pop(n)
+            for nodo in self.nodos:
+                if nodo["estado"] == "espera":
+                    nodo["estado"], nodo["nota"] = "sin_turno", "La ronda terminó antes de que le tocara."
+            self.cond.notify_all()
+
+    def empezar_paralelo(self, n):
+        with self.cond:
+            self.paralelos[n] = time.monotonic()
+            self.nodos[n]["estado"] = "curso"
+
+    def volcar_paralelo(self, n, eventos, estado, nota=""):
+        """Un constructor de Colmena terminó: sus eventos entran juntos en el historial (el chat solo sabe pintar un
+        turno a la vez) y su nodo del grafo se cierra. Lo anterior ya está guardado en la conversación."""
+        with self.cond:
+            nodo = self.nodos[n]
+            inicio = self.paralelos.pop(n, None)
+            segundos = time.monotonic() - inicio if inicio is not None else 0.0
+            fin = next((e for e in reversed(eventos) if e.get("t") == "fin"), None)
+            if fin:
+                nodo["modelo"] = str(fin.get("modelo") or nodo["modelo"])
+                segundos = fin.get("segundos", segundos)
+            nodo["herramientas"] += sum(1 for e in eventos if e.get("t") == "chip" and e.get("tipo") == "herramienta")
+            nodo["segundos"] = round(nodo["segundos"] + segundos, 1)
+            nodo["estado"] = estado
+            if nota:
+                nodo["nota"] = nota
+            self.eventos.extend(eventos)
+            self.desde_turno = len(self.eventos)
             self.cond.notify_all()
 
     def turno_guardado(self):
@@ -3390,10 +3498,151 @@ class Ronda:
         with self.cond:
             self.desde_turno = len(self.eventos) + 1
 
+    def _cerrar_nodo(self, estado, segundos=None):
+        nodo = self.nodo_actual
+        if segundos is None:
+            segundos = time.monotonic() - self.inicio_turno
+        nodo["segundos"] = round(nodo["segundos"] + segundos, 1)
+        nodo["estado"] = estado
+        self.nodo_actual = None
+
+    def _actualizar_grafo(self, ev):
+        """Se llama bajo self.cond, al añadir el evento al historial de la ronda."""
+        t = ev.get("t")
+        if t == "turno":
+            n = ev.get("n")
+            if isinstance(n, int) and 0 <= n < len(self.nodos):
+                nodo = self.nodos[n]
+                self.nodo_actual = nodo
+                self.inicio_turno = time.monotonic()
+                nodo["estado"] = "curso"
+                nodo["continuaciones"] = max(nodo["continuaciones"], ev.get("continuacion", 0))
+        elif t == "omitido":
+            for nodo in self.nodos:
+                if nodo["ia"] == ev.get("ia") and nodo["estado"] == "espera":
+                    nodo["estado"], nodo["nota"] = "omitido", str(ev.get("motivo") or "")
+                    break
+        elif self.nodo_actual is not None:
+            nodo = self.nodo_actual
+            if t == "chip" and ev.get("tipo") == "herramienta":
+                nodo["herramientas"] += 1
+            elif t == "fin":
+                nodo["modelo"] = str(ev.get("modelo") or nodo["modelo"])
+                estado = "detenido" if ev.get("detenido") else "error" if ev.get("error") else "ok"
+                self._cerrar_nodo(estado, ev.get("segundos"))
+            elif t == "error":
+                nodo["nota"] = str(ev.get("v") or "")[:200]
+                self._cerrar_nodo("error")
+
+    def grafo(self):
+        """Foto coherente de los turnos, independiente del volumen del chat."""
+        with self.cond:
+            nodos = [dict(nodo, rol=rol or "") for nodo, rol in zip(self.nodos, self.roles)]
+            if self.nodo_actual is not None:
+                actual = nodos[self.nodo_actual["n"]]
+                transcurrido = time.monotonic() - self.inicio_turno
+                actual["segundos"] = round(actual["segundos"] + transcurrido, 1)
+            for n, inicio in self.paralelos.items():
+                nodos[n]["segundos"] = round(nodos[n]["segundos"] + time.monotonic() - inicio, 1)
+            return {"modo": self.modo, "activa": not self.terminada, "motivo": self.motivo, "nodos": nodos}
+
     def resumen(self):
         with self.cond:
             return {"activa": not self.terminada, "ias": self.ias, "desde": self.desde_turno,
                     "motivo": self.motivo, "modo": self.modo}
+
+
+class _ConstructoresEnParalelo(list):
+    """Lista de constructores que el planificador debe repartir sabiendo que trabajarán a la vez."""
+
+
+class _AyudantesDelegados(_ConstructoresEnParalelo):
+    """Ayudantes de un coordinador: él reparte el trabajo y después integra lo que le devuelvan."""
+
+
+def _colmena_constructores(ronda, conv, plan, fallidas):
+    """Corre las tareas del plan por oleadas: las independientes a la vez (con tope de MAX_COLMENA en todo el
+    servidor), las que dependen de otras cuando terminan sus requisitos. Los eventos de cada constructor se
+    guardan aparte y entran juntos en la ronda al acabar. Devuelve «parada», «pregunta», «error» o None."""
+    niveles = orquestado.grupos(plan)
+    resultado = None
+    max_cont = max(0, int(MAX_CONTINUACIONES_TIEMPO))
+    hechos = {}
+
+    def trabajar(n, tarea):
+        ia = ronda.ias[n]
+        buf = [{"t": "turno", "ia": ia, "n": n, "de": len(ronda.ias), "rol": "constructor"}]
+        pauta = orquestado.DEPARTAMENTOS[tarea["departamento"]]
+        try:
+            with hilos_colmena:
+                if ronda.parar:
+                    hechos[n] = (None, buf)
+                    return
+                ronda.empezar_paralelo(n)
+                # Sin continuación automática: tras el primer corte por tiempo la tarea se da por no completada.
+                r = correr_turno(conv, ia, buf.append, rol="constructor", equipo=ronda.equipo,
+                                 tarea=f'{tarea["tarea"]}\n{tarea["departamento"]}: {pauta}', sub=f"c{n}",
+                                 **({"continuacion": (max_cont, max_cont)} if max_cont else {}))
+            hechos[n] = (r, buf)
+        except Exception as e:   # un fallo de un constructor no puede tumbar a los demás
+            buf.append({"t": "error", "v": f"El turno falló: {e}"})
+            hechos[n] = ({"texto": "", "error": True, "detenido": False}, buf)
+
+    for nivel in range(1, max(niveles) + 1):
+        lote = []
+        for n, (tarea, nv) in enumerate(zip(plan, niveles), 1):
+            if nv != nivel:
+                continue
+            if ronda.parar:
+                break
+            if fallidas.intersection(tarea["depende_de"]):
+                ronda.emitir({"t": "omitido", "ia": ronda.ias[n], "motivo": "Falló una tarea previa necesaria."})
+                fallidas.add(n)
+                resultado = resultado or "error"
+                continue
+            lote.append((n, tarea))
+        hilos = [threading.Thread(target=trabajar, args=par, daemon=True) for par in lote]
+        for h in hilos:
+            h.start()
+        for h in hilos:
+            h.join()
+        for n, _ in lote:
+            r, buf = hechos[n]
+            if r is None:                      # ⏹ llegó antes de que le tocara un hueco
+                ronda.volcar_paralelo(n, [], "detenido")
+                resultado = "parada"
+                continue
+            fallo = r["error"] or r.get("tiempo_agotado") or r.get("cupo_agotado")
+            estado = "detenido" if r["detenido"] else "error" if fallo else "ok"
+            nota = ""
+            if fallo and not r["detenido"]:
+                nota = fallo if isinstance(fallo, str) else "El turno no completó su tarea."
+                buf.append({"t": "error", "v": nota})
+                fallidas.add(n)
+                resultado = resultado if resultado == "parada" else "error"
+            ronda.volcar_paralelo(n, buf, estado, nota)
+            if r["detenido"]:
+                resultado = "parada"
+            elif r["texto"].strip().startswith("❓") and resultado != "parada":
+                resultado = "pregunta"
+        if ronda.parar:
+            resultado = "parada"
+        if resultado in ("parada", "pregunta"):
+            break
+    return resultado
+
+
+def _resumen_delegacion(ronda, plan):
+    """Qué pasó con cada tarea delegada, para que el coordinador no dé por hecho lo que falló o no llegó a correr."""
+    estados = {"ok": "completada", "error": "falló", "detenido": "se detuvo", "omitido": "no se ejecutó",
+               "sin_turno": "no se ejecutó", "espera": "no se ejecutó", "curso": "no terminó"}
+    lineas = []
+    for n, tarea in enumerate(plan, 1):
+        nodo = ronda.nodos[n]
+        nota = f" ({nodo['nota']})" if nodo.get("nota") else ""
+        lineas.append(f"- Tarea {n} · {nodo['nombre']}: {estados.get(nodo['estado'], nodo['estado'])}{nota}. "
+                      f"Pedido: {tarea['tarea']}")
+    return "\n".join(lineas)
 
 
 def ejecutar_ronda(ronda, conv):
@@ -3401,6 +3650,8 @@ def ejecutar_ronda(ronda, conv):
     motivo = "fin"
     hubo_cambios = ronda.reintento  # un reintento de revisor ya pasó el filtro en su ronda original
     motivo_omision = "No hubo cambios que revisar."
+    plan = []
+    fallidas = set()
     try:
         for n, ia in enumerate(ronda.ias):
             if ronda.parar:
@@ -3409,6 +3660,34 @@ def ejecutar_ronda(ronda, conv):
             with ronda.cond:
                 ronda.desde_turno = len(ronda.eventos)
             rol = ronda.roles[n]
+            if rol == "auditor" and fallidas:
+                ronda.emitir({"t": "omitido", "ia": ia, "motivo": "Hay tareas sin completar."})
+                continue
+            if ronda.modo in MODOS_PARALELOS and rol == "constructor":
+                # Todos los constructores se reparten de una vez, al llegar al primero; el resto ya está hecho.
+                if n == ronda.roles.index("constructor"):
+                    resultado = _colmena_constructores(ronda, conv, plan, fallidas)
+                    if resultado in ("parada", "pregunta"):
+                        motivo = resultado
+                        break
+                    if resultado == "error":
+                        motivo = "error"
+                continue
+            asignacion = {}
+            if rol == "planificador":
+                nombres = [nombre for nombre, papel in zip(ronda.equipo, ronda.roles) if papel == "constructor"]
+                asignacion["tarea"] = (_AyudantesDelegados(nombres) if ronda.modo == "delegado" else
+                                       _ConstructoresEnParalelo(nombres) if ronda.modo == "colmena" else nombres)
+            if rol == "integrador":
+                asignacion["tarea"] = _resumen_delegacion(ronda, plan)
+            if rol == "constructor":
+                tarea = plan[n - 1]
+                if fallidas.intersection(tarea["depende_de"]):
+                    ronda.emitir({"t": "omitido", "ia": ia, "motivo": "Falló una tarea previa necesaria."})
+                    fallidas.add(n)
+                    continue
+                pauta = orquestado.DEPARTAMENTOS[tarea["departamento"]]
+                asignacion["tarea"] = f'{tarea["tarea"]}\n{tarea["departamento"]}: {pauta}'
             if rol == "revisor" and ronda.modo == "revisar" and not hubo_cambios:
                 ronda.emitir({"t": "omitido", "ia": ia, "motivo": motivo_omision})
                 continue
@@ -3429,7 +3708,7 @@ def ejecutar_ronda(ronda, conv):
                 ronda.emitir(ev_turno)
                 extra_cont = {"continuacion": (continuacion, max_cont)} if continuacion else {}
                 r = correr_turno(conv, ia, ronda.emitir, al_guardar=ronda.turno_guardado, rol=rol,
-                                 equipo=ronda.equipo, **extra_cont)
+                                 equipo=ronda.equipo, **asignacion, **extra_cont)
                 if rol == "ejecutor":
                     hubo_cambios = hubo_cambios or bool(r["documentos"]) or "```" in r["texto"]
                     motivo_omision = "El ejecutor falló." if (not hubo_cambios and r["error"]) else "No hubo cambios que revisar."
@@ -3450,12 +3729,49 @@ def ejecutar_ronda(ronda, conv):
                             break
                         continuacion += 1
                         continue
+                    if ronda.modo in MODOS_ORQUESTADOS:
+                        break  # la tarea fallida bloquea sus dependientes
                     motivo = "pregunta"
                     detener_ronda = True
                     break
                 break
             if detener_ronda:
                 break
+            if ronda.modo in MODOS_ORQUESTADOS:
+                fallo = r["error"] or r.get("tiempo_agotado") or r.get("cupo_agotado")
+                if rol == "auditor" and not fallo:
+                    veredicto = r["texto"].partition(" ")[0]
+                    with ronda.cond:
+                        ronda.nodos[n]["nota"] = r["texto"][:1600]
+                    if veredicto == "FAIL":
+                        fallo = r["texto"][:1600]
+                plan_invalido = False
+                if rol == "planificador" and not fallo:
+                    try:
+                        plan = orquestado.leer_plan(r["texto"], ronda.roles.count("constructor"))
+                    except ValueError as e:
+                        fallo = str(e)
+                        plan_invalido = True
+                        with candado:     # que el chat guardado siga mostrando el plan como rechazado
+                            i = r.get("indice")
+                            if i is not None and conv["id"] in conversaciones and i < len(conv["mensajes"]):
+                                conv["mensajes"][i]["plan_rechazado"] = True
+                                guardar(conv)
+                    else:
+                        with ronda.cond:
+                            for nodo, tarea, grupo in zip(ronda.nodos[1:], plan, orquestado.grupos(plan)):
+                                nodo.update(tarea)
+                                if ronda.modo in MODOS_PARALELOS:
+                                    nodo["grupo"] = grupo
+                if fallo:
+                    nota = fallo if isinstance(fallo, str) else "El turno no completó su tarea."
+                    with ronda.cond:
+                        ronda.nodos[n].update(estado="error", nota=nota)
+                    ronda.emitir({"t": "error", "v": nota, **({"plan_rechazado": True} if plan_invalido else {})})
+                    fallidas.add(n)
+                    motivo = "error"
+                    if rol == "planificador":
+                        break
     except Exception as e:   # no dejar la ronda colgada ni la ventana esperando
         ronda.emitir({"t": "error", "v": f"La ronda falló: {e}"})
         motivo = "error"
@@ -4003,9 +4319,12 @@ class Manejador(BaseHTTPRequestHandler):
             return self._canjear_secreto(ruta, consulta)
         if not self._con_sesion():
             return self._error(403, "Abre Parley desde su icono o con el lanzador: esta dirección necesita su enlace.")
-        if ruta in ("/", "/index.html"):
-            pagina = (CARPETA / "index.html").read_text(encoding="utf-8").replace("__CHAT_TOKEN__", CLAVE)
-            self._archivo(CARPETA / "index.html", pagina.encode("utf-8"))
+        if ruta in ("/", "/index.html", "/grafo"):
+            archivo = CARPETA / ("grafo.html" if ruta == "/grafo" else "index.html")
+            pagina = archivo.read_text(encoding="utf-8").replace("__CHAT_TOKEN__", CLAVE)
+            self._archivo(archivo, pagina.encode("utf-8"))
+        elif ruta in ("/grafo.js", "/grafo.css"):
+            self._archivo(CARPETA / ruta[1:])
         elif ruta[1:] in SCRIPTS_PROPIOS:      # lista blanca fija: nunca se arma una ruta con lo que pide el navegador
             self._archivo(CARPETA / ruta[1:])
         elif ruta == "/icono.svg":
@@ -4051,7 +4370,7 @@ class Manejador(BaseHTTPRequestHandler):
                 return self._error(403, "Solo desde la página del chat.")
             p = documentos.ruta_segura(TRABAJO, parse_qs(urlsplit(self.path).query).get("ruta", [""])[0])
             self._descarga(p) if p else self._error(404, "No existe.")
-        elif ruta not in ("/estado", "/ias", "/diagnostico", "/skills", "/modelos", "/conversaciones", "/ronda/eventos",
+        elif ruta not in ("/estado", "/ias", "/diagnostico", "/skills", "/modelos", "/conversaciones", "/ronda/eventos", "/ronda/grafo",
                           "/cuotas", "/documento", "/documentos/arbol", "/actualizacion", "/mcps",
                           "/costo", "/contexto", "/tareas", "/doctor", "/mejor-de-n/diff",
                           "/espacio-git", "/espacio-git/diff"):
@@ -4085,6 +4404,12 @@ class Manejador(BaseHTTPRequestHandler):
             self._json({"conversaciones": listar_conversaciones()})
         elif ruta == "/ronda/eventos":
             self._eventos_ronda()
+        elif ruta == "/ronda/grafo":
+            id_ = (parse_qs(urlsplit(self.path).query).get("conv") or [""])[0]
+            ronda = ronda_de(id_)
+            if not ronda:
+                raise ErrorPeticion(404, "No hay ninguna ronda en esa conversación.")
+            self._json(ronda.grafo())
         elif ruta == "/actualizacion":
             try:
                 self._json(actualizador.comprobar())
@@ -4711,8 +5036,8 @@ class Manejador(BaseHTTPRequestHandler):
                               if m.get("autor") in nombres_conocidos()), {})
         if (actual and (not actual.terminada or actual.modo != "libre")) or ultimo_ia.get("rol"):
             raise ErrorPeticion(409, "Esta conversación usa roles. Continúa mediante /ronda para conservarlos.")
-        if modo == "revisar":
-            raise ErrorPeticion(400, "Ejecutar y revisar requiere un equipo: usa /ronda.")
+        if modo in ("revisar", "orquestado", "auditado", "colmena", "delegado"):
+            raise ErrorPeticion(400, "Este modo requiere un equipo: usa /ronda.")
         rol = roles_de_modo(modo, [ia])[0]
         self._ndjson_cabeceras()
 
@@ -4773,19 +5098,52 @@ class Manejador(BaseHTTPRequestHandler):
                 raise ErrorPeticion(400, "Solo se regenera una respuesta normal; las de rondas con rol (ejecutar o "
                                          "revisar) pueden haber cambiado archivos. Inicia una ronda nueva.")
         modo = datos.get("modo") or "libre"
+        auditor = modo == "colmena" and bool(datos.get("auditor"))   # Colmena: la última IA audita
         if modo not in MODOS:
             raise ErrorPeticion(400, "«modo» tiene que ser " + ", ".join(MODOS) + ".")
         if reintentar:
             rol_original = ultimo.get("rol")
+            if rol_original in ("planificador", "constructor", "auditor", "integrador"):
+                raise ErrorPeticion(400, "Inicia otra ronda orquestada para conservar las dependencias.")
             if rol_original not in (None, "ejecutor", *ROLES_SOLO_LECTURA):
                 raise ErrorPeticion(400, "No se reconoce el rol del turno fallido. Inicia una ronda nueva.")
             modo = ("revisar" if rol_original in ("ejecutor", "revisor") else
                     "consejo" if rol_original in ROLES_SOLO_LECTURA else "libre")
+        elif modo == "auditado" and ias[-1] not in ("claude", "codex"):
+            raise ErrorPeticion(400, "El auditor debe poder leer los archivos en modo solo lectura. Elige Claude o Codex al final.")
+        elif modo == "auditado" and len(ias) < 3:
+            raise ErrorPeticion(400, "Elige un planificador, al menos un constructor y un auditor distinto.")
+        elif modo == "delegado":
+            ayudantes = ias[1:]
+            if not ayudantes:
+                raise ErrorPeticion(400, "Delegar necesita al menos un ayudante además del coordinador.",
+                                    "delegado_sin_ayudantes")
+            if len(ayudantes) > MAX_COLMENA:
+                raise ErrorPeticion(400, f"Máximo {MAX_COLMENA} ayudantes a la vez, para cuidar la RAM.",
+                                    "delegado_demasiados_ayudantes")
+            if es_personalizada(ias[0]) or any(map(sin_herramientas, ayudantes)):
+                raise ErrorPeticion(400, "Elige una IA integrada que coordine y ayudantes con herramientas.")
+        elif modo == "colmena":
+            constructores = ias[1:-1] if auditor else ias[1:]
+            if len(constructores) < 2:
+                raise ErrorPeticion(400, "Colmena necesita al menos 2 constructores que trabajen a la vez.",
+                                    "colmena_pocos_constructores")
+            if len(constructores) > MAX_COLMENA:
+                raise ErrorPeticion(400, f"Máximo {MAX_COLMENA} constructores a la vez, para cuidar la RAM.",
+                                    "colmena_demasiados_constructores")
+            if auditor and ias[-1] not in ("claude", "codex"):
+                raise ErrorPeticion(400, "El auditor debe leer los archivos en solo lectura: elige Claude o Codex, "
+                                         "distinto de los constructores.", "colmena_auditor_invalido")
+            if es_personalizada(ias[0]) or any(map(sin_herramientas, constructores)):
+                raise ErrorPeticion(400, "Elige una IA integrada que planifique y constructores con herramientas.")
+        elif modo in ("orquestado", "auditado") and (len(ias) < 2 or es_personalizada(ias[0])
+                                                      or any(map(sin_herramientas, ias[1:]))):
+            raise ErrorPeticion(400, "Elige primero una IA integrada que planifique y después uno o más constructores con herramientas.")
         elif modo == "revisar" and sin_herramientas(ias[0]):
             raise ErrorPeticion(400, "Para ejecutar y revisar, elige primero Claude, Gemini o Codex; "
                                     "las IAs de solo texto no pueden ejecutar cambios.")
         exigir_consentimiento_terceros(ias)   # tras los errores de petición (400), antes de crear la ronda
-        ronda = Ronda(conv["id"], ias, modo)
+        ronda = Ronda(conv["id"], ias, modo, auditor)
         if reintentar:
             ronda.roles = [rol_original]  # no recalcular sobre una selección de una sola IA
             ronda.reintento = True

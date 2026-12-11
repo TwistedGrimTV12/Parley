@@ -166,7 +166,7 @@ export const test = base.extend<{
 
     const carpetaBin = path.join(baseTmp, 'bin');
     fs.mkdirSync(carpetaBin, { recursive: true });
-    for (const nombre of ['claude', 'agy']) {
+    for (const nombre of ['claude', 'agy', 'codex']) {
       fs.writeFileSync(path.join(carpetaBin, nombre), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     }
 

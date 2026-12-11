@@ -220,7 +220,7 @@ const LOGO_IA = {
   aistudio: "/iconos/ias/aistudio.svg",
 };
 const logoIA = ia => LOGO_IA[ia] ? `<img class="logo-ia" src="${LOGO_IA[ia]}" alt="" width="16" height="16">` : "";
-const ETIQUETA_ROL = { ejecutor: "Ejecuta", revisor: "Revisa", consejero: "Aconseja", sintesis: "Resume" };
+const ETIQUETA_ROL = { planificador: "Planifica", constructor: "Ejecuta tarea", auditor: "Audita", ejecutor: "Ejecuta", revisor: "Revisa", consejero: "Aconseja", sintesis: "Resume", integrador: "Integra" };
 const AVATAR_DE_AUTOR = {
   "Tú": "/iconos/ias/tu.svg",
   Claude: LOGO_IA.claude,
@@ -237,7 +237,22 @@ function crearAvatar(autor, rol) {
   if (ETIQUETA_ROL[rol]) av.dataset.rol = rol;   // el CSS dibuja el anillo; el texto del rol va aparte
   return av;
 }
-function burbuja(autor, contenido = "", { modelo = "", chips = [], imagenes = [], archivos = [], razonamiento = "", segundos = null, documentos = [], rol = "", ia = null } = {}) {
+// El planificador de Colmena y el coordinador de Delegar responden con un array JSON; se enseña como tarjeta de tareas.
+function planComoTarjeta(raw, rechazado = false) {
+  const t = typeof raw === "string" ? raw.trim() : "";
+  if (!t.startsWith("[")) return null;
+  let plan;
+  try { plan = JSON.parse(t); } catch { return t.length < 32000 ? '<p class="plan-pendiente">Preparando el plan de tareas…</p>' : null; }
+  if (!Array.isArray(plan) || !plan.length || plan.some(x => !x || typeof x.tarea !== "string")) return null;
+  const items = plan.map((x, i) => {
+    const deps = Array.isArray(x.depende_de) ? x.depende_de.filter(Number.isInteger) : [];
+    const dep = deps.length ? `<span class="plan-dep">tras ${deps.map(d => "tarea " + d).join(" y ")}</span>` : '<span class="plan-dep">sin dependencias</span>';
+    const depto = typeof x.departamento === "string" && x.departamento ? `<span class="plan-depto">${esc(x.departamento)}</span>` : "";
+    return `<li class="plan-tarea"><div class="plan-cab"><strong>Tarea ${i + 1}</strong>${depto}${dep}</div><div class="plan-texto">${esc(x.tarea)}</div></li>`;
+  }).join("");
+  return `<div class="plan-tarjeta${rechazado ? " rechazado" : ""}"><div class="plan-titulo">Plan · ${plan.length} ${plan.length === 1 ? "tarea" : "tareas"}${rechazado ? " · rechazado" : ""}</div><ol>${items}</ol></div>`;
+}
+function burbuja(autor, contenido = "", { modelo = "", chips = [], imagenes = [], archivos = [], razonamiento = "", segundos = null, documentos = [], rol = "", ia = null, plan_rechazado = false } = {}) {
   const esIA = autor !== "Tú";
   const div = document.createElement("div");
   div.className = `msg ${autor.replace(/\s+/g, "-")}`;
@@ -317,8 +332,9 @@ function burbuja(autor, contenido = "", { modelo = "", chips = [], imagenes = []
     div.classList.toggle("con-error", esErr);
     if (!esIA) c.textContent = raw;
     else {
-      c.innerHTML = markdown(sinOpciones(raw));
-      ponerEncuesta(div, raw);
+      const tarjeta = (rol === "planificador" || rol === "coordinador") ? planComoTarjeta(raw, plan_rechazado) : null;
+      c.innerHTML = tarjeta ?? markdown(sinOpciones(raw));
+      ponerEncuesta(div, tarjeta ? "" : raw);
     }
     sucioTexto = false;
   };
@@ -806,7 +822,8 @@ function actualizarReintentos() {
   const ia = ultima.dataset.ia;
   if (!ia || (registroIAs && !iasActivas().includes(ia))) return;
   const esError = ultima.dataset.esError === "1";
-  if (!esError && ultima.querySelector(".avatar")?.dataset.rol) return;   // regenerar: solo respuestas normales
+  const rol = ultima.querySelector(".avatar")?.dataset.rol;
+  if (["planificador", "constructor", "auditor", "integrador"].includes(rol) || (!esError && rol)) return;   // regenerar: solo respuestas normales
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "reintentar";
@@ -943,7 +960,7 @@ async function leerRonda(convId, desde = 0, ias = []) {
     } else if (ev.t === "cupo_agotado") {
       mostrarToast("Cupo agotado. Puedes ampliarlo en Ajustes → Control de gasto.", "aviso");
     } else if (ev.t === "omitido") {
-      mostrarToast(`${NOMBRES_IA[ev.ia] || ev.ia} no revisa: ${ev.motivo || "nada que revisar"}`, "aviso");
+      mostrarToast(`${NOMBRES_IA[ev.ia] || ev.ia} omite su turno: ${ev.motivo || "sin tarea"}`, "aviso");
     } else if (ev.t === "inicio") {
       if (b) ponerEtiqueta(b.modelo, ev.modelo, false);
     } else if (ev.t === "modelo") {
@@ -1023,6 +1040,12 @@ async function leerRonda(convId, desde = 0, ias = []) {
       turnoActivo = null;
       iaActual = "";
       pintarTiempos();
+      // Si el servidor rechazó el plan y lo último en el chat es su tarjeta: que no parezca válido.
+      const tarjetaPrevia = ev.plan_rechazado ? [...document.querySelectorAll("#chat .msg")].at(-1)?.querySelector(".plan-tarjeta") : null;
+      if (tarjetaPrevia && !tarjetaPrevia.classList.contains("rechazado")) {
+        tarjetaPrevia.classList.add("rechazado");
+        tarjetaPrevia.querySelector(".plan-titulo")?.append(" · rechazado");
+      }
       burbuja("Sistema", "⚠️ " + (ev.v || "La ronda falló."));
     } else if (ev.t === "ronda_fin") {
       terminada = true;
@@ -1331,7 +1354,7 @@ async function turnos(lista, modo = $("modo").value, tarea = null) {
     if (modo === "mejor-de-n") {
       if (!tarea) { mostrarToast("Escribe la tarea que quieres comparar.", "aviso"); return; }
       await post("/mejor-de-n", { conv, ias: lista, ...tarea });
-    } else if (!await postRondaConConsentimiento({ ias: lista, conv, modo }, vigente)) return;
+    } else if (!await postRondaConConsentimiento({ ias: lista, conv, ...(modo === "colmena-auditada" ? { modo: "colmena", auditor: true } : { modo }) }, vigente)) return;
   } catch (e) {
     if (!vigente()) return;   // el aviso sería de otro chat
     if (e.status === 409 && modo !== "mejor-de-n") {
@@ -1342,7 +1365,8 @@ async function turnos(lista, modo = $("modo").value, tarea = null) {
     return;
   }
   if (!vigente()) return;
-  await leerRonda(conv, 0, lista);
+  // En Delegar el servidor añade al coordinador al final (integra los resultados): la barra debe contar ese turno.
+  await leerRonda(conv, 0, modo === "delegado" && lista.length ? [...lista, lista[0]] : lista);
 }
 
 // ⏹ Parar: corta a la IA que está escribiendo y cancela el resto de la ronda en el servidor.
@@ -1658,6 +1682,37 @@ async function enviar(soloGuardadas = false) {   // soloGuardadas: salen solo la
     return;
   }
   const modo = $("modo").value;
+  if (!tras && modo === "auditado" && (elegidas.length < 3 || !["codex", "claude"].includes(elegidas.at(-1)))) {
+    mostrarToast("Elige quién planifica, quién construye y, al final, Claude o Codex para auditar.", "aviso");
+    return;
+  }
+  if (!tras && ["orquestado", "auditado"].includes(modo) && (elegidas.length < 2 || elegidas[0].startsWith("p-") ||
+      elegidas.slice(1).some(ia => !["claude", "gemini", "codex"].includes(ia)))) {
+    mostrarToast("Elige una IA integrada para planificar y después al menos una IA con herramientas.", "aviso");
+    return;
+  }
+  if (!tras && modo.startsWith("colmena")) {   // el servidor vuelve a validar; aquí solo se explica antes de enviar
+    const auditada = modo === "colmena-auditada";
+    const constructores = elegidas.slice(1, auditada ? -1 : undefined);
+    const aviso = elegidas[0]?.startsWith("p-") || !["claude", "gemini", "codex", "deepseek", "aistudio"].includes(elegidas[0])
+      ? "Elige una IA integrada para planificar, la primera de la lista."
+      : constructores.length < 2 ? "Colmena necesita al menos 2 constructores que trabajen a la vez."
+      : constructores.length > 3 ? "Máximo 3 a la vez, para cuidar la RAM."
+      : constructores.some(ia => !["claude", "gemini", "codex"].includes(ia)) ? "Los constructores necesitan herramientas: Claude, Gemini o Codex."
+      : auditada && !["claude", "codex"].includes(elegidas.at(-1)) ? "Para auditar, la última IA tiene que ser Claude o Codex."
+      : "";
+    if (aviso) { mostrarToast(aviso, "aviso"); return; }
+  }
+  if (!tras && modo === "delegado") {
+    const ayudantes = elegidas.slice(1);
+    const aviso = elegidas[0]?.startsWith("p-") || !["claude", "gemini", "codex", "deepseek", "aistudio"].includes(elegidas[0])
+      ? "Elige una IA integrada para coordinar, la primera de la lista."
+      : !ayudantes.length ? "Delegar necesita al menos un ayudante además del coordinador."
+      : ayudantes.length > 3 ? "Máximo 3 ayudantes a la vez, para cuidar la RAM."
+      : ayudantes.some(ia => !["claude", "gemini", "codex"].includes(ia)) ? "Los ayudantes necesitan herramientas: Claude, Gemini o Codex."
+      : "";
+    if (aviso) { mostrarToast(aviso, "aviso"); return; }
+  }
   const tarea = { texto: msg, proyecto: $("proyecto-n").value.trim() };
   if (!tras && modo === "mejor-de-n" && (!tarea.proyecto || elegidas.length < 2 || elegidas.length > 4 || adj.length || !msg)) {
     mostrarToast("Elige una carpeta, de 2 a 4 IAs y escribe una tarea sin adjuntos.", "aviso");
@@ -2421,6 +2476,10 @@ $("bl-nuevo").onclick = () => {
   if (typeof cuotasPanel !== "undefined" && cuotasPanel && !cuotasPanel.hidden) alternarCuotas(false);
   $("reiniciar").click();
   if (barraEsCajon()) ponerBarra(false);
+};
+$("grafo-btn").onclick = () => {
+  if (!CONV) return mostrarToast("Abre una conversación para ver su ronda.");
+  window.open(`/grafo?conv=${encodeURIComponent(CONV)}`, "_blank", "noopener");
 };
 $("bl-historial").onclick = () => { if (barraEsCajon()) ponerBarra(false, false); $("historial-btn").click(); };
 $("bl-permisos").onclick = () => {

@@ -212,6 +212,7 @@
     "Solo OpenRouter free": "OpenRouter free only", "Solo Gemini AI Studio": "Gemini AI Studio only",
     "Todos": "Everyone", "Claude + Gemini": "Claude + Gemini", "Los dos": "Both",
     "Modo de trabajo: cómo se reparten el trabajo las IAs": "Work mode: how the AIs share the work",
+    "Grafo de la ronda": "Round graph", "Orquestado": "Orchestrated", "Orquestado con auditoría": "Orchestrated with audit",
     "Modo libre": "Free mode", "Ejecutar y revisar": "Run and review", "Consejo (nadie edita)": "Council (nobody edits)",
     "Que conversen entre ellos": "Let them talk to each other",
     "Que cada uno opine sobre lo que dijo el otro": "Let each one comment on what the other said",
@@ -405,6 +406,7 @@
     "Las IAs configuradas ven toda mi carpeta de usuario":
       "Configured AIs can see my whole user folder",
     "CLIs externas de solo texto": "External text-only CLIs",
+
   };
 
   const norm = s => s.replace(/\s+/g, " ").trim();
@@ -420,7 +422,9 @@
   }
 
   // --- traducción del DOM (solo en inglés)
-  const ZONAS = "#chat, #doc-cuerpo, #hist-lista";      // contenido del usuario o de las IAs: no se traduce
+  // contenido del usuario o de las IAs: no se traduce. El Modo Estudiante traduce su interfaz con t()
+  // y muestra lecciones y nombres de carpeta, que no deben cambiar aunque coincidan con una clave.
+  const ZONAS = "#chat, #doc-cuerpo, #hist-lista";
   const SIN_TEXTO = "script, style, textarea";           // su texto no es de interfaz (pero sí sus atributos)
   const ATRIBUTOS = ["title", "placeholder", "aria-label"];
 

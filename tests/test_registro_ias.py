@@ -207,6 +207,10 @@ class EndpointsIAs(Base):
         self.assertEqual([(m["autor"], m.get("ia")) for m in mensajes[1:]],
                          [("Claude", "claude"), ("Mi IA", "p-mi-ia")])
         self.assertEqual(mensajes[-1]["texto"], "respuesta de mi IA")
+        estado, cuerpo, _ = self.pedir("GET", f"/ronda/grafo?conv={conv}", None, h)
+        self.assertEqual(estado, 200, cuerpo)
+        nodo = json.loads(cuerpo)["nodos"][1]
+        self.assertEqual((nodo["ia"], nodo["nombre"], nodo["estado"]), ("p-mi-ia", "Mi IA", "ok"))
 
     def test_ia_desactivada_no_entra_en_una_ronda(self):
         h = self.propias()

@@ -5905,3 +5905,15 @@ body.con-panel:has(#panel-doc.arrastrando) {
   .eg-fila > * { flex: none; }
   .tarjeta-propuestas { padding: 12px; }
 }
+
+/* Plan de tareas (Colmena / Delegar): tarjeta en vez del JSON en bruto */
+.plan-tarjeta { border: 1px solid var(--borde-suave); border-radius: 10px; background: var(--superficie-2); padding: 10px 12px; }
+.plan-titulo { font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+.plan-tarjeta ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.plan-cab { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; font-size: 12px; }
+.plan-depto, .plan-dep { font-size: 11px; opacity: .75; }
+.plan-texto { margin-top: 2px; overflow-wrap: anywhere; }
+.plan-pendiente { opacity: .7; font-style: italic; }
+.plan-tarjeta.rechazado { border-color: var(--error, #c0392b); }
+.plan-tarjeta.rechazado .plan-titulo { color: var(--error, #c0392b); }
+
