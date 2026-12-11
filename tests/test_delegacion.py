@@ -114,6 +114,8 @@ class Validacion(Base):
                  (["claude", "gemini", "codex", "deepseek"], None),     # DeepSeek no tiene herramientas
                  (["gemini", "claude"], "delegado_coordinador_invalido"),   # integra leyendo archivos; Gemini va sin herramientas
                  (["gemini", "claude", "codex"], "delegado_coordinador_invalido"),
+                 (["deepseek", "claude"], "delegado_coordinador_invalido"),   # solo texto: no puede abrir los archivos
+                 (["aistudio", "claude", "codex"], "delegado_coordinador_invalido"),
                  (["claude", "deepseek"], None)]
         for ias, codigo in casos:
             with self.subTest(ias=ias):

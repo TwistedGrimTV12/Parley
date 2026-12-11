@@ -4990,6 +4990,10 @@ class Manejador(BaseHTTPRequestHandler):
                                     "delegado_demasiados_ayudantes")
             if es_personalizada(ias[0]) or any(map(sin_herramientas, ayudantes)):
                 raise ErrorPeticion(400, "Elige una IA integrada que coordine y ayudantes con herramientas.")
+            if ias[0] in IAS_SOLO_TEXTO:
+                # el coordinador integra al final leyendo archivos: una IA de solo texto no tiene cómo abrirlos
+                raise ErrorPeticion(400, "El coordinador integra leyendo los archivos y las IAs de solo texto no pueden "
+                                         "abrirlos: elige Claude o Codex como coordinador.", "delegado_coordinador_invalido")
             if ias[0] == "gemini" and gemini_solo_lectura(leer_config(), "integrador"):
                 # el coordinador integra al final en solo lectura y Gemini en «--mode plan» no puede abrir archivos
                 raise ErrorPeticion(400, "El coordinador integra leyendo los archivos y Gemini no puede leerlos en solo "
