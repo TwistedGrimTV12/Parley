@@ -51,6 +51,7 @@ import registro_ias  # noqa: E402
 import control_gasto  # noqa: E402
 import orquestado  # noqa: E402
 import mejor_de_n  # noqa: E402
+import estudio  # noqa: E402
 import espacios_git  # noqa: E402
 import instalador_ias  # noqa: E402
 
@@ -493,7 +494,7 @@ _candado_revertir = threading.Lock()
 _indice_carpeta = None
 _indice_convs = {}   # id -> ((mtime_ns, size), resumen | None)
 # Datos de una conversación que hay que conservar al guardarla (proyecto y de dónde se importó).
-EXTRA = ("proyecto", "importada_de", "titulo_fijo", "importada_huella", "skills_fijas")   # titulo_fijo: el nombre que tenía en claude.ai
+EXTRA = ("proyecto", "importada_de", "titulo_fijo", "importada_huella", "skills_fijas", "oculta")   # titulo_fijo: el nombre que tenía en claude.ai
 _IDS = itertools.count(int(time.time() * 1000))
 
 
@@ -541,7 +542,7 @@ def obtener(id_):
 
 def _resumen_conversacion(id_, datos):
     """Resumen de una conversación para el listado, o None si está vacía/dañada."""
-    if not datos or not datos.get("mensajes"):
+    if not datos or not datos.get("mensajes") or datos.get("oculta"):   # «oculta»: la de una función interna (Estudio)
         return None
     return {
         "id": id_,
@@ -3848,6 +3849,66 @@ def carpeta_proyecto(rel):
     return proyecto
 
 
+# ---- Modo Estudiante ----------------------------------------------------------------------------------
+def carpeta_estudio():
+    """Dónde se guardan las rutas de estudio (CHAT_IAS_ESTUDIO la cambia, sobre todo para las pruebas)."""
+    otra = os.environ.get("CHAT_IAS_ESTUDIO")
+    return Path(otra) if otra else CARPETA / "estudio"
+
+
+def _quitar_conversacion_oculta(id_):
+    """Borra del disco y de la memoria la conversación interna de una ruta de estudio."""
+    with candado:
+        carpeta_convs = carpeta_conversaciones()
+        try:
+            (carpeta_convs / f"{id_}.json").unlink()
+        except OSError:
+            pass
+        conversaciones.pop(id_, None)
+        _eliminar_indice_conv(carpeta_convs, id_)
+
+
+def crear_ruta_estudio(carpeta, ia, salida):
+    """Arma una ruta de estudio con las fuentes de `carpeta` (relativa a la carpeta de trabajo).
+    La IA corre en una conversación oculta (con cupos, permisos y aislamiento de siempre) y con un rol de solo
+    lectura; el servidor valida su JSON, copia él mismo los fragmentos citados y borra la conversación."""
+    config_reg = leer_config()
+    if ia not in ias_validas(config_reg):
+        raise ErrorPeticion(400, "La IA no es válida.")
+    if not ias_registradas(config_reg)[ia]["activa"]:
+        raise ErrorPeticion(400, f"{nombre_ia(ia, config_reg)} está desactivada. Actívala en Ajustes › IAs conectadas.")
+    exigir_consentimiento_terceros([ia])
+    base = carpeta_proyecto(carpeta)
+    rel = base.relative_to(TRABAJO.resolve()).as_posix()
+    info_fuentes = {}
+    try:
+        fuentes = estudio.leer_fuentes(TRABAJO, rel, info_fuentes)
+    except ValueError as e:
+        raise ErrorPeticion(400, str(e)) from e
+    if not fuentes:
+        raise ErrorPeticion(400, "No encuentro archivos de estudio (texto, código, docx, xlsx, pptx…) en esa carpeta.")
+    with candado:
+        conv = nueva_conversacion()
+        conv["oculta"] = True
+        conv["mensajes"].append({"autor": "Tú", "texto": estudio.pedir_temario(fuentes),
+                                 "imagenes": [], "archivos": [], "chips": []})
+    try:
+        cob = estudio.cobertura(fuentes, info_fuentes)
+        salida({"t": "estudio", "conv": conv["id"], "archivos": len(fuentes), "cobertura": cob})   # con el id, la interfaz puede parar (⏹)
+        resultado = correr_turno(conv, ia, salida, rol="consejero")
+        if resultado.get("detenido"):
+            raise ErrorPeticion(409, "Se detuvo la preparación de la ruta.")
+        if resultado.get("error") or resultado.get("cupo_agotado") or resultado.get("tiempo_agotado"):
+            raise ErrorPeticion(502, resultado.get("texto", "")[:300] or "La IA no pudo armar el temario.")
+        try:
+            lecciones = estudio.leer_temario(resultado.get("texto", ""), fuentes)
+        except ValueError as e:
+            raise ErrorPeticion(422, f"El temario de la IA no es válido: {e}") from e
+        return estudio.guardar_ruta(carpeta_estudio(), rel, ia, lecciones, cob)
+    finally:
+        _quitar_conversacion_oculta(conv["id"])
+
+
 # ---- Espacios Git -------------------------------------------------------------------------------------
 def _vista_espacio(rec, detalle=True):
     """Lo que ve la interfaz: nunca rutas internas del gitdir."""
@@ -4166,7 +4227,7 @@ LOGOS_IA = {f"/iconos/ias/{n}.svg": f"{n}.svg" for n in ("claude", "gemini", "co
 SCRIPTS_PROPIOS = frozenset({
     "tema-inicial.js", "app.js", "panel-documentos.js",
     "avisos-uso.js", "apariencia.js", "skills-fijas.js", "quien-chips.js", "i18n.js",
-    "skills-carpetas.js", "microfono.js", "pwa.js", "diff-vista.js", "espacio-git.js",
+    "skills-carpetas.js", "microfono.js", "pwa.js", "diff-vista.js", "espacio-git.js", "estudio.js",
 })
 
 # Archivos estáticos públicos de la PWA (sin datos privados): el navegador los pide sin cookie
@@ -4373,7 +4434,7 @@ class Manejador(BaseHTTPRequestHandler):
         elif ruta not in ("/estado", "/ias", "/diagnostico", "/skills", "/modelos", "/conversaciones", "/ronda/eventos", "/ronda/grafo",
                           "/cuotas", "/documento", "/documentos/arbol", "/actualizacion", "/mcps",
                           "/costo", "/contexto", "/tareas", "/doctor", "/mejor-de-n/diff",
-                          "/espacio-git", "/espacio-git/diff"):
+                          "/espacio-git", "/espacio-git/diff", "/estudio", "/estudio/ruta"):
             self._error(404, "No existe.")
         elif not self._autorizado():
             self._error(403, "Falta la clave de esta sesión. Recarga la página del chat.")
@@ -4402,6 +4463,13 @@ class Manejador(BaseHTTPRequestHandler):
             ))
         elif ruta == "/conversaciones":
             self._json({"conversaciones": listar_conversaciones()})
+        elif ruta == "/estudio":
+            self._json({"rutas": estudio.listar_rutas(carpeta_estudio())})
+        elif ruta == "/estudio/ruta":
+            ficha = estudio.leer_ruta(carpeta_estudio(), (parse_qs(urlsplit(self.path).query).get("id") or [""])[0])
+            if not ficha:
+                raise ErrorPeticion(404, "No existe esa ruta de estudio.")
+            self._json(ficha)
         elif ruta == "/ronda/eventos":
             self._eventos_ronda()
         elif ruta == "/ronda/grafo":
@@ -4889,6 +4957,8 @@ class Manejador(BaseHTTPRequestHandler):
                 for a in archivos:   # traen todos tus chats: no dejarlos en la carpeta de las IAs
                     a.unlink(missing_ok=True)
             self._json(r)
+        elif ruta == "/estudio/crear":
+            self._crear_estudio(datos)
         elif ruta == "/responder":
             self._responder(datos)
         elif ruta == "/ronda":
@@ -5047,6 +5117,27 @@ class Manejador(BaseHTTPRequestHandler):
             correr_turno(conv, ia, enviar, rol=rol)
         except ErrorPeticion as e:
             enviar({"t": "error", "v": str(e)})
+
+    def _crear_estudio(self, datos):
+        """Arma una ruta de estudio en vivo: eventos del turno de la IA y, al final, {"t": "ruta", "ruta": …}."""
+        carpeta, ia = datos.get("carpeta"), datos.get("ia")
+        if not isinstance(carpeta, str) or not isinstance(ia, str):
+            raise ErrorPeticion(400, "Faltan «carpeta» e «ia».")
+        cabeceras = [False]
+
+        def enviar(evento):
+            if not cabeceras[0]:
+                cabeceras[0] = True
+                self._ndjson_cabeceras()
+            self._escribir_evento(evento)
+        try:
+            ruta = crear_ruta_estudio(carpeta, ia, enviar)
+        except ErrorPeticion as e:
+            if not cabeceras[0]:        # falló antes de empezar: respuesta de error normal
+                raise
+            enviar({"t": "error", "v": str(e)})
+            return
+        enviar({"t": "ruta", "ruta": ruta})
 
     def _ndjson_cabeceras(self):
         self.send_response(200)

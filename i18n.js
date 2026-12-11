@@ -407,6 +407,28 @@
       "Configured AIs can see my whole user folder",
     "CLIs externas de solo texto": "External text-only CLIs",
 
+    // --- Modo Estudiante (estudio.js)
+    "Modo Estudiante": "Study Mode",
+    "Rutas": "Paths",
+    "Rutas guardadas": "Saved paths",
+    "Aún no hay rutas. Crea la primera arriba.": "No paths yet. Create the first one above.",
+    "Carpeta": "Folder",
+    "Elige una carpeta…": "Choose a folder…",
+    "No encuentro carpetas": "No folders found",
+    "IA que arma el temario": "AI that builds the syllabus",
+    "La IA lee los archivos de la carpeta (solo lectura) y gasta cupo de su plan. Las citas las copia Parley, no la IA.":
+      "The AI reads the folder's files (read-only) and uses its plan's allowance. Quotes are copied by Parley, not by the AI.",
+    "Crear ruta de estudio": "Create study path",
+    "Preparando…": "Preparing…",
+    "Parar": "Stop",
+    "Leyendo la carpeta…": "Reading the folder…",
+    "La IA está armando el temario ({cobertura})…": "The AI is building the syllabus ({cobertura})…",
+    "No se pudo parar: {error}": "Could not stop: {error}",
+    "lecciones": "lessons",
+    "Leídos {leidos} de {total} archivos": "Read {leidos} of {total} files",
+    "{n} recortados": "{n} truncated",
+    "El temario solo se apoya en lo que la IA vio.": "The syllabus is based only on what the AI saw.",
+    "Cobertura desconocida (ruta creada antes del aviso).": "Coverage unknown (path created before this notice).",
   };
 
   const norm = s => s.replace(/\s+/g, " ").trim();
@@ -424,7 +446,7 @@
   // --- traducción del DOM (solo en inglés)
   // contenido del usuario o de las IAs: no se traduce. El Modo Estudiante traduce su interfaz con t()
   // y muestra lecciones y nombres de carpeta, que no deben cambiar aunque coincidan con una clave.
-  const ZONAS = "#chat, #doc-cuerpo, #hist-lista";
+  const ZONAS = "#chat, #doc-cuerpo, #hist-lista, #estudio-cuerpo, #estudio-titulo";
   const SIN_TEXTO = "script, style, textarea";           // su texto no es de interfaz (pero sí sus atributos)
   const ATRIBUTOS = ["title", "placeholder", "aria-label"];
 

@@ -245,29 +245,37 @@ def _abrir_carpeta(raiz: Path, partes, crear=False):
         raise
 
 
-def _leer_seguro(raiz: Path, rel: str):
+def _leer_seguro(raiz: Path, rel: str, limite=None):
     """Contenido y modo de raiz/rel si es un archivo regular alcanzable sin enlaces; None si no existe o no lo es."""
     partes = _partes(rel)
     if not _DIR_FD:
         p = raiz / rel
         if any((raiz / "/".join(partes[:i + 1])).is_symlink() for i in range(len(partes))) or not p.is_file():
             return None
-        return p.read_bytes(), p.stat().st_mode
+        with p.open("rb") as f:
+            return _contenido_regular(f, limite)
     dfd = _abrir_carpeta(raiz, partes)
     if dfd is None:
         return None
     try:
         try:
-            fd = os.open(partes[-1], os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+            fd = os.open(partes[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
         except OSError:
             return None
         with os.fdopen(fd, "rb") as f:
-            st = os.fstat(f.fileno())
-            if not stat.S_ISREG(st.st_mode):
-                return None
-            return f.read(), st.st_mode
+            return _contenido_regular(f, limite)
     finally:
         os.close(dfd)
+
+
+def _contenido_regular(f, limite):
+    st = os.fstat(f.fileno())
+    if not stat.S_ISREG(st.st_mode) or (limite is not None and st.st_size > limite):
+        return None
+    datos = f.read() if limite is None else f.read(limite + 1)
+    if limite is not None and len(datos) > limite:
+        return None
+    return datos, st.st_mode
 
 
 def _hash_seguro(raiz: Path, rel: str):
