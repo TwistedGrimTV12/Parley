@@ -1318,9 +1318,12 @@ def armar_prompt(quien, config, mensajes, proyecto=None, rol=None, equipo=None, 
                        + (f" {', '.join(fuera)} no interviene{'n' if len(fuera) > 1 else ''} ahora: no esperes su respuesta "
                           f"ni le asignes trabajo." if fuera else "") + "\n")
     esperan = (f"{otro} esperará" if len(otros) == 1 else "las demás esperarán") if otros else "espera"
+    # Gemini en modo plan (agy) no tiene ninguna herramienta: ni leer archivos. Las skills, el permiso de editar y
+    # los avisos de tiempo y subagentes solo le gastan ~1.500 tokens y le dan órdenes que no puede cumplir.
+    plan_gemini = quien == "Gemini" and gemini_solo_lectura(config, rol)
     acceso = (f"También tienes acceso a toda la carpeta del usuario ({HOME}): úsala cuando te lo pida.\n"
-              if config.get("acceso_pc") and not solo_texto else "")
-    if quien in ("Gemini", "Codex") and SKILLS:
+              if config.get("acceso_pc") and not solo_texto and not plan_gemini else "")
+    if quien in ("Gemini", "Codex") and SKILLS and not plan_gemini:
         skills = (
             f"Puedes usar las skills de Claude. Son instrucciones en archivos SKILL.md dentro de "
             f"{' y '.join(str(c) for c in CARPETAS_SKILLS)} (búscalas por el nombre de su carpeta). "
@@ -1330,13 +1333,13 @@ def armar_prompt(quien, config, mensajes, proyecto=None, rol=None, equipo=None, 
         )
     else:
         skills = ""
-    if quien in ("Gemini", "Codex"):
+    if quien in ("Gemini", "Codex") and not plan_gemini:
         skills += (
             f"Límite de tiempo: cada turno se corta a los {int(TIEMPO_MAXIMO // 60)} minutos y lo que no hayas "
             f"escrito se pierde. Haz lo que quepa en un turno: si la tarea es larga (auditorías, revisar todo el "
             f"proyecto), reparte el trabajo en pasos, entrega el resultado de uno y di qué falta para el siguiente.\n"
         )
-    if quien == "Gemini":
+    if quien == "Gemini" and not plan_gemini:
         skills += (
             f"No lances subagentes (manage_subagents, invoke_subagent) ni sigas el flujo completo de una skill de "
             f"varias fases salvo que el usuario lo pida expresamente: aplica solo la parte que esta tarea necesita.\n"
@@ -1345,12 +1348,12 @@ def armar_prompt(quien, config, mensajes, proyecto=None, rol=None, equipo=None, 
         mensajes = list(mensajes)
     # Si el último mensaje del usuario menciona /skills (en cualquier parte), se lo decimos a la IA.
     ultimo = next((m for m in reversed(mensajes) if m["autor"] == "Tú"), None)
-    invocadas = [] if solo_texto else skills_en(ultimo["texto"] if ultimo else "")
+    invocadas = [] if solo_texto or plan_gemini else skills_en(ultimo["texto"] if ultimo else "")
     for elegida in invocadas:
         skills += (f"En su último mensaje el usuario invocó la skill \"{elegida['nombre']}\" con /. "
                    f"Úsala para responder: lee primero sus instrucciones en {elegida['ruta']} y síguelas.\n")
     # Skills fijas: el usuario las dejó activadas para todos sus mensajes (hasta que las apague).
-    if not solo_texto:
+    if not solo_texto and not plan_gemini:
         nombres_invocadas = {s["nombre"] for s in invocadas}
         for nombre in config.get("skills_fijas") or []:
             fija = next((s for s in INFO_SKILLS if s["nombre"] == nombre), None)
@@ -1398,6 +1401,12 @@ def armar_prompt(quien, config, mensajes, proyecto=None, rol=None, equipo=None, 
             entorno = (f"MEJOR DE N: varias IAs hacen esta misma tarea por separado y el usuario elegirá una propuesta. "
                        f"Trabaja solo en tu copia aislada del proyecto, {espacio}: puedes leer, crear y editar archivos ahí. "
                        f"No crees, edites ni borres nada fuera de ella.\n")
+        elif plan_gemini:
+            entorno = (f"Trabajan en la carpeta {TRABAJO}, pero en este turno no tienes herramientas: no puedes leer ni "
+                       f"editar archivos ni ejecutar comandos. Responde con lo que hay en esta conversación y nunca "
+                       f"afirmes haber leído, ejecutado o probado algo; si necesitas ver un archivo, pídeselo a "
+                       f"{' o '.join(x for x in ('Claude', 'Codex') if x in participantes) or 'el usuario'}.\n")
+            pauta = ""   # la pauta de recursos habla de tests y procesos que no puede lanzar
         else:
             entorno = f"Trabajan en la carpeta {TRABAJO}: puedes leer, crear y editar archivos ahí.\n"
         entorno = (entorno +
@@ -1777,6 +1786,13 @@ def shell_bloqueada_windows(config):
     return bool(procesos.es_windows() and config.get("acceso_pc") and not config.get("windows_permitir_shell"))
 
 
+def gemini_solo_lectura(config, rol=None):
+    """True si este turno de Gemini va con «--mode plan» (sin ninguna herramienta). armar_prompt usa lo mismo."""
+    return (rol in ROLES_SOLO_LECTURA or shell_bloqueada_windows(config)
+            or not (config.get("sin_permisos") or config.get("gemini_puede_editar"))
+            or gemini_edicion_sin_aislamiento(config))
+
+
 def gemini_edicion_sin_aislamiento(config, diag=None):
     """True si «Gemini puede editar» dejaría a agy con shell sin ningún sandbox (Windows, o Linux sin bwrap).
     agy no separa editar de ejecutar y en modo normal escribe fuera de la carpeta: sin aislamiento del sistema
@@ -2047,9 +2063,7 @@ def responder_gemini(config, enviar, mensajes, marcha=None, proyecto=None, rol=N
     comando = [AGY]
     if config.get("gemini_modelo"):
         comando += ["--model", config["gemini_modelo"]]
-    solo_lectura = (rol in ROLES_SOLO_LECTURA or shell_bloqueada_windows(config)
-                    or not (config.get("sin_permisos") or config.get("gemini_puede_editar"))
-                    or gemini_edicion_sin_aislamiento(config))
+    solo_lectura = gemini_solo_lectura(config, rol)
     if solo_lectura:
         comando += ["--mode", "plan"]
     elif config.get("sin_permisos"):
