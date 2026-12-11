@@ -161,6 +161,12 @@ class Validacion(Base):
 
 
 class NucleoReal(Base):
+    def setUp(self):
+        super().setUp()
+        # Se prueba el solape real de dos turnos, no la cola de recursos: con el perfil «normal» un equipo de
+        # 4 núcleos o menos admite 1 IA a la vez y los dos turnos se ponen en fila.
+        servidor.guardar_config({**servidor.leer_config(), "recursos": "sin_limites"})
+
     def test_dos_turnos_reales_de_la_misma_conversacion_se_solapan_y_parar_corta_ambos(self):
         servidor.CLAUDE = programa_falso_py("claude-lento", """
             import sys, time

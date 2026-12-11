@@ -10,6 +10,9 @@ const PLAN = JSON.stringify([
   { tarea: 'Escribir la parte B', departamento: 'Programación', depende_de: [] },
 ]);
 
+// Los dos constructores deben correr a la vez: sin tope de procesos, o un runner de 4 núcleos los pondría en fila.
+test.use({ recursos: 'sin_limites' });
+
 function esperaMutua(yo: string, otro: string, barrera: string) {
   return `
 import os, time, pathlib

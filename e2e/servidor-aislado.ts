@@ -129,12 +129,16 @@ async function detenerProceso(proc: ChildProcess): Promise<void> {
 export const test = base.extend<{
   semilla: ConversacionSeed[];
   permitirErroresConsola: boolean;
+  recursos: string | null;
   servidor: ServidorAislado;
 }>({
   semilla: [CONVERSACIONES_BASE, { option: true }],
   permitirErroresConsola: [false, { option: true }],
+  // Perfil de recursos del servidor. null = el de por defecto, que con «normal» depende de los núcleos del equipo
+  // (en un runner de 4 núcleos solo corre 1 IA a la vez). Los tests que necesitan IAs simultáneas piden 'sin_limites'.
+  recursos: [null, { option: true }],
 
-  servidor: async ({ semilla }, use) => {
+  servidor: async ({ semilla, recursos }, use) => {
     const baseTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'parley-e2e-'));
     const carpetaTrabajo = path.join(baseTmp, 'trabajo');
     const carpetaConversaciones = path.join(baseTmp, 'conversaciones');
@@ -204,6 +208,7 @@ export const test = base.extend<{
     }
     fs.cpSync(path.join(RAIZ_REPO, 'iconos'), path.join(programa, 'iconos'), { recursive: true });
     fs.cpSync(path.join(RAIZ_REPO, 'web/dist'), path.join(programa, 'web/dist'), { recursive: true });
+    if (recursos) fs.writeFileSync(path.join(programa, 'config.json'), JSON.stringify({ recursos }), 'utf-8');
     const proc = spawn('python3', [path.join(programa, 'servidor.py')], {
       cwd: programa,
       env: {
@@ -229,7 +234,7 @@ export const test = base.extend<{
       await use({ url, puerto, cookie, carpetaTrabajo, carpetaConversaciones });
     } finally {
       await detenerProceso(proc);
-      fs.rmSync(baseTmp, { recursive: true, force: true });
+      fs.rmSync(baseTmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });   // una CLI falsa puede seguir escribiendo un instante
     }
   },
 
