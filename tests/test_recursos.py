@@ -329,13 +329,14 @@ class TestIntegracion(Base):
         if not recursos.prefijo_prioridad("ligero"):
             self.skipTest("este sistema no tiene nice")
         base = os.nice(0)
+        medir_prioridad = [sys.executable, "-c", "import os; print(os.nice(0))"]
         leido = []
         servidor.guardar_config({"recursos": "ligero"})
-        servidor.correr(["sh", "-c", "ps -o ni= -p $$"], None, lambda e: None, lambda l: leido.append(l.strip()))
+        servidor.correr(medir_prioridad, None, lambda e: None, lambda l: leido.append(l.strip()))
         self.assertEqual(int(leido[0]), min(19, base + recursos.perfil("ligero")["nice"]))
         leido.clear()
         servidor.guardar_config({"recursos": "sin_limites"})
-        servidor.correr(["sh", "-c", "ps -o ni= -p $$"], None, lambda e: None, lambda l: leido.append(l.strip()))
+        servidor.correr(medir_prioridad, None, lambda e: None, lambda l: leido.append(l.strip()))
         self.assertEqual(int(leido[0]), base)
 
     def test_el_entorno_lleva_el_tope_de_hilos(self):
