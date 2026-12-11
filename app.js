@@ -1707,6 +1707,7 @@ async function enviar(soloGuardadas = false) {   // soloGuardadas: salen solo la
     const ayudantes = elegidas.slice(1);
     const aviso = elegidas[0]?.startsWith("p-") || !["claude", "gemini", "codex", "deepseek", "aistudio"].includes(elegidas[0])
       ? "Elige una IA integrada para coordinar, la primera de la lista."
+      : elegidas[0] === "gemini" ? "Gemini no puede coordinar: pon a Claude o Codex en el primer puesto. Gemini puede ir de ayudante."
       : !ayudantes.length ? "Delegar necesita al menos un ayudante además del coordinador."
       : ayudantes.length > 3 ? "Máximo 3 ayudantes a la vez, para cuidar la RAM."
       : ayudantes.some(ia => !["claude", "gemini", "codex"].includes(ia)) ? "Los ayudantes necesitan herramientas: Claude, Gemini o Codex."
