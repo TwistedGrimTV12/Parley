@@ -14,6 +14,8 @@
     "registro_ias.py",
     "control_gasto.py",
     "mejor_de_n.py",
+    "rutas_mejor_de_n.py",
+    "rutas_estudio.py",
     "orquestado.py",
     "espacios_git.py",
     "aislamiento.py",
