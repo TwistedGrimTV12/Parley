@@ -10,16 +10,17 @@ os.environ.setdefault("CHAT_IAS_SIN_AISLAMIENTO", "1")   # las IAs falsas viven 
 import servidor  # noqa: E402
 
 MSG = [{"autor": "Tú", "texto": "audita el proyecto", "chips": []}]
+EDITA = {"sin_permisos": True}   # con la config vacía Gemini va en modo plan y no recibe estos avisos
 
 
 class PresupuestoDeTiempo(unittest.TestCase):
     def test_gemini_sabe_su_limite_y_que_debe_repartir(self):
-        p = servidor.armar_prompt("Gemini", {}, MSG)
+        p = servidor.armar_prompt("Gemini", EDITA, MSG)
         self.assertIn(f"{servidor.TIEMPO_MAXIMO // 60} minutos", p)
         self.assertIn("reparte", p)
 
     def test_gemini_no_lanza_subagentes_ni_flujos_completos_sin_que_se_lo_pidan(self):
-        p = servidor.armar_prompt("Gemini", {}, MSG)
+        p = servidor.armar_prompt("Gemini", EDITA, MSG)
         self.assertIn("subagentes", p)
 
     def test_las_demas_ias_no_cambian(self):

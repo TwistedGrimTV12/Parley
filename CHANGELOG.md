@@ -2,6 +2,14 @@
 
 Todos los cambios relevantes de Parley se anotan aquí, agrupados por bloque. Formato inspirado en *Keep a Changelog*. Cada bloque se sube como una rama y un PR; se fusiona cuando Gemini lo aprueba.
 
+## Sin publicar
+
+**Corregido**
+- En Delegado solo Claude o Codex pueden coordinar, porque integran el trabajo de los ayudantes leyendo archivos. Gemini, DeepSeek y AI Studio como coordinadores se rechazan en el servidor (400 `delegado_coordinador_invalido`) y la interfaz avisa y no envía la ronda.
+
+**Limitaciones conocidas**
+- Pendiente de verificar con una llamada real que `agy 1.5.29` puede leer archivos en modo plan. No afecta hoy a Delegado, porque Gemini solo puede ayudar, no coordinar.
+
 ## 0.3.0
 
 Cambios fusionados en `main` desde la 0.2.5. Pendiente de etiquetar `v0.3.0` tras la validación manual de `↪`.

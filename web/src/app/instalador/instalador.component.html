@@ -135,13 +135,16 @@
             <article class="inst-card" [attr.data-estado]="item.estado">
               <div class="inst-card-cab">
                 <div class="inst-card-id">
-                  @if (logoDe(item.id); as logo) {
-                    <span class="inst-tile">
-                      <img [src]="logo" alt="" width="20" height="20" />
-                    </span>
-                  }
+                  <span class="ia-mono ia-mono-md" [style.--ia-color]="item.colorCss" aria-hidden="true">{{
+                    item.inicial
+                  }}</span>
                   <div>
-                    <h4>{{ item.titulo }}</h4>
+                    <div class="inst-card-meta">
+                      <h4>{{ item.titulo }}</h4>
+                      @if (item.plan; as plan) {
+                        <span class="ia-plan">{{ etiquetaPlan(plan) }}</span>
+                      }
+                    </div>
                     <p class="inst-resumen">{{ item.resumen }}</p>
                   </div>
                 </div>

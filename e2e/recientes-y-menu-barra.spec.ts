@@ -80,6 +80,7 @@ test.describe('Menú "/": IAs activas, foco y borrador', () => {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.route('**/estado', async (route) => {
       const d = await (await route.fetch()).json();
+      d.ias = d.ias.map((ia: { id: string }) => ({ ...ia, disponible: ['gemini', 'codex'].includes(ia.id) }));
       d.claude = false;
       d.gemini = true;
       d.codex = true;

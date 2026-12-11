@@ -4,3 +4,10 @@
 7092b942cc378b66038dbe0b9c89c1a02acdb6be:tests/test_consentimiento_terceros.py:slack-legacy-workspace-token:198
 7092b942cc378b66038dbe0b9c89c1a02acdb6be:tests/test_consentimiento_terceros.py:private-key:200
 7092b942cc378b66038dbe0b9c89c1a02acdb6be:tests/test_consentimiento_terceros.py:aws-access-token:213
+
+# Falsos positivos: token de «deshacer» inventado (undo-0123456789abcdef) que usa test_documentos.py
+# para comprobar los rechazos 404/409 de /ronda/revertir/deshacer. No es una credencial real.
+73a51686c688167b5aa86c0fdeb0c3c37aa747a3:tests/test_documentos.py:generic-api-key:836
+73a51686c688167b5aa86c0fdeb0c3c37aa747a3:tests/test_documentos.py:generic-api-key:849
+73a51686c688167b5aa86c0fdeb0c3c37aa747a3:tests/test_documentos.py:generic-api-key:862
+73a51686c688167b5aa86c0fdeb0c3c37aa747a3:tests/test_documentos.py:generic-api-key:890

@@ -17,12 +17,12 @@
   // De la respuesta de /cuotas saca una lista plana [{ ia, tipo: "sesion"|"semana", usado, reinicia }].
   function limitesDeCuotas(d) {
     const salida = [];
-    const c = d && d.claude;
-    if (c && c.ok && Array.isArray(c.limites)) {
+    for (const [ia, c] of Object.entries(d || {})) {
+      if (ia === "gemini" || !c?.ok || !Array.isArray(c.limites)) continue;
       const ses = c.limites.find(l => l.nombre === SESION_CLAUDE);
       const sem = masUsado(c.limites.filter(l => String(l.nombre).startsWith("Semanal")));
-      if (ses) salida.push({ ia: "claude", tipo: "sesion", usado: ses.usado, reinicia: ses.reinicia });
-      if (sem) salida.push({ ia: "claude", tipo: "semana", usado: sem.usado, reinicia: sem.reinicia });
+      if (ses) salida.push({ ia, tipo: "sesion", usado: ses.usado, reinicia: ses.reinicia });
+      if (sem) salida.push({ ia, tipo: "semana", usado: sem.usado, reinicia: sem.reinicia });
     }
     const g = d && d.gemini;
     if (g && g.ok && Array.isArray(g.grupos)) {
@@ -64,9 +64,9 @@
   }
 
   // `t` traduce una frase con {variables} (i18n.js); sin él, se queda en español.
-  function textoAviso(a, hasta, t) {
+  function textoAviso(a, hasta, t, nombres = NOMBRES) {
     const tr = t || plantilla;
-    const vars = { ia: NOMBRES[a.ia] || a.ia, pct: Math.round(a.usado), cuando: a.reinicia ? hasta(a.reinicia) : "" };
+    const vars = { ia: nombres[a.ia] || a.ia, pct: Math.round(a.usado), cuando: a.reinicia ? hasta(a.reinicia) : "" };
     const base = a.tipo === "sesion"
       ? tr("{ia}: llevas el {pct} % de la sesión de 5 h.", vars)
       : tr("{ia}: ya usaste el {pct} % del límite semanal.", vars);
@@ -87,13 +87,13 @@
 
   // Punto de entrada desde app.js: `d` es la respuesta de /cuotas.
   // `notif` (opcional) = { N, oculta }: activa la notificación del navegador y el botón para pedir el permiso.
-  function revisar(d, { hasta, toast, almacen, t, notif }) {
+  function revisar(d, { hasta, toast, almacen, t, notif, nombres }) {
     const { avisos, vistos } = decidirAvisos(limitesDeCuotas(d), leerVistos(almacen));
     if (!avisos.length) return avisos;
     try { almacen.setItem(CLAVE_ALMACEN, JSON.stringify(vistos)); } catch { /* sin almacenamiento: avisará cada vez */ }
     const tr = t || plantilla;
     for (const a of avisos) {
-      const texto = textoAviso(a, hasta, t);
+      const texto = textoAviso(a, hasta, t, nombres);
       const accion = notif && notif.N && notif.N.permission === "default"
         ? { texto: tr("Activar avisos del navegador", {}), ejecutar: () => { try { notif.N.requestPermission(); } catch { /* navegador sin soporte */ } } }
         : undefined;

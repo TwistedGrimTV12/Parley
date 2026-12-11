@@ -3,6 +3,7 @@ import json
 import sys
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -45,6 +46,136 @@ class Rondas(Base):
         self.assertEqual([e["ia"] for e in ev if e["t"] == "turno"], ["claude", "gemini"])
         self.assertEqual(ev[-1], {"t": "ronda_fin", "motivo": "fin"})
         self.assertEqual([a for a, _ in self.mensajes(conv)], ["Tú", "Claude", "Gemini"])
+
+    def test_orquestado_entrega_la_tarea_y_publica_el_plan(self):
+        h = self.propias()
+        conv = self.nueva(h, "Documenta la instalación")
+        plan = [{"tarea": "Explicar los requisitos", "depende_de": []}]
+        salida = json.dumps({"type": "result", "result": json.dumps(plan)})
+        cli = programa_falso_py("planificador", f"print({salida!r})")
+        with patch.object(servidor, "CLAUDE", cli):
+            estado, cuerpo, _ = self.pedir("POST", "/ronda", {
+                "conv": conv, "ias": ["claude", "gemini"], "modo": "orquestado"}, h)
+            self.assertEqual(estado, 200, cuerpo)
+            self.assertEqual(self.eventos(h, conv)[-1]["motivo"], "fin")
+        g = servidor.ronda_de(conv).grafo()
+        self.assertEqual([n["rol"] for n in g["nodos"]], ["planificador", "constructor"])
+        self.assertEqual(g["nodos"][1]["tarea"], plan[0]["tarea"])
+        self.assertIn("Ejecuta esta parte del pedido del usuario: Explicar los requisitos",
+                      (TMP / "agy-prompt.txt").read_text())
+
+    def test_auditoria_publica_solo_veredictos_comprobados(self):
+        h = self.propias()
+        conv = self.nueva(h, "Revisa el cambio")
+        plan = json.dumps([{"tarea": "Documentar el cambio", "depende_de": []}])
+        servidor.TRABAJO.mkdir(exist_ok=True)
+        (servidor.TRABAJO / "fuente.txt").write_text("entrada\nresultado\n")
+        informe = {"veredicto": "PASS", "motivo": "La salida está documentada.",
+                   "citas": [{"archivo": "fuente.txt", "linea": 2, "texto": "resultado"}]}
+        datos = {"conv": conv, "ias": ["claude", "gemini", "codex"], "modo": "auditado"}
+        with patch.object(servidor, "responder_claude", return_value=(plan, None, None)), \
+             patch.object(servidor, "CODEX", "codex"), \
+             patch.object(servidor, "responder_gemini", return_value=("Listo", None, None)), \
+             patch.object(servidor, "responder_codex", return_value=(json.dumps(informe), None, None)):
+            estado, cuerpo, _ = self.pedir("POST", "/ronda", datos, h)
+            self.assertEqual(estado, 200, cuerpo)
+            self.assertEqual(self.eventos(h, conv)[-1]["motivo"], "fin")
+        auditor = servidor.ronda_de(conv).grafo()["nodos"][-1]
+        self.assertEqual(auditor["rol"], "auditor")
+        self.assertIn("PASS", auditor["nota"])
+        self.assertIn("fuente.txt:2", self.mensajes(conv)[-1][1])
+        informe["veredicto"] = "FAIL"
+        self.assertTrue(servidor.orquestado.comprobar_auditoria(json.dumps(informe), servidor.TRABAJO).startswith("FAIL"))
+        for ruta, linea, texto in [("fuente.txt", 3, "resultado"), ("fuente.txt", 2, "inventado"),
+                                   ("../fuente.txt", 2, "resultado"), ("C:/fuente.txt", 1, "entrada")]:
+            informe["citas"] = [{"archivo": ruta, "linea": linea, "texto": texto}]
+            with self.subTest(ruta=ruta, linea=linea), self.assertRaises(ValueError):
+                servidor.orquestado.comprobar_auditoria(json.dumps(informe), servidor.TRABAJO)
+
+    def test_orquestado_rechaza_plan_invalido_antes_de_ejecutar(self):
+        h = self.propias()
+        conv = self.nueva(h, "Organiza el trabajo")
+        datos = {"conv": conv, "ias": ["claude"], "modo": "orquestado"}
+        self.assertEqual(self.pedir("POST", "/ronda", datos, h)[0], 400)
+        datos["ias"].append("gemini")
+        self.assertEqual(self.pedir("POST", "/ronda", datos, h)[0], 200)
+        self.assertEqual(self.eventos(h, conv)[-1]["motivo"], "error")  # el CLI falso responde «hola»
+        nodos = servidor.ronda_de(conv).grafo()["nodos"]
+        self.assertEqual([n["estado"] for n in nodos], ["error", "sin_turno"])
+        self.assertIn("JSON", nodos[0]["nota"])
+
+    def test_orquestado_omite_dependientes_y_conserva_tareas_independientes(self):
+        plan = [{"tarea": f"Paso {n}", "depende_de": deps}
+                for n, deps in enumerate([[], [1], []], 1)]
+        r = servidor.Ronda("prueba", ["deepseek", "claude", "gemini", "codex"], "orquestado")
+        def turno(conv, ia, emitir, **kw):
+            emitir({"t": "fin", "error": ia == "claude", "segundos": 1})
+            return {"texto": json.dumps(plan) if ia == "deepseek" else "resultado",
+                    "error": ia == "claude", "detenido": False}
+        with patch.object(servidor, "correr_turno", side_effect=turno) as correr:
+            servidor.ejecutar_ronda(r, {"id": "prueba"})
+        self.assertEqual([c.args[1] for c in correr.call_args_list], ["deepseek", "claude", "codex"])
+        self.assertEqual([n["estado"] for n in r.grafo()["nodos"]], ["ok", "error", "omitido", "ok"])
+        self.assertEqual(r.motivo, "error")
+        for deps in ([1], [True], [2], [-1], "1"):
+            with self.subTest(deps=deps), self.assertRaises(ValueError):
+                servidor.orquestado.leer_plan(json.dumps([{"tarea": "Trabajo", "depende_de": deps}]), 1)
+
+    def test_grafo_de_la_ronda_pide_clave_y_refleja_el_orden(self):
+        self.assertEqual(self.pedir("GET", "/ronda/grafo?conv=x")[0], 403)
+        h = self.propias()
+        self.assertEqual(self.pedir("GET", "/ronda/grafo?conv=no-existe", None, h)[0], 404)
+        conv = self.nueva(h, "hola")
+        self.assertEqual(self.pedir("POST", "/ronda", {"ias": ["claude", "gemini"], "conv": conv}, h)[0], 200)
+        self.eventos(h, conv)      # espera a que termine
+        estado, cuerpo, _ = self.pedir("GET", f"/ronda/grafo?conv={conv}", None, h)
+        self.assertEqual(estado, 200, cuerpo)
+        g = json.loads(cuerpo)
+        self.assertFalse(g["activa"])
+        self.assertEqual(g["motivo"], "fin")
+        self.assertEqual([n["ia"] for n in g["nodos"]], ["claude", "gemini"])
+        self.assertEqual([n["estado"] for n in g["nodos"]], ["ok", "ok"])
+
+    def test_grafo_estados_con_eventos_a_mano(self):
+        r = servidor.Ronda({"id": "g"}, ["claude", "gemini", "codex"], modo="revisar")
+        r.emitir({"t": "turno", "ia": "claude", "n": 0, "de": 3, "rol": "ejecutor"})
+        r.emitir({"t": "chip", "tipo": "herramienta", "v": "Bash"})
+        g = r.grafo()
+        self.assertTrue(g["activa"])
+        self.assertEqual([n["estado"] for n in g["nodos"]], ["curso", "espera", "espera"])
+        self.assertEqual(g["nodos"][0]["herramientas"], 1)
+        r.emitir({"t": "fin", "texto": "x", "modelo": "m", "error": False, "detenido": False, "segundos": 4.5})
+        r.emitir({"t": "omitido", "ia": "gemini", "motivo": "No hubo cambios que revisar."})
+        r.emitir({"t": "turno", "ia": "codex", "n": 2, "de": 3, "rol": "revisor"})
+        r.emitir({"t": "fin", "texto": "⚠️", "modelo": "", "error": True, "detenido": False, "segundos": 1})
+        r.terminar("fin")
+        n = r.grafo()["nodos"]
+        self.assertEqual([x["estado"] for x in n], ["ok", "omitido", "error"])
+        self.assertEqual(n[0]["segundos"], 4.5)
+        self.assertEqual(n[0]["modelo"], "m")
+        self.assertIn("revisar", n[1]["nota"])
+
+    def test_grafo_conserva_cero_y_acumula_tiempo_hasta_el_error(self):
+        r = servidor.Ronda({"id": "g"}, ["claude"])
+        with patch.object(servidor.time, "monotonic", side_effect=[10, 14, 20, 23]):
+            r.emitir({"t": "turno", "n": 0})
+            en_curso = r.grafo()["nodos"][0]
+            r.emitir({"t": "fin", "segundos": 0})
+            self.assertEqual(r.grafo()["nodos"][0]["segundos"], 0)
+            r.emitir({"t": "turno", "n": 0, "continuacion": 1})
+            r.emitir({"t": "error", "v": "falló el proceso"})
+            r.terminar("error")
+        self.assertEqual((en_curso["estado"], en_curso["segundos"]), ("curso", 4))
+        final = r.grafo()["nodos"][0]
+        self.assertEqual((final["estado"], final["segundos"], final["continuaciones"]), ("error", 3, 1))
+
+    def test_grafo_ronda_parada_marca_lo_que_no_llego(self):
+        r = servidor.Ronda({"id": "g"}, ["claude", "gemini"])
+        r.emitir({"t": "turno", "ia": "claude", "n": 0, "de": 2, "rol": ""})
+        r.terminar("parada")
+        g = r.grafo()
+        self.assertEqual([n["estado"] for n in g["nodos"]], ["detenido", "sin_turno"])
+        self.assertEqual(g["motivo"], "parada")
 
     def test_se_puede_reenganchar_desde_un_indice(self):
         h = self.propias()

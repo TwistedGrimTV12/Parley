@@ -6,6 +6,22 @@
   "use strict";
 
   const EN = {
+    "Mejor de N": "Best of N",
+    "Carpeta del proyecto": "Project folder",
+    "Ej. proyectos/mi-app": "e.g. projects/my-app",
+    "Comparar propuestas para una carpeta": "Compare proposals for a folder",
+    "Elige de 2 a 4 IAs. Cada una trabaja por turno en su propia copia.": "Choose 2 to 4 AIs. Each takes a turn in its own copy.",
+    "Control de gasto": "Spending controls",
+    "Límite de llamadas de pago": "Paid call limit",
+    "Sin límite": "Unlimited",
+    "¿Poner a cero las llamadas usadas y conservar el límite guardado?": "Reset used calls and keep the saved limit?",
+    "Sí, reiniciar": "Yes, reset",
+    "Guardar límite": "Save limit",
+    "Poner contador a cero": "Reset counter",
+    "Consultando cupo…": "Loading allowance…",
+    "Deja el campo vacío para permitir llamadas ilimitadas. Con 0 solo responderán las IAs gratuitas.": "Leave blank to allow unlimited calls. Set to 0 to allow only free AIs to respond.",
+    "El archivo del cupo está dañado. Guarda un límite para desbloquear las llamadas de pago.": "The allowance file is damaged. Save a limit to unblock paid calls.",
+
     // --- cabecera y paneles
     "Comprobando…": "Checking…",
     "Ver límites de uso del plan": "View plan usage limits",
@@ -196,6 +212,7 @@
     "Solo OpenRouter free": "OpenRouter free only", "Solo Gemini AI Studio": "Gemini AI Studio only",
     "Todos": "Everyone", "Claude + Gemini": "Claude + Gemini", "Los dos": "Both",
     "Modo de trabajo: cómo se reparten el trabajo las IAs": "Work mode: how the AIs share the work",
+    "Grafo de la ronda": "Round graph", "Orquestado": "Orchestrated", "Orquestado con auditoría": "Orchestrated with audit",
     "Modo libre": "Free mode", "Ejecutar y revisar": "Run and review", "Consejo (nadie edita)": "Council (nobody edits)",
     "Que conversen entre ellos": "Let them talk to each other",
     "Que cada uno opine sobre lo que dijo el otro": "Let each one comment on what the other said",
@@ -314,6 +331,104 @@
     "No se pudo copiar al portapapeles": "Could not copy to the clipboard",
     "Cargando…": "Loading…",
     "No se pudo abrir.": "Could not open it.",
+    // --- identidad agnóstica, registro dinámico de IAs y pantalla 22
+    "De pago": "Paid",
+    "Gratuita": "Free",
+    "Sin datos de uso": "No usage data",
+    "Sin datos": "No data",
+    "% de cuota": "% quota",
+    "Tokens": "Tokens",
+    "Disponible": "Available",
+    "No disponible": "Unavailable",
+    "Cuota baja": "Low quota",
+    "Sin tope %": "No % cap",
+    "Esta IA no informa datos de uso.": "This AI does not report usage data.",
+    "IAs conectadas": "Connected AIs",
+    "Agregar IA": "Add AI",
+    "+ Agregar IA": "+ Add AI",
+    "Editar IA": "Edit AI",
+    "Buscar IA o comando…": "Search AI or command…",
+    "Activar {nombre}": "Enable {nombre}",
+    "Desactivar {nombre}": "Disable {nombre}",
+    "Editar {nombre}": "Edit {nombre}",
+    "Editar": "Edit",
+    "Quitar": "Remove",
+    "Activa": "Enabled",
+    "Inactiva": "Disabled",
+    "Integrada": "Built-in",
+    "Personalizada": "Custom",
+    "Solo texto": "Text only",
+    "{total} conectadas · {activas} activas": "{total} connected · {activas} enabled",
+    "{n} de {total} IAs": "{n} of {total} AIs",
+    "+{n} disponibles": "+{n} available",
+    "¿Quitar «{nombre}» de Parley?": "Remove “{nombre}” from Parley?",
+    "IA añadida.": "AI added.",
+    "IA actualizada.": "AI updated.",
+    "IA eliminada.": "AI removed.",
+    "No se pudo guardar la IA: {motivo}": "Could not save the AI: {motivo}",
+    "No se pudo quitar la IA: {motivo}": "Could not remove the AI: {motivo}",
+    "Conecta cualquier IA que funcione desde una terminal (CLI).":
+      "Connect any AI that runs from a terminal (CLI).",
+    "Actualiza el nombre, el color o el comando CLI de esta IA.":
+      "Update this AI's name, colour or CLI command.",
+    "Nombre visible": "Display name",
+    "Ej. Ollama local": "e.g. Local Ollama",
+    "Editable en cualquier momento; la inicial se toma de aquí.":
+      "Editable at any time; the initial is taken from here.",
+    "Color": "Colour",
+    "Color del monograma": "Monogram colour",
+    "Comando de la terminal": "Terminal command",
+    "Usa {prompt} o entrada estándar": "Use {prompt} or standard input",
+    "Cómo recibe el mensaje": "How it receives the message",
+    "Como argumento ({prompt})": "As an argument ({prompt})",
+    "Entrada estándar (stdin)": "Standard input (stdin)",
+    "Probar comando": "Test command",
+    "Probando comando…": "Testing command…",
+    "El mensaje se pasa como un argumento aparte, nunca se interpreta como comando.":
+      "The message is passed as a separate argument and is never interpreted as a command.",
+    "El comando se ejecuta con tus permisos de usuario fuera del sandbox.":
+      "The command runs with your user permissions outside the sandbox.",
+    "Tipo de plan": "Plan type",
+    "Etiqueta informativa; ambas funcionan igual.": "Informational label; both work the same.",
+    "Métricas de uso: si esta IA no informa cuota ni tokens, aparecerá como «Sin datos de uso» sin afectar al chat.":
+      "Usage metrics: if this AI does not report quota or tokens, it will show as “No usage data” without affecting the chat.",
+    "Guardar IA": "Save AI",
+    "Guardar cambios": "Save changes",
+    "Comando válido · respuesta recibida": "Valid command · reply received",
+    "Falta el nombre de la IA.": "AI name is required.",
+    "Falta el comando de la terminal.": "Terminal command is required.",
+    "Cambiar el modelo de {nombre}": "Change {nombre}'s model",
+    "ID de otro modelo de {nombre}": "Custom {nombre} model ID",
+    "Solo {nombre}": "{nombre} only",
+    "Responden {n} IAs": "{n} AIs reply",
+    "Instala, conecta o diagnostica tus IAs y el entorno":
+      "Install, connect or diagnose your AIs and environment",
+    "Las IAs configuradas ven toda mi carpeta de usuario":
+      "Configured AIs can see my whole user folder",
+    "CLIs externas de solo texto": "External text-only CLIs",
+
+    // --- Modo Estudiante (estudio.js)
+    "Modo Estudiante": "Study Mode",
+    "Rutas": "Paths",
+    "Rutas guardadas": "Saved paths",
+    "Aún no hay rutas. Crea la primera arriba.": "No paths yet. Create the first one above.",
+    "Carpeta": "Folder",
+    "Elige una carpeta…": "Choose a folder…",
+    "No encuentro carpetas": "No folders found",
+    "IA que arma el temario": "AI that builds the syllabus",
+    "La IA lee los archivos de la carpeta (solo lectura) y gasta cupo de su plan. Las citas las copia Parley, no la IA.":
+      "The AI reads the folder's files (read-only) and uses its plan's allowance. Quotes are copied by Parley, not by the AI.",
+    "Crear ruta de estudio": "Create study path",
+    "Preparando…": "Preparing…",
+    "Parar": "Stop",
+    "Leyendo la carpeta…": "Reading the folder…",
+    "La IA está armando el temario ({cobertura})…": "The AI is building the syllabus ({cobertura})…",
+    "No se pudo parar: {error}": "Could not stop: {error}",
+    "lecciones": "lessons",
+    "Leídos {leidos} de {total} archivos": "Read {leidos} of {total} files",
+    "{n} recortados": "{n} truncated",
+    "El temario solo se apoya en lo que la IA vio.": "The syllabus is based only on what the AI saw.",
+    "Cobertura desconocida (ruta creada antes del aviso).": "Coverage unknown (path created before this notice).",
   };
 
   const norm = s => s.replace(/\s+/g, " ").trim();
@@ -329,7 +444,9 @@
   }
 
   // --- traducción del DOM (solo en inglés)
-  const ZONAS = "#chat, #doc-cuerpo, #hist-lista";      // contenido del usuario o de las IAs: no se traduce
+  // contenido del usuario o de las IAs: no se traduce. El Modo Estudiante traduce su interfaz con t()
+  // y muestra lecciones y nombres de carpeta, que no deben cambiar aunque coincidan con una clave.
+  const ZONAS = "#chat, #doc-cuerpo, #hist-lista, #estudio-cuerpo, #estudio-titulo";
   const SIN_TEXTO = "script, style, textarea";           // su texto no es de interfaz (pero sí sus atributos)
   const ATRIBUTOS = ["title", "placeholder", "aria-label"];
 

@@ -28,6 +28,8 @@
     </div>
   </div>
   <div class="bl-pie">
+    <button id="grafo-btn" class="bl-item" type="button" title="Abrir el grafo de la ronda en otra pestaña"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 12 16.5 7M7.5 12l9 5"/></svg><span class="bl-texto">Grafo de la ronda</span></button>
+    <button id="bl-estudio" class="bl-item" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="estudio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8l10-5 10 5-10 5z"/><path d="M6 10.5V16c0 1.5 2.7 3 6 3s6-1.5 6-3v-5.5"/></svg><span class="bl-texto">Modo Estudiante</span></button>
     <button id="bl-uso" class="bl-item" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="cuotas"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="6" y1="20" x2="6" y2="11"/><line x1="12" y1="20" x2="12" y2="5"/><line x1="18" y1="20" x2="18" y2="14"/></svg><span class="bl-texto">Uso y límites</span></button>
     <button id="bl-permisos" class="bl-item" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/></svg><span class="bl-texto">Permisos</span></button>
     <button id="bl-ajustes" class="bl-item" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg><span class="bl-texto">Ajustes</span><i id="ajustes-insignia" class="ajustes-insignia" hidden aria-hidden="true"></i></button>
@@ -54,6 +56,14 @@
     </button>
   </div>
 </header>
+<section id="estudio" class="estudio" role="dialog" aria-labelledby="estudio-titulo" tabindex="-1" hidden>
+  <div class="estudio-cab">
+    <button type="button" id="estudio-volver" class="cuotas-volver" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg><span>Rutas</span></button>
+    <h2 id="estudio-titulo" class="estudio-titulo">Modo Estudiante</h2>
+    <button type="button" id="estudio-cerrar" class="bl-btn-icono" title="Cerrar" aria-label="Cerrar"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
+  </div>
+  <div id="estudio-cuerpo" class="estudio-cuerpo"></div>
+</section>
 <div class="cuotas" id="cuotas" role="dialog" aria-label="Uso y límites" hidden>
   <div class="cuotas-cab">
     <div class="cuotas-cab-izq">
@@ -119,7 +129,7 @@
       <h2 id="aj-titulo">Ajustes</h2>
       <span class="aj-cargando" id="aj-cargando" hidden>Consultando modelos disponibles…</span>
     </div>
-    <span class="aj-nota-cab">Apariencia se aplica al instante · el resto, al pulsar Guardar</span>
+    <span class="aj-nota-cab">Apariencia e IAs conectadas se guardan al instante. Para los demás ajustes, pulsa Guardar.</span>
   </div>
 
   <div class="aj-rejilla">
@@ -249,6 +259,29 @@
       <div id="mcp-lista"></div>
     </section>
 
+    <section class="aj-tarjeta" aria-labelledby="titulo-cupo">
+      <h3 id="titulo-cupo">Control de gasto</h3>
+      <fieldset id="cupo-controles" disabled>
+        <label for="cupo-limite">Límite de llamadas de pago</label>
+        <input id="cupo-limite" class="aj-ias-buscar" type="number" min="0" max="100000" step="1" placeholder="Sin límite" aria-describedby="cupo-ayuda">
+        <p class="aj-ayuda" id="cupo-ayuda">Deja el campo vacío para permitir llamadas ilimitadas. Con 0 solo responderán las IAs gratuitas.</p>
+        <button id="cupo-guardar" class="aj-act-pri" type="button">Guardar límite</button>
+        <button id="cupo-reiniciar" class="aj-ias-agregar" type="button">Poner contador a cero</button>
+        <div id="cupo-confirmacion" hidden>
+          <p class="aj-ayuda">¿Poner a cero las llamadas usadas y conservar el límite guardado?</p>
+          <button id="cupo-confirmar" class="aj-act-pri" type="button">Sí, reiniciar</button>
+          <button id="cupo-cancelar" class="aj-ias-agregar" type="button">Cancelar</button>
+        </div>
+      </fieldset>
+      <p id="cupo-estado" role="status" class="aj-ayuda"></p>
+    </section>
+
+    <section class="aj-tarjeta aj-ancha" aria-labelledby="titulo-registro">
+      <div class="aj-ias-cab"><h3 id="titulo-registro">IAs conectadas</h3>
+        <button id="agregar-ia" class="aj-ias-agregar" type="button">Agregar IA</button></div>
+      <input id="buscar-ia" class="aj-ias-buscar" type="search" aria-label="Buscar IA" placeholder="Buscar IA o comando…">
+      <div id="registro-lista" class="aj-ias-lista"></div>
+    </section>
     <section class="aj-tarjeta aj-ancha aj-modelos" aria-labelledby="aj-t-modelos">
       <h3 id="aj-t-modelos"><svg class="aj-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.4 4.9 5.4.8-3.9 3.8.9 5.4L12 14.4l-4.8 2.5.9-5.4-3.9-3.8 5.4-.8z"/></svg> Modelos por defecto</h3>
       <p class="aj-ayuda">Lo mismo que el selector de cada IA en la barra del chat, más versiones anteriores y modelos por ID.</p>
@@ -361,6 +394,8 @@
   </div>
 </div>
 
+<section id="espacio-git" class="espacio-git" aria-label="Espacio Git de esta conversación" hidden></section>
+
 <footer>
   <div id="paleta" role="listbox" hidden></div>
   <div id="paleta-info" hidden></div>
@@ -425,8 +460,17 @@
             <select id="modo" aria-label="Modo de trabajo" title="Modo de trabajo: cómo se reparten el trabajo las IAs">
               <option value="libre">Modo libre</option>
               <option value="revisar">Ejecutar y revisar</option>
+              <option value="orquestado">Orquestado</option>
+              <option value="auditado">Orquestado con auditoría</option>
+              <option value="colmena">Colmena (2-3 constructores a la vez)</option>
+              <option value="colmena-auditada">Colmena con auditoría</option>
+              <option value="delegado">Delegar (la primera coordina, 1-3 ayudantes)</option>
               <option value="consejo">Consejo (nadie edita)</option>
+              <option value="mejor-de-n">Mejor de N</option>
             </select>
+            <label id="proyecto-n-campo" hidden>Carpeta del proyecto
+              <input id="proyecto-n" placeholder="Ej. proyectos/mi-app" autocomplete="off">
+            </label>
             <button id="debatir" type="button" title="Que cada uno opine sobre lo que dijo el otro">Que conversen entre ellos</button>
             <p id="equipo-resumen" class="equipo-resumen" aria-live="polite"></p>
           </div>
@@ -534,7 +578,33 @@
 <script src="/panel-documentos.js"></script>
 <script src="/i18n.js"></script>
 <script src="/avisos-uso.js"></script>
+<dialog id="quitar-ia" aria-labelledby="titulo-quitar-ia">
+  <form method="dialog" class="modal-ia">
+    <h2 id="titulo-quitar-ia"></h2>
+    <div class="modal-ia-acciones"><button value="cancelar" autofocus>Cancelar</button><button value="quitar">Quitar</button></div>
+  </form>
+</dialog>
+<dialog id="editor-ia" aria-labelledby="titulo-editor-ia">
+  <form class="modal-ia" id="form-ia">
+    <header class="modal-ia-cab"><h2 id="titulo-editor-ia">Agregar IA</h2></header>
+    <label class="modal-ia-campo">Nombre<input name="nombre" maxlength="40" required type="text"></label>
+    <label class="modal-ia-campo">Comando<input name="comando" class="mono" required type="text" placeholder="mi-ia {prompt}"></label>
+    <label>Entrada del mensaje <select name="entrada"><option value="argumento">Argumento {prompt}</option><option value="stdin">Entrada estándar</option></select></label>
+    <p class="modal-ia-seguro">El comando se ejecuta con tus permisos de usuario fuera del sandbox.</p>
+    <p class="modal-ia-ayuda" id="entrada-ia-ayuda"></p>
+    <label>Plan <select name="plan"><option value="gratuita">Gratuita</option><option value="pago">De pago</option></select></label>
+    <div class="modal-ia-campo"><span id="titulo-color" class="modal-ia-etiqueta">Color del monograma</span>
+      <input type="hidden" name="color"><div class="modal-ia-colores" id="colores-ia" role="group" aria-labelledby="titulo-color"></div>
+    </div>
+    <button id="probar-ia" type="button">Probar comando</button>
+    <output id="resultado-ia" role="status"></output>
+    <div class="modal-ia-acciones"><button id="cancelar-ia" type="button">Cancelar</button><button type="submit">Guardar</button></div>
+  </form>
+</dialog>
+<script src="/diff-vista.js"></script>
 <script src="/app.js"></script>
+<script src="/espacio-git.js"></script>
+<script src="/estudio.js"></script>
 <script src="/apariencia.js"></script>
 <script src="/skills-fijas.js"></script>
 <script src="/quien-chips.js"></script>

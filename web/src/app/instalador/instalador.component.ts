@@ -4,18 +4,29 @@ import {
   Comprobacion,
   DiagnosticoRespuesta,
   DiagnosticoService,
+  EstadoComprobacion,
+  PasoGuia,
 } from '../servicios/diagnostico.service';
+import { colorCssDeIa, IaRegistro, IasService, inicialDeIa, PlanIa } from '../servicios/ias.service';
 
 export type TemaOpcion = 'auto' | 'claro' | 'oscuro';
 
-const LOGOS_POR_ID: Record<string, string> = {
-  claude: '/iconos/ias/claude.svg',
-  gemini: '/iconos/ias/gemini.svg',
-  codex: '/iconos/ias/codex.svg',
-  omniroute: '/iconos/ias/openrouter.svg',
-};
+export interface TarjetaIaDiagnostico {
+  id: string;
+  titulo: string;
+  inicial: string;
+  colorCss: string;
+  plan?: PlanIa;
+  estado: EstadoComprobacion;
+  resumen: string;
+  detalle: string;
+  ruta: string;
+  pasos_guia: PasoGuia[];
+}
 
-const IDS_IAS = new Set(['claude', 'gemini', 'codex', 'omniroute']);
+const IDS_ENTORNO = new Set(['python', 'trabajo', 'menu']);
+
+const esEntorno = (c: Comprobacion): boolean => c.categoria === 'entorno' || IDS_ENTORNO.has(c.id);
 
 @Component({
   selector: 'app-instalador',
@@ -23,22 +34,70 @@ const IDS_IAS = new Set(['claude', 'gemini', 'codex', 'omniroute']);
 })
 export class InstaladorComponent implements OnInit {
   private readonly servicio = inject(DiagnosticoService);
+  private readonly iasService = inject(IasService);
 
   readonly t = TEXTOS_ES;
   readonly cargando = signal(true);
   readonly error = signal<string | null>(null);
   readonly datos = signal<DiagnosticoRespuesta | null>(null);
+  readonly iasRegistro = signal<IaRegistro[]>([]);
   readonly copiadoClave = signal<string | null>(null);
   readonly tema = signal<TemaOpcion>(this.leerTemaInicial());
 
-  readonly ias = computed(() => {
-    const lista = this.datos()?.comprobaciones ?? [];
-    return lista.filter((c) => IDS_IAS.has(c.id));
+  readonly ias = computed<TarjetaIaDiagnostico[]>(() => {
+    const comprobaciones = (this.datos()?.comprobaciones ?? []).filter((c) => !esEntorno(c));
+    const registro = this.iasRegistro();
+    const porId = new Map(registro.map((ia) => [ia.id, ia]));
+
+    const tarjetas: TarjetaIaDiagnostico[] = comprobaciones.map((c, idx) => {
+      const claveReg = c.id === 'omniroute' ? 'deepseek' : c.id;
+      const reg = porId.get(c.id) ?? porId.get(claveReg);
+      return {
+        id: c.id,
+        titulo: reg?.nombre ?? c.titulo,
+        inicial: inicialDeIa(reg?.nombre ?? c.titulo, reg?.inicial),
+        colorCss: colorCssDeIa(reg?.color, idx),
+        plan: reg?.plan,
+        estado: c.estado,
+        resumen: c.resumen,
+        detalle: c.detalle,
+        ruta: c.ruta,
+        pasos_guia: c.pasos_guia,
+      };
+    });
+
+    const idsDiag = new Set(tarjetas.map((t) => t.id));
+    let indiceExtra = tarjetas.length;
+    for (const ia of registro) {
+      if (ia.integrada || idsDiag.has(ia.id)) continue;
+      const disponible = Boolean(ia.disponible);
+      const estado: EstadoComprobacion = !ia.activa ? 'opcional' : disponible ? 'ok' : 'aviso';
+      const resumen = !ia.activa
+        ? this.t.iaPersonalizada.inactiva
+        : disponible
+          ? this.t.iaPersonalizada.lista
+          : this.t.iaPersonalizada.noDisponible;
+      tarjetas.push({
+        id: ia.id,
+        titulo: ia.nombre,
+        inicial: inicialDeIa(ia.nombre, ia.inicial),
+        colorCss: colorCssDeIa(ia.color, indiceExtra),
+        plan: ia.plan,
+        estado,
+        resumen,
+        detalle: this.t.iaPersonalizada.detalle,
+        ruta: ia.comando,
+        pasos_guia: [],
+      });
+      indiceExtra += 1;
+    }
+
+    return tarjetas;
   });
 
   readonly entorno = computed(() => {
     const lista = this.datos()?.comprobaciones ?? [];
-    return lista.filter((c) => !IDS_IAS.has(c.id));
+    return lista.filter((c) => esEntorno(c));
   });
 
   readonly entornoTodoOk = computed(() => {
@@ -59,8 +118,14 @@ export class InstaladorComponent implements OnInit {
     this.cargando.set(true);
     this.error.set(null);
     try {
-      const res = await this.servicio.obtener(refrescar);
+      const [res, reg] = await Promise.all([
+        this.servicio.obtener(refrescar),
+        this.iasService.listar().catch(() => null),
+      ]);
       this.datos.set(res);
+      if (reg?.ias) {
+        this.iasRegistro.set(reg.ias);
+      }
     } catch (e) {
       this.error.set(e instanceof Error ? e.message : 'Error de conexión');
     } finally {
@@ -78,15 +143,15 @@ export class InstaladorComponent implements OnInit {
     document.documentElement.dataset['tema'] = opcion;
   }
 
-  logoDe(id: string): string | null {
-    return LOGOS_POR_ID[id] ?? null;
-  }
-
-  etiquetaEstado(item: Comprobacion): string {
+  etiquetaEstado(item: { estado: EstadoComprobacion }): string {
     return this.t.estados[item.estado];
   }
 
-  expandirPorDefecto(item: Comprobacion): boolean {
+  etiquetaPlan(plan: PlanIa): string {
+    return this.t.planes[plan];
+  }
+
+  expandirPorDefecto(item: { estado: EstadoComprobacion }): boolean {
     return item.estado === 'error' || item.estado === 'aviso';
   }
 

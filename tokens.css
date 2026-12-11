@@ -57,22 +57,41 @@
   --tu: #a9a9b4;
   --tu-suave: rgba(232, 232, 236, 0.1);
 
-  /* Identidad de las IAs (para Ajustes, Ronda y Cuotas; en chat principal solo logo SVG) */
-  --claude: #e58763;
-  --claude-suave: rgba(229, 135, 99, 0.14);
-  --claude-borde: rgba(229, 135, 99, 0.34);
-  --gemini: #6fa8dc;
-  --gemini-suave: rgba(111, 168, 220, 0.14);
-  --gemini-borde: rgba(111, 168, 220, 0.34);
-  --codex: #6fae8b;
-  --codex-suave: rgba(111, 174, 139, 0.14);
-  --codex-borde: rgba(111, 174, 139, 0.34);
-  --deepseek: #4dc4b5;
-  --deepseek-suave: rgba(77, 196, 181, 0.13);
-  --deepseek-borde: rgba(77, 196, 181, 0.34);
-  --aistudio: #d4a24c;
-  --aistudio-suave: rgba(212, 162, 76, 0.14);
-  --aistudio-borde: rgba(212, 162, 76, 0.34);
+  /* Identidad de las IAs: paleta dinámica de 10 colores (c1…c10, ver docs/registro-ias.md) */
+  --ia-c1: #e58763;
+  --ia-c2: #6fa8dc;
+  --ia-c3: #6fae8b;
+  --ia-c4: #b48ef0;
+  --ia-c5: #e5b85b;
+  --ia-c6: #56b6c2;
+  --ia-c7: #e07a9a;
+  --ia-c8: #8cc265;
+  --ia-c9: #d99b66;
+  --ia-c10: #7b9acc;
+  --ia-mono-fondo-base: #26262b;
+  --ia-mono-fondo-mezcla: 18%;
+  --ia-mono-borde-mezcla: 45%;
+  --ia-halo-brillo: #e8e8ec;
+  --anillo-pista: #35353c;
+  --anillo-tokens: #52525e;
+  --anillo-sin-datos: #4a4a56;
+
+  /* Alias temporales de compatibilidad para la interfaz clásica previa al registro dinámico */
+  --claude: var(--ia-c1);
+  --claude-suave: color-mix(in srgb, var(--ia-c1) 14%, transparent);
+  --claude-borde: color-mix(in srgb, var(--ia-c1) 34%, transparent);
+  --gemini: var(--ia-c2);
+  --gemini-suave: color-mix(in srgb, var(--ia-c2) 14%, transparent);
+  --gemini-borde: color-mix(in srgb, var(--ia-c2) 34%, transparent);
+  --codex: var(--ia-c3);
+  --codex-suave: color-mix(in srgb, var(--ia-c3) 14%, transparent);
+  --codex-borde: color-mix(in srgb, var(--ia-c3) 34%, transparent);
+  --deepseek: var(--ia-c4);
+  --deepseek-suave: color-mix(in srgb, var(--ia-c4) 14%, transparent);
+  --deepseek-borde: color-mix(in srgb, var(--ia-c4) 34%, transparent);
+  --aistudio: var(--ia-c5);
+  --aistudio-suave: color-mix(in srgb, var(--ia-c5) 14%, transparent);
+  --aistudio-borde: color-mix(in srgb, var(--ia-c5) 34%, transparent);
 
   /* Tile del avatar (para .aj-logo y .msg.Sistema .avatar) */
   --tile-fondo: #f3f3f7;
@@ -171,21 +190,39 @@
     --tu: #5e5e6b;
     --tu-suave: rgba(28, 28, 34, 0.08);
 
-    --claude: #b4522f;
-    --claude-suave: rgba(180, 82, 47, 0.1);
-    --claude-borde: rgba(180, 82, 47, 0.28);
-    --gemini: #2563be;
-    --gemini-suave: rgba(37, 99, 190, 0.1);
-    --gemini-borde: rgba(37, 99, 190, 0.28);
-    --codex: #2e7d5b;
-    --codex-suave: rgba(46, 125, 91, 0.1);
-    --codex-borde: rgba(46, 125, 91, 0.28);
-    --deepseek: #0f766e;
-    --deepseek-suave: rgba(15, 118, 110, 0.1);
-    --deepseek-borde: rgba(15, 118, 110, 0.28);
-    --aistudio: #a66900;
-    --aistudio-suave: rgba(166, 105, 0, 0.1);
-    --aistudio-borde: rgba(166, 105, 0, 0.28);
+    --ia-c1: #b4522f;
+    --ia-c2: #2563be;
+    --ia-c3: #2e7d5b;
+    --ia-c4: #6d4cc4;
+    --ia-c5: #a66900;
+    --ia-c6: #0f766e;
+    --ia-c7: #b33b63;
+    --ia-c8: #437a22;
+    --ia-c9: #a85b1c;
+    --ia-c10: #3b5f9e;
+    --ia-mono-fondo-base: #ffffff;
+    --ia-mono-fondo-mezcla: 14%;
+    --ia-mono-borde-mezcla: 36%;
+    --ia-halo-brillo: #ffffff;
+    --anillo-pista: #e3e3ea;
+    --anillo-tokens: #a9a9b4;
+    --anillo-sin-datos: #c4c4ce;
+
+    --claude: var(--ia-c1);
+    --claude-suave: color-mix(in srgb, var(--ia-c1) 10%, transparent);
+    --claude-borde: color-mix(in srgb, var(--ia-c1) 28%, transparent);
+    --gemini: var(--ia-c2);
+    --gemini-suave: color-mix(in srgb, var(--ia-c2) 10%, transparent);
+    --gemini-borde: color-mix(in srgb, var(--ia-c2) 28%, transparent);
+    --codex: var(--ia-c3);
+    --codex-suave: color-mix(in srgb, var(--ia-c3) 10%, transparent);
+    --codex-borde: color-mix(in srgb, var(--ia-c3) 28%, transparent);
+    --deepseek: var(--ia-c4);
+    --deepseek-suave: color-mix(in srgb, var(--ia-c4) 10%, transparent);
+    --deepseek-borde: color-mix(in srgb, var(--ia-c4) 28%, transparent);
+    --aistudio: var(--ia-c5);
+    --aistudio-suave: color-mix(in srgb, var(--ia-c5) 10%, transparent);
+    --aistudio-borde: color-mix(in srgb, var(--ia-c5) 28%, transparent);
 
     --tile-fondo: #ffffff;
     --tile-borde: rgba(28, 28, 34, 0.12);
@@ -267,21 +304,39 @@
   --tu: #5e5e6b;
   --tu-suave: rgba(28, 28, 34, 0.08);
 
-  --claude: #b4522f;
-  --claude-suave: rgba(180, 82, 47, 0.1);
-  --claude-borde: rgba(180, 82, 47, 0.28);
-  --gemini: #2563be;
-  --gemini-suave: rgba(37, 99, 190, 0.1);
-  --gemini-borde: rgba(37, 99, 190, 0.28);
-  --codex: #2e7d5b;
-  --codex-suave: rgba(46, 125, 91, 0.1);
-  --codex-borde: rgba(46, 125, 91, 0.28);
-  --deepseek: #0f766e;
-  --deepseek-suave: rgba(15, 118, 110, 0.1);
-  --deepseek-borde: rgba(15, 118, 110, 0.28);
-  --aistudio: #a66900;
-  --aistudio-suave: rgba(166, 105, 0, 0.1);
-  --aistudio-borde: rgba(166, 105, 0, 0.28);
+  --ia-c1: #b4522f;
+  --ia-c2: #2563be;
+  --ia-c3: #2e7d5b;
+  --ia-c4: #6d4cc4;
+  --ia-c5: #a66900;
+  --ia-c6: #0f766e;
+  --ia-c7: #b33b63;
+  --ia-c8: #437a22;
+  --ia-c9: #a85b1c;
+  --ia-c10: #3b5f9e;
+  --ia-mono-fondo-base: #ffffff;
+  --ia-mono-fondo-mezcla: 14%;
+  --ia-mono-borde-mezcla: 36%;
+  --ia-halo-brillo: #ffffff;
+  --anillo-pista: #e3e3ea;
+  --anillo-tokens: #a9a9b4;
+  --anillo-sin-datos: #c4c4ce;
+
+  --claude: var(--ia-c1);
+  --claude-suave: color-mix(in srgb, var(--ia-c1) 10%, transparent);
+  --claude-borde: color-mix(in srgb, var(--ia-c1) 28%, transparent);
+  --gemini: var(--ia-c2);
+  --gemini-suave: color-mix(in srgb, var(--ia-c2) 10%, transparent);
+  --gemini-borde: color-mix(in srgb, var(--ia-c2) 28%, transparent);
+  --codex: var(--ia-c3);
+  --codex-suave: color-mix(in srgb, var(--ia-c3) 10%, transparent);
+  --codex-borde: color-mix(in srgb, var(--ia-c3) 28%, transparent);
+  --deepseek: var(--ia-c4);
+  --deepseek-suave: color-mix(in srgb, var(--ia-c4) 10%, transparent);
+  --deepseek-borde: color-mix(in srgb, var(--ia-c4) 28%, transparent);
+  --aistudio: var(--ia-c5);
+  --aistudio-suave: color-mix(in srgb, var(--ia-c5) 10%, transparent);
+  --aistudio-borde: color-mix(in srgb, var(--ia-c5) 28%, transparent);
 
   --tile-fondo: #ffffff;
   --tile-borde: rgba(28, 28, 34, 0.12);

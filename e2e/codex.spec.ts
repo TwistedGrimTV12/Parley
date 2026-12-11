@@ -71,11 +71,14 @@ async function mockearBase(
   await page.route('**/modelos*', (r) =>
     r.fulfill({ json: MODELOS_PRUEBA }),
   );
-  await page.route('**/estado*', (r) =>
-    r.fulfill({
+  await page.route('**/estado*', async (r) => {
+    const estado = await (await r.fetch()).json();
+    const disponibles = ['claude', 'gemini', ...(codexDisponible ? ['codex'] : []), ...(deepseekDisponible ? ['deepseek'] : [])];
+    return r.fulfill({
       json: {
         claude: true,
         gemini: true,
+        ias: estado.ias.map((ia: { id: string }) => ({ ...ia, disponible: disponibles.includes(ia.id) })),
         codex: codexDisponible,
         deepseek: deepseekDisponible,
         config: configActual,
@@ -87,8 +90,8 @@ async function mockearBase(
           deepseek: { tokens: 0, turnos: 0, coste: 0 },
         },
       },
-    }),
-  );
+    });
+  });
   await page.route('**/config', async (r) => {
     const cuerpo = JSON.parse(r.request().postData() || '{}');
     configActual = { ...configActual, ...cuerpo };
@@ -320,7 +323,7 @@ test.describe('Integración de Codex en Parley', () => {
 
     const burbujaCodex = page.locator('.msg.Codex');
     await expect(burbujaCodex).toBeVisible();
-    await expect(burbujaCodex.locator('.avatar img')).toHaveAttribute('src', '/iconos/ias/codex.svg');
+    await expect(burbujaCodex.locator('.avatar .ia-mono')).toHaveText('X');
     await expect(burbujaCodex.locator('.autor')).toHaveText('Codex');
     await expect(burbujaCodex.locator('.modelo')).toContainText('✓ gpt-5.4');
     await expect(burbujaCodex.locator('.duracion')).toHaveText('⏱ 4.2s');

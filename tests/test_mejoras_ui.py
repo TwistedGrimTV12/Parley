@@ -60,7 +60,7 @@ class PromptConSkillsFijas(ConSkills):
     def test_claude_y_gemini_reciben_la_skill_fija(self):
         for ia in ("Claude", "Gemini"):
             with self.subTest(ia=ia):
-                p = servidor.armar_prompt(ia, {"skills_fijas": ["optimizar-prompt"]}, MSG)
+                p = servidor.armar_prompt(ia, {"skills_fijas": ["optimizar-prompt"], "sin_permisos": True}, MSG)
                 self.assertIn('fijada la skill "optimizar-prompt"', p)
                 self.assertIn(SKILL["ruta"], p)
 
