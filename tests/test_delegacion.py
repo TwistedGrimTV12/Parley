@@ -112,6 +112,8 @@ class Validacion(Base):
     def test_codigos_de_error_estables(self):
         casos = [(["claude", "gemini", "codex", "deepseek", "aistudio"], "delegado_demasiados_ayudantes"),
                  (["claude", "gemini", "codex", "deepseek"], None),     # DeepSeek no tiene herramientas
+                 (["gemini", "claude"], "delegado_coordinador_invalido"),   # integra leyendo archivos; Gemini va sin herramientas
+                 (["gemini", "claude", "codex"], "delegado_coordinador_invalido"),
                  (["claude", "deepseek"], None)]
         for ias, codigo in casos:
             with self.subTest(ias=ias):
@@ -123,6 +125,12 @@ class Validacion(Base):
         with patch.object(servidor, "ejecutar_ronda"):
             estado, cuerpo = self.pedir_ronda(["claude", "gemini"])
         self.assertEqual(estado, 200, cuerpo)
+
+    def test_claude_o_codex_pueden_coordinar(self):
+        for ias in (["claude", "gemini"], ["codex", "gemini", "claude"]):
+            with self.subTest(ias=ias), patch.object(servidor, "ejecutar_ronda"):
+                estado, cuerpo = self.pedir_ronda(ias)
+                self.assertEqual(estado, 200, cuerpo)
 
 
 if __name__ == "__main__":
